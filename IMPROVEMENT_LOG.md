@@ -4,6 +4,14 @@ A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
 
+## 2026-11-09
+
+- Initial F01 checkpoint (`d6cd932`): general-response prompts now receive the
+  current Slack channel ID. Added prompt-capture and fallback wiring coverage;
+  all 24 targeted tests passed in separate Python 3.11 processes with synthetic
+  configuration. Full F01 remains in progress; see the
+  [draft approach](plans/2026-11-09-roo-f01-request-context-contract.md).
+
 ## 2026-11-05
 
 - Added verified MLAI Chat link-love replies in the configured boost channel,
