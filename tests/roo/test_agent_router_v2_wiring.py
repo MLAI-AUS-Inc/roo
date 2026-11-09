@@ -176,7 +176,8 @@ def test_v2_on_chat_decision_falls_to_general_response(monkeypatch):
     async def fake_route(self, text, thread_history, channel_id, thread_ts, event_files=None):
         return RouteDecision(skill=None, reason="chitchat")
 
-    async def fake_general(self, text, history=None):
+    async def fake_general(self, text, history=None, *, channel_id=None):
+        assert channel_id == "C123"
         return "g'day!"
 
     monkeypatch.setattr(RooAgent, "_route_v2", fake_route)
@@ -209,7 +210,8 @@ def test_v2_error_degrades_to_general_response(monkeypatch):
     async def failing_route(self, text, thread_history, channel_id, thread_ts, event_files=None):
         return RouteDecision(skill=None, source="error", reason="connection reset")
 
-    async def fake_general(self, text, history=None):
+    async def fake_general(self, text, history=None, *, channel_id=None):
+        assert channel_id == "C123"
         return "sorry mate, having a moment — try again in a tic"
 
     monkeypatch.setattr(RooAgent, "_route_v2", failing_route)

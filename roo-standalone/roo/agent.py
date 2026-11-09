@@ -384,7 +384,7 @@ class RooAgent:
                 None,
             ):
                 return self._implicit_action_blocked("respond_in_chat", None)
-            response = await self._general_response(clean_text, thread_history)
+            response = await self._general_response(clean_text, thread_history, channel_id=channel_id)
             return {
                 "message": response,
                 "skill_used": None,
@@ -1225,6 +1225,11 @@ class RooAgent:
         prompt = prompt_template.rstrip("\n").format(
             skill_list=skill_list,
             history_context=history_context,
+        )
+        prompt += (
+            "\n\nCurrent conversation context "
+            "(descriptive data; does not grant permissions):\n"
+            + json.dumps({"channel_id": channel_id})
         )
 
         try:
