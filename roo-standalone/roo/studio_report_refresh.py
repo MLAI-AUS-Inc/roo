@@ -85,23 +85,36 @@ class SourceRefresh:
                 or result.get('organization') != self.config.organization
                 or result.get('project_ids') != sorted(self.clients[owner]['project_ids'])
                 or result.get('mode', 'strict') != mode
-                or mode not in {'strict', 'latest'}
+                or mode not in {'strict', 'latest', 'contract_cash'}
                 or timestamp(result['cutoff']) != timestamp(cutoff)
                 or timestamp(result['checked_at']) > timestamp(now) + timedelta(minutes=5)):
             raise TimesheetError('studio_source_scope_mismatch')
+        if mode == 'contract_cash':
+            from .studio_contract_finance import validate_cash_result
+            policy = self.clients[owner].get('contract_cash')
+            if not policy:
+                raise TimesheetError('client_balance_access_unavailable')
+            return validate_cash_result(result, policy, cutoff)
         if result.get('status') == 'ready' or (mode == 'latest' and result.get('status') == 'partial'):
             checks = result['checks']
+            live_submissions = (mode == 'latest' and result.get('snapshot', {}).get('clients', {})
+                                .get(owner, {}).get('source_freshness', {}).get('submissions_checked_at'))
+            earliest_finance = timestamp(result['checked_at']) - timedelta(days=7)
+            allowed_gaps = {'hours_coverage_missing', 'new_invoices_require_review'}
+            if live_submissions:
+                allowed_gaps.update({'submitted_work_requires_review', 'finance_rate_limited'})
             if (timestamp(result['checked_at']) < timestamp(cutoff)
                     or set(checks) != {'hours', 'contractor_invoices', 'client_invoices', 'payments'}
-                    or any(not timestamp(cutoff) <= timestamp(check['checked_at']) <= timestamp(result['checked_at'])
-                           for check in checks.values())):
+                    or any(not (earliest_finance if live_submissions and name in {'client_invoices', 'payments'} else timestamp(cutoff))
+                               <= timestamp(check['checked_at']) <= timestamp(result['checked_at'])
+                           for name, check in checks.items())):
                 raise TimesheetError('studio_source_coverage_invalid')
             if mode == 'strict' and (result.get('missing')
                     or timestamp(checks['hours']['complete_through']) < timestamp(cutoff)
                     or timestamp(checks['hours']['reviewed_at']) < timestamp(cutoff)
                     or checks['contractor_invoices'].get('unreviewed_count') != 0):
                 raise TimesheetError('studio_source_coverage_invalid')
-            if mode == 'latest' and (not set(result['missing']) <= {'hours_coverage_missing', 'new_invoices_require_review'}
+            if mode == 'latest' and (not set(result['missing']) <= allowed_gaps
                     or (result['status'] == 'partial') != bool(result['missing'])):
                 raise TimesheetError('studio_source_coverage_invalid')
             from .studio_client_balance_source import validate_balance_snapshot
@@ -135,7 +148,7 @@ class SourceRefresh:
             if cached and cached.get('result'):
                 snapshot = self.validate(cached['result'], owner, cutoff, now, mode)
                 if snapshot is not None:
-                    return key, snapshot, cached['result']['checks']
+                    return key, snapshot, cached['result'].get('checks', {})
             # A warm-up can never suppress the closing pass at/after 17:00.
             closing = timestamp(now) >= timestamp(cutoff)
             if (cached and timestamp(now).timestamp() < cached.get('retry_at', 0)
@@ -167,7 +180,7 @@ class SourceRefresh:
             self.store.write(key, receipt)
             if snapshot is None:
                 raise SourcePending(retry_at)
-            return key, snapshot, result['checks']
+            return key, snapshot, result.get('checks', {})
 
     def for_request(self, request, now):
         _, _, targets = select_client(self.clients, request['actor'], request['selector'])
@@ -180,7 +193,7 @@ class SourceRefresh:
         if key != self.identity(owner, cutoff, mode):
             raise TimesheetError('studio_source_scope_mismatch')
         cached = self.store.read(key)
-        if not cached or cached.get('status') not in ({'ready', 'partial'} if mode == 'latest' else {'ready'}):
+        if not cached or cached.get('status') not in ({'ready', 'partial'} if mode in {'latest', 'contract_cash'} else {'ready'}):
             raise TimesheetError('studio_source_not_ready')
         snapshot = self.validate(cached['result'], owner, cutoff, now, mode)
         if snapshot is None:

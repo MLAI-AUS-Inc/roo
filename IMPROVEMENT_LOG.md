@@ -4,6 +4,11 @@ A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
 
+## 2026-11-16
+
+- Standard-price coworking confirmations link to the Pulse update editor in MLAI
+  Chat. Eleven offline coworking booking regressions passed.
+
 ## 2026-11-09
 
 - Initial F01 checkpoint (`d6cd932`): general-response prompts now receive the
@@ -227,3 +232,7 @@ are labelled as such.
   bridge tests, 87 points-award tests and 77 Slack/identity/private-delivery tests
   passed; skill lint passed. Companion backend: 87 database-free authorization,
   provider receipt and mention tests passed; model checks show no migrations.
+
+- 2026-11-14. Private Studio reports validate submitted work and cached finance
+  independently, preserve strict weekly checks and display the last verified
+  receipt. Synthetic source, daily refresh and chart tests cover the new path.
