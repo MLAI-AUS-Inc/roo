@@ -54,6 +54,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
                 or kwargs.get("current_message_ts")
             ),
             verified_bridge_context=kwargs.get("verified_bridge_context"),
+            request_context=request.request_context,
         )
         return result
 
@@ -149,6 +150,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
         thread_ts: Optional[str],
         request_id: Optional[str] = None,
         verified_bridge_context=None,
+        request_context=None,
     ) -> Any:
         """Execute the MLAI Points skill."""
         import httpx
@@ -200,6 +202,8 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
                 handle_kwargs["request_id"] = request_id
             if verified_bridge_context is not None:
                 handle_kwargs["verified_bridge_context"] = verified_bridge_context
+            if request_context is not None:
+                handle_kwargs["request_context"] = request_context
             return await self._handle_points_action(
                 **handle_kwargs
             )
@@ -3392,6 +3396,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
         skill,
         request_id: Optional[str] = None,
         verified_bridge_context=None,
+        request_context=None,
     ) -> Any:
         """Handle individual points actions."""
         if action in {
@@ -4944,6 +4949,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
         
         else:
             # Fall back to LLM for unrecognized actions
-            return await self._execute_with_llm(skill, text, params, user_id, None)
+            return await self._execute_with_llm(skill, text, params, user_id, None,
+                                                 request_context=request_context)
 
 

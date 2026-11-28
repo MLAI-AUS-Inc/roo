@@ -33,7 +33,7 @@ def test_registered_skill_owns_an_executor_object(name):
 def test_executors_never_depend_on_central_executor():
     folder = Path(__file__).resolve().parents[2] / 'roo-standalone/roo/skills/executors'
     for path in folder.glob('*.py'):
-        tree = ast.parse(path.read_text())
+        tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom):
                 assert not (node.module or '').endswith('skills.executor'), path

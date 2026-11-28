@@ -67,4 +67,8 @@ def test_fallback_model_receives_current_channel_identity(monkeypatch):
         if message["role"] == "system"
     )
 
-    assert "CF01TEST" in system_prompt
+    descriptive_context = "\n".join(message["content"] for message in captured["messages"]
+                                     if message["role"] == "user")
+    assert "CF01TEST" in descriptive_context
+    assert "1700000000.123456" in descriptive_context
+    assert "CF01TEST" not in system_prompt

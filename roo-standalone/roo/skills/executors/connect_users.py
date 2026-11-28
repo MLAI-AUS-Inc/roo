@@ -10,7 +10,8 @@ class ConnectUsersExecutor(PromptExecutor):
         skill, text, params, user_id = request.skill, request.text, request.params, request.user_id
         channel_id, thread_ts = request.channel_id, request.thread_ts
         thread_history, kwargs = request.thread_history, request.metadata
-        result = await self._execute_connect_users(skill, text, params, user_id)
+        result = await self._execute_connect_users(skill, text, params, user_id,
+                                                    request_context=request.request_context)
         return result
 
     async def _execute_connect_users(
@@ -18,7 +19,9 @@ class ConnectUsersExecutor(PromptExecutor):
         skill: Skill,
         text: str,
         params: dict,
-        user_id: str
+        user_id: str,
+        *,
+        request_context=None,
     ) -> str:
         """Execute the connect_users skill with vector search."""
         query = params.get("query", "")
@@ -29,6 +32,6 @@ class ConnectUsersExecutor(PromptExecutor):
         
         # Note: Vector search is disabled until API endpoint is implemented
         # For now, fall back to LLM-based execution
-        return await self._execute_with_llm(skill, text, params, user_id)
+        return await self._execute_with_llm(skill, text, params, user_id, request_context=request_context)
 
 

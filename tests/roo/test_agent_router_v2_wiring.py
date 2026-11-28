@@ -1,5 +1,6 @@
 """ROUTER_V2=on wiring through RooAgent.handle_mention (hermetic)."""
 import asyncio
+import pytest
 import sys
 import types
 from datetime import date
@@ -16,6 +17,12 @@ sys.modules.setdefault("roo.skills.executor", fake_executor_module)
 from roo.agent import RooAgent
 from roo.router import RouteDecision
 from roo.skills.loader import Skill
+
+
+@pytest.fixture(autouse=True)
+def offline_bot_identity(monkeypatch):
+    # Unit tests must never call Slack auth.test, even on exception paths.
+    monkeypatch.setattr("roo.slack_client.get_bot_user_id", lambda: "U_ROO_TEST")
 
 
 def _make_agent() -> RooAgent:
@@ -44,7 +51,7 @@ def test_v2_on_routes_via_router_and_passes_action_params(monkeypatch):
 
     agent.skill_executor = FakeExecutor()
 
-    async def fake_route(self, text, thread_history, channel_id, thread_ts, event_files=None):
+    async def fake_route(self, text, thread_history, channel_id, thread_ts, event_files=None, *, request_context=None):
         captured["routed_text"] = text
         return RouteDecision(
             skill="mlai-points", action="book_coworking", params={"date": "2026-06-13"}
@@ -100,6 +107,8 @@ def test_generic_booking_bypasses_model_and_books_coworking_today(monkeypatch):
     )
 
     assert result["skill_used"] == "mlai-points (fast)"
+    received_context = calls[0][2].pop("request_context")
+    assert received_context.channel_id == "C123"
     assert calls == [
         (
             "U123",
@@ -148,7 +157,7 @@ def test_generic_booking_fast_path_preserves_tomorrow_and_iso_dates(monkeypatch)
 def test_v2_on_clarification_returns_question_directly(monkeypatch):
     agent = _make_agent()
 
-    async def fake_route(self, text, thread_history, channel_id, thread_ts, event_files=None):
+    async def fake_route(self, text, thread_history, channel_id, thread_ts, event_files=None, *, request_context=None):
         return RouteDecision(skill=None, clarification="Linear ticket or points task?")
 
     monkeypatch.setattr(RooAgent, "_route_v2", fake_route)
@@ -173,10 +182,10 @@ def test_v2_on_clarification_returns_question_directly(monkeypatch):
 def test_v2_on_chat_decision_falls_to_general_response(monkeypatch):
     agent = _make_agent()
 
-    async def fake_route(self, text, thread_history, channel_id, thread_ts, event_files=None):
+    async def fake_route(self, text, thread_history, channel_id, thread_ts, event_files=None, *, request_context=None):
         return RouteDecision(skill=None, reason="chitchat")
 
-    async def fake_general(self, text, history=None, *, channel_id=None):
+    async def fake_general(self, text, history=None, *, channel_id=None, request_context=None):
         assert channel_id == "C123"
         return "g'day!"
 
@@ -207,10 +216,10 @@ def test_v2_error_degrades_to_general_response(monkeypatch):
     """
     agent = _make_agent()
 
-    async def failing_route(self, text, thread_history, channel_id, thread_ts, event_files=None):
+    async def failing_route(self, text, thread_history, channel_id, thread_ts, event_files=None, *, request_context=None):
         return RouteDecision(skill=None, source="error", reason="connection reset")
 
-    async def fake_general(self, text, history=None, *, channel_id=None):
+    async def fake_general(self, text, history=None, *, channel_id=None, request_context=None):
         assert channel_id == "C123"
         return "sorry mate, having a moment — try again in a tic"
 
@@ -251,7 +260,7 @@ def test_v2_on_content_factory_thread_post_fill(monkeypatch):
 
     agent.skill_executor = FakeExecutor()
 
-    async def fake_route(self, text, thread_history, channel_id, thread_ts, event_files=None):
+    async def fake_route(self, text, thread_history, channel_id, thread_ts, event_files=None, *, request_context=None):
         return RouteDecision(skill="content-factory", action="publish_pr", params={})
 
     monkeypatch.setattr(RooAgent, "_route_v2", fake_route)
