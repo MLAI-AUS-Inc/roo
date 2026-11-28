@@ -19,6 +19,14 @@ describes the cutoff labels, unavailable periods and remaining source checks.
 
 ## Client experience
 
+“Who did what hours on Mark Ghiasy’s Master App from August through November 2026?”
+returns a monthly stacked contributor chart in the requester’s DM. “Worker
+breakdown on Study Nash over the last three months” uses the same chart and the
+project’s own hours source. A chart request in a DM thread gets its result in
+that thread. Months without attributable work stay visible. The chart uses the
+available verified work and carries its coverage dates. A private worker picks
+up these requests while scheduled reports and finance checks run separately.
+
 - “How many of my 40 Studio hours have we used this month?”
 - “Break down my Studio hours by project and builder.”
 - “Studio hours for August 2026.”
@@ -114,6 +122,40 @@ Shared monthly allowance across all your projects.
 • Project B: 10.5h
   Alice 2.5h · Bob 8h
 ```
+
+### Contributor charts
+
+- `@Roo show both contributor charts for Master App for the last two months.`
+- `@Roo show a stacked bar of hours by person across all my projects this month.`
+- `@Roo plot cumulative hours by person for Devashi Desai’s Study Nash project for the last three months.`
+- `@Roo show the work behind those hours.`
+
+In the project composition chart, each stacked bar represents one project. Its segments show the hours attributed
+to each contributor over the requested period. The cumulative chart shows one
+line per contributor, starting with hours counted in that period. Across several
+projects, each line adds that person's hours across the selected projects.
+Contributor colours match between the two charts in a report.
+
+Roo uses the same counted rows as the private hours breakdown and detailed CSV.
+Linear task charts label completed-ticket size estimates. Invoice and recorded
+work charts label their source quantities and any estimated monthly allocations.
+Rows with an unknown month contribute to the project bars and are identified
+separately on the cumulative chart. The charts describe historical usage.
+
+A client or event lead with a verified Studio reporting mapping can ask about
+their own projects. Staff can name a client within their existing reporting
+grants. The private worker matches a project name or ID inside that scope and
+sends the results to the requester’s DM. For a single project from a shared
+allowance, it reports usage without assigning the whole allowance to that project.
+If a name matches several accessible projects, use the project ID.
+
+On-demand contributor charts for recorded-hours projects use the private
+signed work source. The report shows the complete reviewed coverage date, the
+latest included work period and any gaps that qualify the subtotal. This
+source uses hours and contractor evidence independently of Xero payments. Work
+with insufficient evidence stays out of the charts and CSV. The backend
+source mode must be deployed before the private report worker.
+See the [implementation and verification plan](../plans/2026-11-26-studio-contributor-report-source.md).
 
 ## Hours and freshness
 
@@ -299,6 +341,9 @@ python -m roo.studio_report_worker --env-file .env.studio-reports \
 # Authorized staff preview for a named client:
 python -m roo.studio_report_worker --env-file .env.studio-reports \
   --preview recent --months 3 --actor VERIFIED_STAFF_SLACK_ID --client 'Example Client'
+# Owner preview of contributor charts for one mapped project:
+python -m roo.studio_report_worker --env-file .env.studio-reports \
+  --preview recent --months 2 --actor VERIFIED_CLIENT_SLACK_ID --project 'Master App' --chart both
 ```
 
 Preview verifies Slack/source identities and reads Linear. It writes local

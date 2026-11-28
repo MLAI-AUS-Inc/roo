@@ -77,6 +77,9 @@ class Settings(BaseSettings):
     # Slack
     SLACK_BOT_TOKEN: Optional[str] = None
     SLACK_SIGNING_SECRET: Optional[str] = None
+    ROO_MANUAL_TIME_SLACK_WORKSPACE_ID: str = ""
+    ROO_MANUAL_TIME_SLACK_REVIEW_CHANNEL_ID: str = ""
+    ROO_MANUAL_TIME_CHAT_ORIGIN: str = ""
     SLACK_REQUEST_MAX_AGE_SECONDS: int = 300
     SLACK_RECEIPT_TTL_SECONDS: int = 10 * 60
     SLACK_EVENT_PROCESSING_LEASE_SECONDS: int = 45
@@ -109,7 +112,6 @@ class Settings(BaseSettings):
     ROO_CONTEXTUAL_SHADOW_MODE: bool = False
     ROO_CONTEXTUAL_CHANNEL_IDS: str = ""
     ROO_CONTEXTUAL_MIN_CONFIDENCE: float = 0.90
-    ROO_CONTEXTUAL_INDIRECT_MENTION_CONFIDENCE: float = 0.90
     ROO_CONTEXTUAL_ADJACENCY_SECONDS: int = 3 * 60
     ROO_CONTEXTUAL_THREAD_TTL_SECONDS: int = 30 * 60
     ROO_CONTEXTUAL_MESSAGE_RECEIPT_TTL_SECONDS: int = 10 * 60
@@ -122,7 +124,7 @@ class Settings(BaseSettings):
     
     # LLM Providers (at least one required)
     OPENAI_API_KEY: Optional[str] = None
-    OPENAI_VISION_MODEL: str = "gpt-4.1-mini"
+    OPENAI_VISION_MODEL: str = "gpt-6.1-terra"
     GOOGLE_API_KEY: Optional[str] = None
     ANTHROPIC_API_KEY: Optional[str] = None
     
@@ -179,7 +181,7 @@ class Settings(BaseSettings):
     TIMEZONE: str = "Australia/Melbourne"
     # Used by router v2 and the legacy LLM fallback. Override via ROUTER_MODEL
     # in .env; re-run `scripts/run_routing_eval.py --mode v2` after any change.
-    ROUTER_MODEL: str = "gpt-5.5"
+    ROUTER_MODEL: str = "gpt-6.2-sol"
     LINEAR_MEETING_AUTO_CREATE_MIN_CONFIDENCE: float = 0.85
     LINEAR_MEETING_UNCERTAIN_MIN_CONFIDENCE: float = 0.65
     LINEAR_MEETING_EXTRACTION_CONCURRENCY: int = 3
@@ -187,6 +189,7 @@ class Settings(BaseSettings):
     LINEAR_MEETING_EXTRACTION_CHUNK_MAX_CHARS: int = 8000
     LINEAR_MEETING_EXTRACTION_RECOVERY_MAX_CHARS: int = 4000
     LINEAR_MEETING_EXTRACTION_RECOVERY_DEPTH: int = 2
+    LINEAR_MEETING_ASTRA_PROJECTS: str = ""
     LINEAR_TASK_SIZING_MODE: Optional[str] = None
     LINEAR_TASK_SIZING_AUTO_CREATE_MIN_CONFIDENCE: Optional[float] = None
     LINEAR_TASK_SIZING_CONTEXT_MAX_CHARS: Optional[int] = None
@@ -208,6 +211,7 @@ class Settings(BaseSettings):
     COWORKING_RETRY_POLL_SECONDS: float = 30.0
     COWORKING_INTENT_RETENTION_DAYS: int = 30
     FOUNDER_ACCOUNT_LINK_ENABLED: bool = False
+    ROO_POINTS_SLACK_APPROVAL_RECOVERY_ENABLED: bool = True
     ROO_POINTS_TOPUP_ENABLED: bool = False
     ROO_EVENT_DISCOUNTS_ENABLED: bool = False
     ROO_EVENT_DISCOUNTS_SLACK_TEAM_ID: str = ""
@@ -258,7 +262,7 @@ class Settings(BaseSettings):
     # validation below requires a strong key and a separate safety-id salt.
     SIM_PATIENT_API_KEY: Optional[str] = None
     SIM_PATIENT_SAFETY_SALT: Optional[str] = None
-    SIM_PATIENT_MODEL: str = "gpt-5.6-terra"
+    SIM_PATIENT_MODEL: str = "gpt-6.1-terra"
     SIM_PATIENT_REASONING_EFFORT: str = "low"
     # Must remain below MLAI Backend's 24s read timeout so abandoned model
     # calls do not outlive their authenticated gateway request.
@@ -395,10 +399,6 @@ class Settings(BaseSettings):
             )
         if not 0.5 <= self.ROO_CONTEXTUAL_MIN_CONFIDENCE <= 1.0:
             raise ValueError("ROO_CONTEXTUAL_MIN_CONFIDENCE must be between 0.5 and 1.0")
-        if not 0.5 <= self.ROO_CONTEXTUAL_INDIRECT_MENTION_CONFIDENCE <= 1.0:
-            raise ValueError(
-                "ROO_CONTEXTUAL_INDIRECT_MENTION_CONFIDENCE must be between 0.5 and 1.0"
-            )
         if self.ROO_CONTEXTUAL_ADJACENCY_SECONDS <= 0:
             raise ValueError("ROO_CONTEXTUAL_ADJACENCY_SECONDS must be positive")
         if self.ROO_CONTEXTUAL_THREAD_TTL_SECONDS <= 0:

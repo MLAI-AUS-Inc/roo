@@ -2606,6 +2606,47 @@ class MLAIBackendClient:
             expected_date=booking_date,
         )
 
+    async def book_coworking_for_profile(
+        self,
+        admin_slack_user_id: str,
+        target_profile_id: str,
+        booking_date: str,
+        slack_channel_id: Optional[str] = None,
+        *,
+        operation_id: Optional[str] = None,
+    ) -> dict:
+        """Admin check-in for an MLAI member who has no linked Slack account.
+
+        The backend re-checks the admin's Points Admin role for this path.
+        """
+        payload = {
+            "admin_slack_user_id": admin_slack_user_id,
+            "target_profile_id": target_profile_id,
+            "date": booking_date,
+        }
+        if operation_id:
+            payload["operation_id"] = str(operation_id).strip()
+        if slack_channel_id:
+            payload["slack_channel_id"] = slack_channel_id
+        response = await self._request(
+            "POST",
+            f"{self._points_base}/coworking/book/",
+            json=payload,
+            timeout=15.0,
+            transport_retries=1,
+            retry_backoff_seconds=0.5,
+            circuit_breaker=True,
+        )
+        response.raise_for_status()
+        try:
+            result = response.json()
+        except ValueError as exc:
+            raise MLAIBackendUnavailableError(
+                "MLAI backend returned invalid JSON after coworking booking",
+                reason_code="invalid_backend_response",
+            ) from exc
+        return validate_coworking_booking_result(result, expected_date=booking_date)
+
     async def book_coworking_many(
         self,
         admin_slack_user_id: str,
@@ -3861,18 +3902,24 @@ class MLAIBackendClient:
         )
         return response.json()
 
-    async def approve_points_request(self, request_id: int, admin_slack_id: str) -> dict:
+    async def approve_points_request(
+        self, request_id: int, admin_slack_id: str, *, recover_slack_confirmation: bool = False,
+    ) -> dict:
         """Approve a pending points request."""
         endpoint = f"{self._points_base}/requests/{request_id}/approve/"
+
+        payload = {"admin_slack_id": admin_slack_id}
+        if recover_slack_confirmation:
+            payload["recover_slack_confirmation"] = True
 
         try:
             response = await self._request(
                 "POST",
                 endpoint,
-                json={"admin_slack_id": admin_slack_id},
+                json=payload,
                 timeout=15.0,
                 circuit_breaker=True,
-                use_admin_headers=True,
+                use_admin_headers=not recover_slack_confirmation,
             )
         except Exception as exc:
             self._log_points_request_transport_error(
@@ -3899,6 +3946,27 @@ class MLAIBackendClient:
             status=response.status_code,
         )
         return response.json()
+
+    async def claim_points_confirmation(self) -> dict | None:
+        response = await self._request(
+            "POST", f"{self._points_base}/requests/claim-slack-confirmation/",
+            timeout=10.0,
+        )
+        # Roo may boot during a backend rollback or a rolling release.
+        if response.status_code in (204, 404):
+            return None
+        response.raise_for_status()
+        return response.json()
+
+    async def record_points_confirmation(self, request_id: int, channel_id: str, message_id: str) -> None:
+        """Identify the confirmation which must reach the original Chat thread first."""
+        response = await self._request(
+            "POST",
+            f"{self._points_base}/requests/{request_id}/slack-confirmation/",
+            json={"channel_id": channel_id, "message_id": message_id},
+            timeout=10.0,
+        )
+        response.raise_for_status()
 
     async def approve_reward(self, admin_slack_id: str, redemption_id: str) -> dict:
         """Approve a reward redemption request (admin only)."""
@@ -3987,6 +4055,19 @@ class MLAIBackendClient:
         )
         self._raise_for_status_or_backend_unavailable(response)
         return response.json()
+
+    async def confirm_boost_mirror_removal(self, admission_id: int, submission_key: str) -> None:
+        """Request durable Chat cleanup after Slack confirms a rejected root is gone."""
+        response = await self._request(
+            "POST",
+            f"{self._points_base}/boost-posts/admissions/{admission_id}/mirror-removal/",
+            json={"submission_key": submission_key},
+            timeout=10.0,
+            circuit_breaker=True,
+        )
+        self._raise_for_status_or_backend_unavailable(response)
+        if response.json().get("status") not in {"enqueued", "duplicate", "no_active_mirror"}:
+            raise ValueError("Unexpected boost mirror removal acknowledgement")
 
     async def award_first_channel_post(
         self,

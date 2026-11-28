@@ -26,6 +26,8 @@ from .config import get_settings, Settings, validate_runtime_security
 from .timesheet_commands import enqueue as enqueue_timesheet, enqueue_event as enqueue_timesheet_event
 from .invoice_commands import enqueue as enqueue_invoice, enqueue_event as enqueue_invoice_event
 from .agent import RooAgent, get_agent
+from . import manual_time
+from .points_confirmation_delivery import points_confirmation_retry_loop
 from .addressing import (
     candidate_reason_for_message,
     contains_bot_mention,
@@ -434,13 +436,16 @@ def _linear_meeting_followup_decision(text: str) -> Optional[str]:
 
 def _linear_meeting_batch_summary(batch: dict[str, Any]) -> str:
     counts = batch.get("counts") if isinstance(batch.get("counts"), dict) else {}
-    approved = int(counts.get("approved") or 0)
+    approved = int(counts.get("created", counts.get("approved")) or 0)
+    already_tracked = int(counts.get("alreadyTracked") or 0)
     rejected = int(counts.get("rejected") or 0)
     failed = int(counts.get("failed") or 0)
     message = (
         f"Linear meeting actions updated: {approved} created, "
         f"{rejected} rejected, {failed} failed."
     )
+    if already_tracked:
+        message += f" {already_tracked} already tracked in Linear."
     for item in batch.get("items") or []:
         if not isinstance(item, dict) or item.get("status") != "approved":
             continue
@@ -613,7 +618,6 @@ async def _handle_contextual_slack_message(
         candidate_reason=candidate_reason,
         explicit_mention=explicit_mention,
         min_implicit_confidence=settings.ROO_CONTEXTUAL_MIN_CONFIDENCE,
-        indirect_mention_confidence=settings.ROO_CONTEXTUAL_INDIRECT_MENTION_CONFIDENCE,
         model=(settings.ROO_CONTEXTUAL_MODEL or None),
         classifier_timeout_seconds=settings.ROO_CONTEXTUAL_CLASSIFIER_TIMEOUT_SECONDS,
     )
@@ -2844,6 +2848,8 @@ async def lifespan(app: FastAPI):
     start_here_intro_task: Optional[asyncio.Task] = None
     meeting_room_action_retry_task: Optional[asyncio.Task] = None
     jobs_scheduler_task: Optional[asyncio.Task] = None
+    points_confirmation_task: Optional[asyncio.Task] = None
+    manual_time_task: Optional[asyncio.Task] = None
     print(f"🦘 Roo Standalone starting...")
     print(f"   Surface: {settings.ROO_SURFACE}")
     print(f"   LLM Provider: {settings.default_llm_provider}")
@@ -2870,6 +2876,12 @@ async def lifespan(app: FastAPI):
             )
         )
         app.state.coworking_retry_task = coworking_retry_task
+        if manual_time.enabled(settings):
+            manual_time_task = asyncio.create_task(manual_time.delivery_loop(settings))
+        if _points_confirmation_recovery_enabled(settings):
+            points_confirmation_task = asyncio.create_task(
+                points_confirmation_retry_loop(_make_mlai_backend_client())
+            )
         if settings.MEETING_ROOM_BOOKING_ENABLED:
             meeting_room_action_store = get_meeting_room_action_store(
                 settings.SLACK_RECEIPTS_DB_PATH
@@ -2916,6 +2928,14 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        if manual_time_task:
+            manual_time_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await manual_time_task
+        if points_confirmation_task:
+            points_confirmation_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await points_confirmation_task
         if meeting_room_action_retry_task:
             meeting_room_action_retry_task.cancel()
             with suppress(asyncio.CancelledError):
@@ -3378,9 +3398,12 @@ async def slack_events(
             if boost_channel_id and event.get("channel") == boost_channel_id:
                 thread_ts = str(event.get("thread_ts") or "")
                 message_ts = str(event.get("ts") or "")
-                if thread_ts and message_ts and thread_ts != message_ts:
+                if not message_ts:
+                    await _complete_slack_event_receipt(request)
+                    return JSONResponse(status_code=200, content={})
+                if thread_ts and thread_ts != message_ts:
                     _start_slack_event_task(request, handle_link_love_reply(event))
-                elif not thread_ts:
+                else:
                     _start_slack_event_task(
                         request,
                         handle_boost_root_post(
@@ -3390,10 +3413,7 @@ async def slack_events(
                             ),
                         )
                     )
-                if (thread_ts and message_ts and thread_ts != message_ts) or not thread_ts:
-                    return _slack_event_response(request, work_pending=True)
-                await _complete_slack_event_receipt(request)
-                return JSONResponse(status_code=200, content={})
+                return _slack_event_response(request, work_pending=True)
         
         is_dm = event.get("channel_type") == "im"
         if is_dm:
@@ -3761,6 +3781,14 @@ async def _resolve_points_request_for_reaction(
     return None
 
 
+def _points_confirmation_recovery_enabled(settings: Settings) -> bool:
+    return bool(
+        getattr(settings, "ROO_POINTS_SLACK_APPROVAL_RECOVERY_ENABLED", False)
+        and settings.ROO_SURFACE == "public"
+        and settings.ROO_API_KEY
+    )
+
+
 async def _handle_reaction_added(event: dict):
     """Handle Slack emoji approvals for pending points requests."""
     reactor_user_id = event.get("user")
@@ -3777,6 +3805,11 @@ async def _handle_reaction_added(event: dict):
     print(f"✅ Reaction approval attempt from {reactor_user_id} on {channel_id}:{message_ts}")
 
     try:
+        current_settings = get_settings()
+        if (manual_time.enabled(current_settings)
+                and channel_id == current_settings.ROO_MANUAL_TIME_SLACK_REVIEW_CHANNEL_ID):
+            if await manual_time.approve_reaction(current_settings, event):
+                return
         boost_recheck = await handle_boost_recheck_reaction(event)
         if boost_recheck.get("handled"):
             return
@@ -3808,7 +3841,12 @@ async def _handle_reaction_added(event: dict):
             return
 
         try:
-            result = await client.approve_points_request(int(request_id), reactor_user_id)
+            if _points_confirmation_recovery_enabled(settings):
+                result = await client.approve_points_request(
+                    int(request_id), reactor_user_id, recover_slack_confirmation=True,
+                )
+            else:
+                result = await client.approve_points_request(int(request_id), reactor_user_id)
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code in (404, 409):
                 forget_points_request_summary(channel_id, message_ts)
@@ -3859,7 +3897,11 @@ async def _handle_reaction_added(event: dict):
                     f"exc_type={exc.__class__.__name__}"
                 )
 
-        post_message(
+        if result.get("slack_confirmation_queued"):
+            forget_points_request_summary(channel_id, message_ts)
+            return
+
+        confirmation = post_message(
             channel=channel_id,
             text=(
                 f"✅ Points request approved by <@{reactor_user_id}>.\n\n"
@@ -3868,6 +3910,18 @@ async def _handle_reaction_added(event: dict):
             ),
             thread_ts=thread_ts,
         )
+        if result.get("chat_level_up_pending") and confirmation and confirmation.get("ok"):
+            for attempt in range(3):
+                try:
+                    await client.record_points_confirmation(
+                        int(request_id), channel_id, confirmation["ts"],
+                    )
+                    break
+                except Exception as exc:
+                    if attempt == 2:
+                        print(f"Roo points confirmation receipt failed: {type(exc).__name__}")
+                    else:
+                        await asyncio.sleep(0.2 * (2 ** attempt))
         forget_points_request_summary(channel_id, message_ts)
 
     except Exception as exc:
@@ -3918,6 +3972,10 @@ async def slack_commands(
             "response_type": "ephemeral",
             "text": "This Roo deployment is not available in this context.",
         }
+    if command in {"/roo", "/roo-dev"} and manual_time.enabled(settings):
+        manual_mode = {"request points": "member", "award points": "admin"}.get(text.strip().lower())
+        if manual_mode:
+            return await manual_time.open_modal(settings, form, manual_mode)
     if command == "/coworking-today":
         return {
             "response_type": "ephemeral",
@@ -6695,6 +6753,12 @@ async def slack_actions(
 
 
 async def _handle_slack_action_payload(request: Request, payload: dict):
+    view = payload.get("view") or {}
+    if str(view.get("callback_id", "")).startswith(manual_time.CALLBACK_PREFIX):
+        settings = _request_settings(request)
+        if not manual_time.enabled(settings):
+            return JSONResponse(content={})
+        return JSONResponse(content=await manual_time.modal_action(settings, payload))
     interactive_actions = payload.get("actions", [])
     early_interactive_action = (
         interactive_actions[0]

@@ -4,6 +4,123 @@ A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
 
+## 2026-11-27
+
+- Studio payment burndowns list all verified projects and show recorded work
+  awaiting paid-hour credits or the remaining credits. Unavailable project
+  hours are labelled in partial reports. Routing coverage includes requests
+  for unpaid hours across all of a client's projects.
+
+- Studio worker-breakdown requests render a monthly contributor chart from scoped
+  report rows. A private worker watches new chart requests while finance and
+  scheduled reports run. DM requests receive the chart in their originating
+  private thread after recipient verification. Tested the original Slack wording,
+  trailing months, partial and unallocated hours, queue wakeup and delivery retries.
+  The Studio, timesheet, invoice worker and payment reminder suites passed 926
+  tests. The skill executor suites passed 34 tests and the skill linter passed.
+
+## 2026-11-26
+
+- Audited draft Roo PR #341 against the contributor report waiting notice.
+  Its 59 contributor, refresh and daily-worker tests passed. A separate
+  offline queue check reproduced the three simultaneous review gaps and zero
+  chart uploads. The [source fix plan](plans/2026-11-26-studio-contributor-report-source.md)
+  records the remaining backend, worker and private review work.
+
+- On-demand contributor charts use a signed hours source independent of
+  customer payment verification. The worker verifies scope, review coverage
+  and the frozen cutoff. Client balance reports now account for verified
+  credit notes without converting their value to purchased hours.
+
+- Contributor chart footers show the complete review cutoff and latest
+  included work date from the signed report. Tests cover both exports.
+
+## 2026-11-23
+
+- Roo retries rejected Boost My Startup deletions from its durable admission
+  store and checks for due removals when the same post is edited. Offline
+  moderation tests cover Slack timeouts, restarts, file shares and edits
+  without a second points charge. After Slack confirms removal, Roo retries
+  handing it to the Chat bridge until the backend acknowledges the receipt.
+
+- Studio hours reports can chart hours by contributor across a client's
+  projects or for one verified project. The bars and cumulative lines use
+  the same work rows as the detailed report. Offline tests cover source
+  attribution, date coverage, project grants and private delivery retries.
+
+## 2026-11-21
+
+- Roo accepts volunteer-time requests and direct awards through native Slack
+  forms. Tests cover duration presets, exact credits, draft identity and
+  recovery of private review messages.
+
+- Public Roo recovers Slack approval confirmations from the backend queue after
+  a restart. Retries check the original thread and bridge receipt before
+  posting again. Offline points tests cover the missing-message and lost-receipt
+  cases alongside the existing reaction approvals.
+
+## 2026-11-20
+
+- Large meeting requests reconcile tasks and update evidence in separate
+  bounded groups. Roo attaches the original action evidence in code, keeps
+  duplicate checks across groups, and combines anchored facts into one update.
+  Publication requires consistent, explicitly reported project health.
+- Combined update requests recognize “extract and assign” as a request for
+  proposals with suggested owners. Large meeting reconciliations preserve
+  source evidence and all shortlisted issue IDs while shortening issue
+  descriptions to fit the context budget. Large reconciliations have a
+  bounded three-minute inference deadline, including structured retries.
+- Preserved grounded new commitments when the project inventory only has
+  non-exact keyword matches. Exact-title matches, explicit issue relationships
+  and backend write checks still apply. The extended offline repeat-meeting
+  replay covers repeated work and an optional invitation. Roo prioritizes
+  delivery progress in drafts, matches a supported full name before partial
+  names, and retries unverifiable transcript quotes at smaller scopes.
+- Roo reconciles transcript commitments with paged Linear project history before
+  drafting an update or suggesting tasks. Sol reads each source once. Opted-in
+  projects use Astra for complex reconciliation. Linear publication requires
+  explicit intent and evidence of project health. The backend rechecks meeting
+  proposals at approval and uses durable receipts to recover uncertain writes.
+  Offline replay covered a first meeting, a paraphrased repeat with one new
+  deliverable, and an unchanged resubmission.
+
+## 2026-11-19
+
+- Roo always answers an explicit @Roo mention again. Once #327 fixed the
+  addressing classifier's model calls, the classifier could veto direct
+  mentions at 90% confidence, and in a 14:10 burst of "@Roo book" requests in
+  #cowork-and-chill-melbourne it silently skipped three. The model now only
+  decides implicit follow-ups. The deterministic check still ignores mentions
+  that teach the command ("you'll need to say @Roo topup"). Removed the unused
+  `ROO_CONTEXTUAL_INDIRECT_MENTION_CONFIDENCE` setting. The full `tests/roo`
+  suite passes offline: 3256 passed.
+- Roo now shows the numbers when a booking or award fails for lack of Roo
+  Points: "Not enough Roo Points: **3** available, **8** needed. DM Roo
+  `topup` to add more." Previously Roo hid the numbers and said only "There
+  are not enough Roo Points for this action". A booking rejected on a
+  background retry also keeps its shortfall (`insufficient_points:3:8`)
+  instead of saying only "contact an MLAI admin".
+- Coworking confirmations in the channel now show the remaining balance
+  ("Balance remaining: 9 points", or "Their balance: 13 pts" for admin
+  check-ins). Before, it went only by DM. A check-in by MLAI profile uses the
+  backend's new `points_balance`. The full `tests/roo` suite passes offline:
+  3255 passed.
+
+## 2026-11-18
+
+- Updated OpenAI model roles and migrated GPT-6 tool selection to Responses. Added request-shape coverage for required tools and optional arguments.
+
+## 2026-11-17
+
+- Admins can check in MLAI Chat members who have no linked Slack account.
+  Bridged coworking check-ins take targets only from the backend-verified
+  recipients. A recipient without a Slack ID is booked by MLAI profile through
+  the backend, which re-checks the Points Admin role. Model-extracted names are
+  no longer treated as Slack IDs: previously "book in @Isaak" queued an endless
+  retry for `slack_user_id="Isaak Eriksson"`. Backend profile booking deploys
+  first. 72 coworking, 54 bridge-mention, 11 admin-batch, 158 points/internal
+  and 71 skill-contract tests pass offline.
+
 ## 2026-11-16
 
 - Standard-price coworking confirmations link to the Pulse update editor in MLAI

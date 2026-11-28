@@ -16,6 +16,7 @@ from .timesheets import UNITS, TimesheetError, csv_file, reconstruct, timestamp
 
 TZ = ZoneInfo('Australia/Melbourne')
 _chart_lock = Lock()
+CONTRIBUTOR_CHARTS = ('stacked', 'cumulative', 'both', 'monthly')
 
 
 def month_offset(month, offset):
@@ -68,6 +69,16 @@ def resolve_period(params, now, *, beginning=None):
     if 'client' in params:
         client_key(params['client'])
         selector['client'] = ' '.join(params['client'].split())
+    if 'project' in params:
+        project = params['project']
+        if (not isinstance(project, str) or not project.strip() or len(project) > 200
+                or any(ord(char) < 32 for char in project)):
+            raise TimesheetError('invalid_report_project')
+        selector['project'] = ' '.join(project.split())
+    if 'chart' in params:
+        if params['chart'] not in CONTRIBUTOR_CHARTS:
+            raise TimesheetError('invalid_report_chart')
+        selector['chart'] = params['chart']
     return selector, start, end
 
 
@@ -280,7 +291,8 @@ def project_breakdown(report, selected, project_ids=None):
             key = (row['builder_id'], row['builder'])
             builders[key] = builders.get(key, 0) + row['units']
         units = sum(row['units'] for row in rows)
-        uncertain = any(item.get('project') == project_name for item in report.get('exceptions', []))
+        uncertain = (project_id in report.get('unavailable_project_ids', [])
+                     or any(item.get('project') == project_name for item in report.get('exceptions', [])))
         amount = ('Unavailable' if uncertain and not units else
                   display_hours(units, report.get('unit_scale', 4)) + ('h + unverified' if uncertain else 'h'))
         parts.append(f"• *{_escape(project_name)}: {amount}*")
@@ -349,7 +361,8 @@ def summary(report):
         parts.append('*' + reviewed_cutoff_notice(report) + '*')
     if report.get('period_has_coverage') is False:
         parts.append('Hours are unavailable for the requested period; reviewed coverage ends '
-                     + report['coverage_through'] + '. Missing activity has not been counted as zero.')
+                     + report.get('work_reviewed_through', report['coverage_through'])
+                     + '. Missing activity has not been counted as zero.')
         return '\n'.join(parts)
     many = len(report['monthly']) > 1
     current = timestamp(report['generated_at']).astimezone(TZ).strftime('%Y-%m')
@@ -367,7 +380,9 @@ def summary(report):
         parts.append(f"*{hours(report['unallocated_units'])}h included in this total have no confirmed monthly split.* "
                      'They are shown separately from monthly usage, not assigned to invoice/payment dates.')
     if report.get('estimated_month_units'):
-        parts.append(f"*{hours(report['estimated_month_units'])}h have estimated month assignments.* "
+        estimate_basis = ('use estimated dates or month allocations' if report.get('work_reviewed_through')
+                          else 'have estimated month assignments')
+        parts.append(f"*{hours(report['estimated_month_units'])}h {estimate_basis}.* "
                      'These redistribute existing hours; the detailed report explains each invoice/work-date assumption.')
     for month in report['monthly']:
         if month.get('coverage_available') is False:
@@ -383,10 +398,13 @@ def summary(report):
             usage += f' · {hours(allowance)}h allowance' if allowance is not None else ''
         parts.append(f"\n*{month_label(month['month'])} — {usage}*"
                      + (f" · through {report['coverage_through']}" if report.get('recorded_snapshot') and not mixed
-                        and month['month'] == report['coverage_through'][:7] and report.get('partial') else
+                        and month['month'] == report['coverage_through'][:7] and report.get('partial')
+                        and not report.get('work_reviewed_through') else
                         ' · month to date' if many and month['month'] == current else ''))
         if month.get('estimated_units'):
-            parts.append(f"Includes {hours(month['estimated_units'])}h assigned using estimated work months."
+            month_basis = ('estimated dates or month allocations' if report.get('work_reviewed_through')
+                           else 'estimated work months')
+            parts.append(f"Includes {hours(month['estimated_units'])}h assigned using {month_basis}."
                          + (" Remaining hours and overages aren't confirmed."
                             if allowance is not None and not month['unresolved'] else ''))
         if month['unresolved']:
@@ -417,7 +435,12 @@ def summary(report):
     from .studio_contract_cycles import cycle_summary
     parts.extend(cycle_summary(report))
     if report.get('recorded_snapshot'):
-        if mixed:
+        if report.get('work_reviewed_through'):
+            parts.append('Recorded project totals use invoice and submitted work quantities.')
+            if mixed:
+                parts.append(f'Linear task projects ({_escape(mixed[1])}) use completed-ticket size estimates read fresh through '
+                             + task_source_timestamp(report) + '.')
+        elif mixed:
             parts.append(f'\nReviewed projects ({_escape(mixed[0])}) use the same reviewed work records as the paid-credit chart. '
                          'These amounts are invoice/recorded hour-units, not verified clock time or confirmed billable entitlement.')
             parts.append('Reviewed project source: ' + report['source_as_of'][:10] +
@@ -763,8 +786,10 @@ def render_chart(report, breakdown=None):
                 axes.set_xlabel('Invoice/recorded hour-units by project' if report.get('recorded_snapshot') else 'Recorded hours by project')
             axes.set_xlim(0, max([1, *values]) * 1.23)
             for index, value in enumerate(values):
-                uncertain = any(item.get('project') in {report['projects'][key] for key in groups[index]['project_ids']}
-                                for item in report.get('exceptions', []))
+                group_ids = set(groups[index]['project_ids'])
+                uncertain = (bool(group_ids.intersection(report.get('unavailable_project_ids', [])))
+                             or any(item.get('project') in {report['projects'][key] for key in group_ids}
+                                    for item in report.get('exceptions', [])))
                 label = ('Unavailable' if uncertain and not value else
                          display_hours(round(value * scale), scale) + ('h + unverified' if uncertain else 'h'))
                 axes.text(value + max([1, *values]) * .025, index, label, va='center', weight='bold')
