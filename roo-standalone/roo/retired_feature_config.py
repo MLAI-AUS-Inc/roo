@@ -11,6 +11,7 @@ import tempfile
 RETIRED_KEYS = frozenset({
     "VICTOR_AI_ROO_SIGNING_SECRET", "VICTOR_AI_SKILL_ENABLED",
     "VICTOR_AI_SLACK_CHANNEL_NAME", "VICTOR_AI_BACKEND_TIMEOUT_SECONDS",
+    "OFFICE_MANAGER_ACTIONS_ENABLED",
 })
 ENV_ASSIGNMENT = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$")
 
