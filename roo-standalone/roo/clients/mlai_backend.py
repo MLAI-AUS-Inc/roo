@@ -43,6 +43,31 @@ class MLAIBackendUnavailableError(RuntimeError):
         self.reason_code = reason_code
 
 
+class MLAIBackendNativeMirrorPendingError(MLAIBackendUnavailableError):
+    """The backend is still linking a native MLAI Chat boost post to its Slack mirror.
+
+    ``retry_after_seconds`` and ``retry_window_seconds`` come from the 503 body and
+    are ``None`` when the backend did not send a usable value.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        retry_after_seconds: Optional[float] = None,
+        retry_window_seconds: Optional[float] = None,
+    ) -> None:
+        super().__init__(message, reason_code="native_mirror_pending")
+        self.retry_after_seconds = retry_after_seconds
+        self.retry_window_seconds = retry_window_seconds
+
+
+def _positive_seconds(value: Any) -> Optional[float]:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if value > 0 else None
+
+
 class PointsAwardValidationError(ValueError):
     """A local rejection before an award request could have been sent."""
 
@@ -4032,6 +4057,7 @@ class MLAIBackendClient:
         social_post_url: Optional[str] = None,
         timeout: float = 30.0,
         recheck_insufficient_points: bool = False,
+        retrying_native_mirror: bool = False,
     ) -> dict:
         """Atomically price and debit one boost post in mlai-backend."""
 
@@ -4046,6 +4072,8 @@ class MLAIBackendClient:
             "source": "roo_slack_event",
             "recheck_insufficient_points": bool(recheck_insufficient_points),
         }
+        if retrying_native_mirror:
+            payload["retrying_native_mirror"] = True
         response = await self._request(
             "POST",
             f"{self._points_base}/boost-posts/admissions/",
@@ -4053,6 +4081,17 @@ class MLAIBackendClient:
             timeout=max(1.0, float(timeout)),
             circuit_breaker=True,
         )
+        if response.status_code == 503:
+            try:
+                body = response.json()
+            except ValueError:
+                body = {}
+            if isinstance(body, dict) and str(body.get("code") or "").strip().lower() == "native_mirror_pending":
+                raise MLAIBackendNativeMirrorPendingError(
+                    str(body.get("message") or "Native MLAI Chat mirror is still being linked"),
+                    retry_after_seconds=_positive_seconds(body.get("retry_after_seconds")),
+                    retry_window_seconds=_positive_seconds(body.get("retry_window_seconds")),
+                )
         self._raise_for_status_or_backend_unavailable(response)
         return response.json()
 

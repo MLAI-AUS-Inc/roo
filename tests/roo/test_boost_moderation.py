@@ -656,6 +656,191 @@ async def test_ambiguous_backend_failure_retries_without_deleting(tmp_path, monk
     ) == "pending"
 
 
+@pytest.mark.asyncio
+async def test_native_mirror_pending_retries_for_the_backend_window_without_notice(
+    tmp_path, monkeypatch
+):
+    from roo.clients.mlai_backend import MLAIBackendNativeMirrorPendingError
+
+    settings = moderation_settings(BOOST_POST_AUTO_DELETE_ENABLED=True)
+    monkeypatch.setattr(module, "get_settings", lambda: settings)
+    clock = {"now": 1_800_000_000.0}
+    monkeypatch.setattr(module, "_now", lambda: clock["now"])
+    store = BoostPostAdmissionStore(tmp_path / "admissions.db")
+
+    retry_window = 24 * 60 * 60 + 15 * 60
+
+    class MirrorPendingClient:
+        def __init__(self):
+            self.calls = 0
+
+        async def admit_boost_post(self, **payload):
+            self.calls += 1
+            raise MLAIBackendNativeMirrorPendingError(
+                "Native MLAI Chat mirror is still being linked",
+                retry_after_seconds=15,
+                retry_window_seconds=retry_window,
+            )
+
+    client = MirrorPendingClient()
+    posts = []
+    dms = []
+    deletes = []
+    result = await handle_boost_root_post(
+        root_event(),
+        workspace_id="TTEAM123",
+        store=store,
+        client=client,
+        post_message_fn=lambda **kwargs: posts.append(kwargs),
+        send_dm_fn=lambda *args, **kwargs: dms.append((args, kwargs)),
+        delete_fn=lambda **kwargs: deletes.append(kwargs),
+    )
+    assert result["status"] == "retry"
+    admission = store.get("CBOOST123", "1800000000.123456")
+    assert admission["next_attempt_at"] == clock["now"] + 15
+
+    # Well past the usual five-attempt budget, but inside the backend's window.
+    for _ in range(10):
+        clock["now"] += 15
+        await process_due_boost_posts_once(
+            store=store,
+            client=client,
+            post_message_fn=lambda **kwargs: posts.append(kwargs),
+            send_dm_fn=lambda *args, **kwargs: dms.append((args, kwargs)),
+        )
+    admission = store.get("CBOOST123", "1800000000.123456")
+    assert client.calls == 11
+    assert admission["status"] == "retry"
+    assert admission["pending_notified_at"] is None
+    assert posts == [] and dms == [] and deletes == []
+    assert boost_reward_admission_decision(
+        "CBOOST123", "1800000000.123456", store=store
+    ) == "pending"
+
+    # After the window and grace period Roo stops and tells the member.
+    clock["now"] = 1_800_000_000.0 + retry_window + 120
+    await process_due_boost_posts_once(
+        store=store,
+        client=client,
+        post_message_fn=lambda **kwargs: posts.append(kwargs),
+        send_dm_fn=lambda *args, **kwargs: dms.append((args, kwargs)),
+    )
+    admission = store.get("CBOOST123", "1800000000.123456")
+    assert admission["status"] == "blocked"
+    assert len(dms) == 1
+    assert posts == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("link_delay", [30 * 60, 24 * 60 * 60 + 14 * 60])
+async def test_late_native_mirror_uses_original_charge_after_worker_restart(
+    tmp_path, monkeypatch, link_delay
+):
+    from roo.clients.mlai_backend import MLAIBackendNativeMirrorPendingError
+
+    monkeypatch.setattr(module, "get_settings", moderation_settings)
+    clock = {"now": 1_800_000_000.0}
+    monkeypatch.setattr(module, "_now", lambda: clock["now"])
+    db_path = tmp_path / "admissions.db"
+    posts = []
+    dms = []
+
+    class Client:
+        async def admit_boost_post(self, **payload):
+            if clock["now"] < 1_800_000_000.0 + link_delay:
+                raise MLAIBackendNativeMirrorPendingError(
+                    "Native mirror pending",
+                    retry_after_seconds=15,
+                    retry_window_seconds=24 * 60 * 60 + 15 * 60,
+                )
+            assert payload["retrying_native_mirror"] is True
+            return {
+                "status": "approved",
+                "charged_points": 8,
+                "ledger_entry_id": 42,
+                "native_origin": True,
+            }
+
+    client = Client()
+    result = await handle_boost_root_post(
+        root_event(), workspace_id="TTEAM123", store=BoostPostAdmissionStore(db_path),
+        client=client, post_message_fn=lambda **kwargs: posts.append(kwargs),
+    )
+    assert result["status"] == "retry"
+    store = BoostPostAdmissionStore(db_path)
+    for age in (17 * 60, link_delay):
+        clock["now"] = 1_800_000_000.0 + age
+        await process_due_boost_posts_once(
+            store=store, client=client,
+            post_message_fn=lambda **kwargs: posts.append(kwargs),
+            send_dm_fn=lambda *args, **kwargs: dms.append((args, kwargs)),
+        )
+        admission = store.get("CBOOST123", "1800000000.123456")
+        assert admission["status"] == ("approved" if age == link_delay else "retry")
+
+    assert json.loads(admission["backend_result_json"])["ledger_entry_id"] == 42
+    assert dms == []
+    assert len(posts) == 1
+    assert "already cost 8 Roo points in MLAI Chat" in posts[0]["text"]
+
+
+@pytest.mark.asyncio
+async def test_plain_error_after_mirror_pending_answers_keeps_its_own_budget(
+    tmp_path, monkeypatch
+):
+    from roo.clients.mlai_backend import (
+        MLAIBackendNativeMirrorPendingError,
+        MLAIBackendUnavailableError,
+    )
+
+    settings = moderation_settings(BOOST_POST_AUTO_DELETE_ENABLED=True)
+    monkeypatch.setattr(module, "get_settings", lambda: settings)
+    clock = {"now": 1_800_000_000.0}
+    monkeypatch.setattr(module, "_now", lambda: clock["now"])
+    store = BoostPostAdmissionStore(tmp_path / "admissions.db")
+
+    class FlakyClient:
+        def __init__(self):
+            self.calls = 0
+
+        async def admit_boost_post(self, **payload):
+            self.calls += 1
+            if self.calls <= 8:
+                raise MLAIBackendNativeMirrorPendingError(
+                    "Native MLAI Chat mirror is still being linked",
+                    retry_after_seconds=15,
+                    retry_window_seconds=900,
+                )
+            raise MLAIBackendUnavailableError("backend deploy in progress")
+
+    client = FlakyClient()
+    dms = []
+    await handle_boost_root_post(
+        root_event(),
+        workspace_id="TTEAM123",
+        store=store,
+        client=client,
+        post_message_fn=lambda **kwargs: None,
+        send_dm_fn=lambda *args, **kwargs: dms.append((args, kwargs)),
+        delete_fn=lambda **kwargs: None,
+    )
+    for _ in range(8):
+        clock["now"] += 60
+        await process_due_boost_posts_once(
+            store=store,
+            client=client,
+            post_message_fn=lambda **kwargs: None,
+            send_dm_fn=lambda *args, **kwargs: dms.append((args, kwargs)),
+        )
+    admission = store.get("CBOOST123", "1800000000.123456")
+    assert client.calls == 9
+    assert admission["mirror_pending_count"] == 8
+    # One ordinary error after eight pending answers is the first of five, not the last.
+    assert admission["status"] == "retry"
+    assert admission["next_attempt_at"] == clock["now"] + 15
+    assert dms == []
+
+
 def test_reward_decision_preserves_pre_cutoff_roots(tmp_path, monkeypatch):
     settings = moderation_settings()
     monkeypatch.setattr(module, "get_settings", lambda: settings)
