@@ -50,6 +50,8 @@ _BACKEND_REPLIES = {
     "skipped": "Skipped. Nothing was awarded.",
     "already_decided": "Someone has already decided this proposal, so nothing changed.",
     "version_conflict": "Someone has already decided this proposal, so nothing changed.",
+    "held_back": "This badge was manually revoked. The proposal stays open for review in MLAI Chat.",
+    "recognition_reversed": "The original work approval was reversed. The proposal stays open for review in MLAI Chat.",
     "ineligible": "They can't receive this badge right now, so nothing was awarded.",
     "self_approval_forbidden": "You can't approve a badge for yourself.",
     "nominator_cannot_approve": (

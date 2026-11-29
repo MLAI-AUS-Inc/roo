@@ -7113,6 +7113,10 @@ async def _handle_slack_action_payload(request: Request, payload: dict):
         return JSONResponse(status_code=200, content={})
         
     action_id = actions[0].get("action_id")
+    if action_id == manual_time.APPROVE_WITH_BADGE and payload_type == "block_actions":
+        reply = await manual_time.approve_with_badge(settings, payload, actions[0])
+        return JSONResponse(content={**reply, "replace_original": False})
+
     # Interactive messages structure is slightly different for TS
     message = payload.get("message", {})
     thread_ts = message.get("thread_ts") or message.get("ts")
