@@ -656,6 +656,79 @@ async def test_ambiguous_backend_failure_retries_without_deleting(tmp_path, monk
     ) == "pending"
 
 
+@pytest.mark.asyncio
+async def test_native_mirror_pending_retries_for_the_backend_window_without_notice(
+    tmp_path, monkeypatch
+):
+    from roo.clients.mlai_backend import MLAIBackendNativeMirrorPendingError
+
+    settings = moderation_settings(BOOST_POST_AUTO_DELETE_ENABLED=True)
+    monkeypatch.setattr(module, "get_settings", lambda: settings)
+    clock = {"now": 1_800_000_000.0}
+    monkeypatch.setattr(module, "_now", lambda: clock["now"])
+    store = BoostPostAdmissionStore(tmp_path / "admissions.db")
+
+    class MirrorPendingClient:
+        def __init__(self):
+            self.calls = 0
+
+        async def admit_boost_post(self, **payload):
+            self.calls += 1
+            raise MLAIBackendNativeMirrorPendingError(
+                "Native MLAI Chat mirror is still being linked",
+                retry_after_seconds=15,
+                retry_window_seconds=900,
+            )
+
+    client = MirrorPendingClient()
+    posts = []
+    dms = []
+    deletes = []
+    result = await handle_boost_root_post(
+        root_event(),
+        workspace_id="TTEAM123",
+        store=store,
+        client=client,
+        post_message_fn=lambda **kwargs: posts.append(kwargs),
+        send_dm_fn=lambda *args, **kwargs: dms.append((args, kwargs)),
+        delete_fn=lambda **kwargs: deletes.append(kwargs),
+    )
+    assert result["status"] == "retry"
+    admission = store.get("CBOOST123", "1800000000.123456")
+    assert admission["next_attempt_at"] == clock["now"] + 15
+
+    # Well past the usual five-attempt budget, but inside the backend's window.
+    for _ in range(10):
+        clock["now"] += 15
+        await process_due_boost_posts_once(
+            store=store,
+            client=client,
+            post_message_fn=lambda **kwargs: posts.append(kwargs),
+            send_dm_fn=lambda *args, **kwargs: dms.append((args, kwargs)),
+        )
+    admission = store.get("CBOOST123", "1800000000.123456")
+    assert client.calls == 11
+    assert admission["status"] == "retry"
+    assert admission["pending_notified_at"] is None
+    assert posts == [] and dms == [] and deletes == []
+    assert boost_reward_admission_decision(
+        "CBOOST123", "1800000000.123456", store=store
+    ) == "pending"
+
+    # After the window and grace period Roo stops and tells the member.
+    clock["now"] = 1_800_000_000.0 + 900 + 120
+    await process_due_boost_posts_once(
+        store=store,
+        client=client,
+        post_message_fn=lambda **kwargs: posts.append(kwargs),
+        send_dm_fn=lambda *args, **kwargs: dms.append((args, kwargs)),
+    )
+    admission = store.get("CBOOST123", "1800000000.123456")
+    assert admission["status"] == "blocked"
+    assert len(dms) == 1
+    assert posts == []
+
+
 def test_reward_decision_preserves_pre_cutoff_roots(tmp_path, monkeypatch):
     settings = moderation_settings()
     monkeypatch.setattr(module, "get_settings", lambda: settings)

@@ -20,7 +20,11 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import httpx
 
-from .clients.mlai_backend import MLAIBackendClient, MLAIBackendUnavailableError
+from .clients.mlai_backend import (
+    MLAIBackendClient,
+    MLAIBackendNativeMirrorPendingError,
+    MLAIBackendUnavailableError,
+)
 from .config import get_settings
 from .link_love import extract_boost_url
 
@@ -40,6 +44,15 @@ TERMINAL_REJECTION_STATUSES = {
     "blocked",
 }
 RETRYABLE_STATUSES = {"pending", "retry"}
+# The backend answers ``native_mirror_pending`` for up to 15 minutes while it links
+# a native MLAI Chat boost post to its Slack mirror, then decides the charge itself.
+# Roo keeps retrying for that window plus a grace period instead of its usual
+# attempt budget, which gives up after a few minutes.
+NATIVE_MIRROR_DEFAULT_WINDOW_SECONDS = 15 * 60
+NATIVE_MIRROR_MAX_WINDOW_SECONDS = 60 * 60
+NATIVE_MIRROR_GRACE_SECONDS = 2 * 60
+NATIVE_MIRROR_MIN_DELAY_SECONDS = 5.0
+NATIVE_MIRROR_MAX_DELAY_SECONDS = 60.0
 BOOST_RECHECK_REACTIONS = frozenset({"white_check_mark", "heavy_check_mark"})
 
 
@@ -674,10 +687,24 @@ class BoostPostAdmissionStore:
         *,
         error: str,
         max_attempts: int,
+        delay_seconds: float | None = None,
+        retry_until: float | None = None,
     ) -> dict[str, Any]:
+        """Schedule another attempt, or block the admission once its budget is spent.
+
+        By default the budget is ``max_attempts`` with exponential backoff. With
+        ``retry_until`` the budget is a deadline instead, and ``delay_seconds``
+        replaces the backoff.
+        """
+
         row = self.get_by_id(admission_id)
         attempt_count = int(row.get("attempt_count") or 0)
-        status = "blocked" if attempt_count >= max(1, int(max_attempts)) else "retry"
+        if retry_until is not None:
+            exhausted = _now() >= float(retry_until)
+        else:
+            exhausted = attempt_count >= max(1, int(max_attempts))
+        status = "blocked" if exhausted else "retry"
+        delay = _retry_delay(attempt_count) if delay_seconds is None else float(delay_seconds)
         self._ensure_schema()
         with self._connect() as conn:
             conn.execute(
@@ -689,7 +716,7 @@ class BoostPostAdmissionStore:
                 """,
                 (
                     status,
-                    _now() + _retry_delay(attempt_count),
+                    _now() + delay,
                     error[:1000],
                     _now(),
                     int(admission_id),
@@ -1089,6 +1116,22 @@ def _post_decision_notice(
         )
 
 
+def _native_mirror_retry_budget(
+    exc: MLAIBackendNativeMirrorPendingError,
+    admission: dict[str, Any],
+    settings: Any,
+) -> tuple[float, float]:
+    """Return ``(delay_seconds, retry_until)`` for a ``native_mirror_pending`` answer."""
+
+    default_delay = float(getattr(settings, "BOOST_POST_RETRY_POLL_SECONDS", 15.0))
+    delay = exc.retry_after_seconds or default_delay
+    delay = min(NATIVE_MIRROR_MAX_DELAY_SECONDS, max(NATIVE_MIRROR_MIN_DELAY_SECONDS, delay))
+    window = exc.retry_window_seconds or NATIVE_MIRROR_DEFAULT_WINDOW_SECONDS
+    window = min(NATIVE_MIRROR_MAX_WINDOW_SECONDS, window)
+    created_at = float(admission.get("created_at") or _now())
+    return delay, created_at + window + NATIVE_MIRROR_GRACE_SECONDS
+
+
 def _post_pending_notice(
     admission: dict[str, Any],
     *,
@@ -1479,21 +1522,31 @@ async def process_boost_post_admission(
                 (MLAIBackendUnavailableError, httpx.TransportError, httpx.TimeoutException),
             ) or (isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code >= 500)
             error = f"{exc.__class__.__name__}: {exc}"
+            mirror_pending = isinstance(exc, MLAIBackendNativeMirrorPendingError)
+            delay_seconds, retry_until = (
+                _native_mirror_retry_budget(exc, current, settings) if mirror_pending else (None, None)
+            )
             updated = store.mark_retry(
                 int(current["id"]),
                 error=error,
                 max_attempts=int(getattr(settings, "BOOST_POST_MAX_RETRY_ATTEMPTS", 5)),
+                delay_seconds=delay_seconds,
+                retry_until=retry_until,
             )
             print(
                 "BOOST_POST_ADMISSION_RETRY "
                 f"admission_id={current.get('id')} status={updated.get('status')} "
                 f"retryable={retryable} error_type={exc.__class__.__name__}"
+                f"{' code=native_mirror_pending' if mirror_pending else ''}"
             )
-            _post_pending_notice(
-                updated,
-                store=store,
-                post_message_fn=post_message_fn,
-            )
+            if not mirror_pending:
+                # The mirror race is short and the member already posted from MLAI
+                # Chat, so a public "approval is pending" reply would be misleading.
+                _post_pending_notice(
+                    updated,
+                    store=store,
+                    post_message_fn=post_message_fn,
+                )
             refreshed = store.get_by_id(int(updated["id"]))
             if refreshed["status"] == "blocked" and refreshed.get("dm_notified_at") is None:
                 _dm_rejection(

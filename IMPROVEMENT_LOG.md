@@ -4,6 +4,16 @@ A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
 
+## 2026-11-29
+
+- Boost admissions keep retrying while mlai-backend answers 503
+  `native_mirror_pending` for an MLAI Chat post whose Slack mirror is still
+  being linked. Roo now retries at the backend's `retry_after_seconds` until its
+  `retry_window_seconds` (15 minutes) plus two minutes have passed, instead of
+  blocking after five attempts. It posts no "approval is pending" thread reply
+  for this case. Other 503 answers keep the existing retry budget. The boost
+  moderation and backend client suites passed 120 tests.
+
 ## 2026-11-27
 
 - Studio payment burndowns list all verified projects and show recorded work
