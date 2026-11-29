@@ -359,3 +359,141 @@ def test_fallback_model_receives_current_channel_identity(monkeypatch):
     assert "CF01TEST" in descriptive_context
     assert "1700000000.123456" in descriptive_context
     assert "CF01TEST" not in system_prompt
+
+
+@pytest.mark.parametrize("model_reply", [
+    "Please post that in #committee.",
+    "You should post this in <#COTHER|committee>.",
+    "Please post in <#C1> instead.",
+    "Send this to the committee channel.",
+    "Move the discussion there instead.",
+    "Post this in committee for the organisers.",
+    "Join committee to raise the item.",
+    "Use https://mlai.slack.com/archives/COTHER for that discussion.",
+    "Use <https://app.slack.com/client/T1/COTHER|the committee>.",
+    "Try slack://channel?team=T1&id=COTHER.",
+    "Try the committee ch\u200bannel.",
+    "Use https://join.slack.com/t/mlai/shared_invite/invented to raise this.",
+    "Use https://slack.com/app_redirect?channel=COTHER.",
+    "Try committee for that discussion.",
+    "Put the question in committee.",
+    "Submit it to committee.",
+    "You could post\nit in committee.",
+    "Put both options in the draft channel.",
+    "Put both options in the reply-room.",
+])
+def test_general_path_enforces_destination_policy_without_agenda_hint(monkeypatch, model_reply):
+    value = agent()
+    value.skill_executor = SimpleNamespace(execute=AsyncMock())
+    monkeypatch.setattr("roo.slack_client.get_bot_user_id", lambda: "UBOT")
+    monkeypatch.setattr("roo.agent.get_thread_messages", lambda *args: [])
+    monkeypatch.setattr(value, "_route_v2", AsyncMock(return_value=RouteDecision(skill=None)))
+    model = AsyncMock(return_value=SimpleNamespace(content=model_reply))
+    monkeypatch.setattr("roo.agent.chat", model)
+    request = "Add to the committee agenda: 20% of tickets versus sponsorship with a booth."
+
+    result = asyncio.run(value.handle_mention(
+        request, "U1", channel_id="C1", thread_ts="100.000001", request_context=context(),
+    ))
+
+    reply = result["message"]
+    assert reply != model_reply
+    assert "We're already in <#C1>" in reply
+    assert "haven't saved" in reply
+    assert "20%" in reply and "booth" in reply
+    assert "COTHER" not in reply and "slack.com/" not in reply and "slack://" not in reply
+    assert result["skill_used"] is None
+    model.assert_awaited_once()
+    value.skill_executor.execute.assert_not_awaited()
+
+
+@pytest.mark.parametrize("channel_id,status,location", [
+    ("C1", "available", "We're already in <#C1>"),
+    ("C1", "denied", "We're already in <#C1>"),
+    ("C1", "unavailable", "We're already in <#C1>"),
+    ("D1", "unknown", "this DM"),
+    (None, "unknown", "this conversation"),
+])
+def test_general_reply_guard_keeps_known_location_without_inventing_metadata(
+    monkeypatch, channel_id, status, location,
+):
+    from roo.request_context import ChannelMetadata
+
+    ctx = build_request_context(channel_id=channel_id, channel_metadata=ChannelMetadata(status=status))
+    model_reply = "Send your question to #invented-support."
+    monkeypatch.setattr("roo.agent.chat", AsyncMock(return_value=SimpleNamespace(content=model_reply)))
+    reply = asyncio.run(agent()._general_response("Where can I ask?", request_context=ctx))
+    assert reply != model_reply
+    assert location in reply
+    assert "can't verify a different Slack destination" in reply
+    assert "invented-support" not in reply
+
+
+@pytest.mark.parametrize("model_reply", [
+    "G'day! How can I help?",
+    "A draft could compare 20% of ticket sales with sponsorship including a booth.",
+    "You can keep both options open for discussion here.",
+    "See https://mlai.au for details.",
+    "See https://api.slack.com/methods/conversations.info for API documentation.",
+    "## Options\n1. Ticket sales\n2. Sponsorship",
+    "Bring both options into focus.",
+    "Use str.join to join two strings.",
+    "Let's go over the sponsorship options.",
+    "Could you share more information on the event?",
+    "Take into account sponsor visibility when comparing both options.",
+    "Put both options in the draft.",
+    "Could you share the event date in your reply?",
+    "Try sponsorship instead.",
+    "Join strings to build a sentence.",
+    "Put both options in   your draft.",
+])
+def test_general_reply_without_destination_advice_is_preserved(monkeypatch, model_reply):
+    monkeypatch.setattr("roo.agent.chat", AsyncMock(return_value=SimpleNamespace(content=model_reply)))
+    reply = asyncio.run(agent()._general_response("Help me draft a discussion item.", request_context=context()))
+    assert reply == model_reply
+
+
+def test_router_clarification_cannot_bypass_destination_policy(monkeypatch):
+    value = agent()
+    value.skill_executor = SimpleNamespace(execute=AsyncMock())
+    monkeypatch.setattr("roo.slack_client.get_bot_user_id", lambda: "UBOT")
+    monkeypatch.setattr("roo.agent.get_thread_messages", lambda *args: [])
+    monkeypatch.setattr(value, "_route_v2", AsyncMock(return_value=RouteDecision(
+        skill=None, clarification="Could you post this in #invented-support?",
+    )))
+    model = AsyncMock(side_effect=AssertionError("A clarification needs no responder call"))
+    monkeypatch.setattr("roo.agent.chat", model)
+    result = asyncio.run(value.handle_mention(
+        "Where should I ask?", "U1", channel_id="C1", thread_ts="100.000001", request_context=context(),
+    ))
+    assert "invented-support" not in result["message"]
+    assert "We're already in <#C1>" in result["message"]
+    assert result["data"]["clarification"] is True
+    model.assert_not_awaited()
+    value.skill_executor.execute.assert_not_awaited()
+
+
+@pytest.mark.parametrize("question", [
+    "Could you share more information on the event?",
+    "Could you share the event date in your reply?",
+])
+def test_router_clarification_without_destination_advice_is_preserved(monkeypatch, question):
+    value = agent()
+    monkeypatch.setattr("roo.slack_client.get_bot_user_id", lambda: "UBOT")
+    monkeypatch.setattr("roo.agent.get_thread_messages", lambda *args: [])
+    monkeypatch.setattr(value, "_route_v2", AsyncMock(return_value=RouteDecision(skill=None, clarification=question)))
+    result = asyncio.run(value.handle_mention(
+        "Help with our event.", "U1", channel_id="C1", thread_ts="100.000001", request_context=context(),
+    ))
+    assert result["message"] == question
+
+
+def test_location_answer_does_not_resume_an_unrelated_historical_agenda(monkeypatch):
+    ctx = build_request_context(
+        requester_id="U1", channel_id="C1", current_message_ts="100.000003",
+        history=[{"user": "U1", "ts": "100.000001", "text": "Add the old topic to the agenda"}],
+    )
+    monkeypatch.setattr("roo.agent.chat", AsyncMock(return_value=SimpleNamespace(content="We're in <#C1>.")))
+    reply = asyncio.run(agent()._general_response("What channel are we in?", request_context=ctx))
+    assert "We're already in <#C1>" in reply
+    assert "agenda" not in reply and "old topic" not in reply

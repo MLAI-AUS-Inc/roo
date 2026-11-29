@@ -12,13 +12,15 @@ are labelled as such.
   gates, fill missing timezones without replacing explicit values, and log
   unsupported agenda dispositions. Review regressions verified implicit-chat
   suppression and provenance preservation; removed unused prompt scaffolding.
-  Validation after integrating main: offline WSL Python 3.11 workflow, 3,244 passing test executions
+  Validation after review follow-up: offline WSL Python 3.11 workflow, 3,333 passing test executions
   (including repeated suites), one skipped and 77 deselected; skill lint,
   compilation and whitespace checks passed. User Slack checks and four
   gpt-4.1-mini adversarial probes passed; follow-up review found no blocker.
   PR cleanup removed the manual live probe and unrelated README change,
-  consolidated the fallback regression, and passed all 98 targeted checks
-  plus skill validation.
+  and consolidated the fallback regression. Review follow-up screens general
+  responses and router clarifications before delivery; all 142 targeted
+  checks pass, including referrals without an agenda hint, normal drafts,
+  clarification questions and current-request selection over stale history.
   Hosted CI and maintainer review remain pending; downstream Content Factory
   prompt roles and other models remain outside the verified scope.
 
