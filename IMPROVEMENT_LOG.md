@@ -6,6 +6,12 @@ are labelled as such.
 
 ## 2026-11-29
 
+- Badge nominations (Roo side, off by default). `@Roo badge @person <id> for
+  <reason>` sends a committee nomination for a Confirm badge to the backend and
+  answers only the nominator; the reason is never posted. Flag
+  `BADGE_NOMINATIONS_ENABLED`; see `docs/badge-proposals.md`. Tested with the
+  new nomination suite and the main deploy pytest group.
+
 - Badge proposal buttons (Roo side, off by default). Signed Approve and Skip
   buttons in the daily badge report are verified (signature, expiry, decision,
   clicker) before the backend decides. Flag `BADGE_SLACK_ACTIONS_ENABLED`; see

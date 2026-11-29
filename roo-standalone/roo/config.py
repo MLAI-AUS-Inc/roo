@@ -236,10 +236,11 @@ class Settings(BaseSettings):
     BOOST_POST_DECISION_TIMEOUT_SECONDS: float = 30.0
     BOOST_POST_RETRY_POLL_SECONDS: float = 15.0
     BOOST_POST_MAX_RETRY_ATTEMPTS: int = 5
-    # Badge proposal buttons (badge build R1). Off until the backend
-    # decision endpoint is deployed.
+    # Badge proposals (badge build R1 and R2). Both stay off until the
+    # backend decision and nomination endpoints are deployed.
     BADGE_SLACK_ACTIONS_ENABLED: bool = False
     BADGE_ACTION_SIGNING_SECRET: str = ""
+    BADGE_NOMINATIONS_ENABLED: bool = False
     START_HERE_INTRO_ENABLED: bool = True
     START_HERE_INTRO_CHANNEL_NAME: str = "_start-here"
     START_HERE_INTRO_DB_PATH: str = "data/start_here_introductions.db"
@@ -546,6 +547,11 @@ class Settings(BaseSettings):
                 )
             if not self.MLAI_BACKEND_URL or not self.ROO_API_KEY:
                 raise ValueError("Badge proposal buttons require MLAI_BACKEND_URL and ROO_API_KEY")
+        if self.BADGE_NOMINATIONS_ENABLED:
+            if self.ROO_SURFACE != "public":
+                raise ValueError("Badge nominations are available only on Public Roo")
+            if not self.MLAI_BACKEND_URL or not self.ROO_API_KEY:
+                raise ValueError("Badge nominations require MLAI_BACKEND_URL and ROO_API_KEY")
         if self.ROO_SURFACE == "admin" and self.SLACK_MODERATOR_USER_TOKEN:
             raise ValueError("Admin Roo cannot receive the Slack moderator user token")
 

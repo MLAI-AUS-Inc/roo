@@ -3261,6 +3261,34 @@ class MLAIBackendClient:
             redact_logs=True,
         )
 
+    async def nominate_badge(
+        self,
+        *,
+        nominator_slack_user_id: str,
+        member_slack_user_id: str,
+        badge_id: str,
+        reason: str,
+        idempotency_key: str,
+    ) -> httpx.Response:
+        """Create a Confirm-badge proposal for a member from a committee nomination."""
+        if not self.roo_api_key:
+            raise ValueError("ROO_API_KEY not configured")
+        return await self._request(
+            "POST",
+            f"{self._badge_internal_base}/badge-nominations/",
+            json={
+                "nominator_slack_user_id": nominator_slack_user_id,
+                "member_slack_user_id": member_slack_user_id,
+                "badge_id": badge_id,
+                "reason": reason,
+                "idempotency_key": idempotency_key,
+            },
+            headers={"X-API-Key": self.roo_api_key},
+            timeout=10.0,
+            transport_retries=1,
+            redact_logs=True,
+        )
+
     async def get_rate_card(self) -> List[dict]:
         """Return valid rates; distinguish failed reads from an empty card."""
         try:

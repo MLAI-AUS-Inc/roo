@@ -83,6 +83,10 @@ from .badge_actions import (
     BADGE_PROPOSAL_ACTION_IDS,
     handle_badge_proposal_action,
 )
+from .badge_nominations import (
+    parse_command as parse_badge_nomination,
+    handle_mention as handle_badge_nomination,
+)
 from .coworking_booking_intents import (
     coworking_booking_retry_loop,
     get_coworking_intent_store,
@@ -3264,6 +3268,24 @@ async def slack_events(
             and (event_type == "app_mention" or event.get("channel_type") == "im")
         ):
             _start_slack_event_task(request, handle_coworking_mention(event, settings))
+            return _slack_event_response(request, work_pending=True)
+        await _complete_slack_event_receipt(request)
+        return JSONResponse(status_code=200, content={})
+
+    if (
+        event_type in {"app_mention", "message"}
+        and getattr(settings, "BADGE_NOMINATIONS_ENABLED", False)
+        and getattr(settings, "ROO_SURFACE", "public") == "public"
+        and parse_badge_nomination(str(event.get("text") or "")) is not None
+    ):
+        # Same ownership rule as coworking-today: app_mention owns channels,
+        # message.im owns DMs, so one command never runs twice.
+        if (
+            not event.get("bot_id") and not event.get("subtype")
+            and event.get("user") and event.get("channel")
+            and (event_type == "app_mention" or event.get("channel_type") == "im")
+        ):
+            _start_slack_event_task(request, handle_badge_nomination(event, settings))
             return _slack_event_response(request, work_pending=True)
         await _complete_slack_event_receipt(request)
         return JSONResponse(status_code=200, content={})

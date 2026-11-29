@@ -249,6 +249,7 @@ def test_settings_default_off_and_validate_when_enabled():
     base = dict(_env_file=None, SLACK_BOT_TOKEN="x", SLACK_SIGNING_SECRET="x", OPENAI_API_KEY="x")
     configured = Settings(**base)
     assert configured.BADGE_SLACK_ACTIONS_ENABLED is False
+    assert configured.BADGE_NOMINATIONS_ENABLED is False
     assert configured.BADGE_ACTION_SIGNING_SECRET == ""
     with pytest.raises(ValueError):
         Settings(**base, BADGE_SLACK_ACTIONS_ENABLED=True, BADGE_ACTION_SIGNING_SECRET="short",
