@@ -84,7 +84,7 @@ from .badge_actions import (
     handle_badge_proposal_action,
 )
 from .badge_nominations import (
-    parse_command as parse_badge_nomination,
+    command_for_roo as badge_command_for_roo,
     handle_mention as handle_badge_nomination,
 )
 from .coworking_booking_intents import (
@@ -3276,7 +3276,7 @@ async def slack_events(
         event_type in {"app_mention", "message"}
         and getattr(settings, "BADGE_NOMINATIONS_ENABLED", False)
         and getattr(settings, "ROO_SURFACE", "public") == "public"
-        and parse_badge_nomination(str(event.get("text") or "")) is not None
+        and await badge_command_for_roo(str(event.get("text") or "")) is not None
     ):
         # Same ownership rule as coworking-today: app_mention owns channels,
         # message.im owns DMs, so one command never runs twice.

@@ -168,6 +168,8 @@ async def test_untrusted_clicks_get_an_ephemeral_error_and_never_reach_backend(k
         (403, "self_approval_forbidden", "can't approve a badge for yourself"),
         (403, "nominator_cannot_approve", "someone else on the committee"),
         (409, "already_decided", "already decided"),
+        (409, "version_conflict", "already decided"),
+        (409, "ineligible", "can't receive this badge right now"),
         (403, "not_permitted", "Only committee members and admins"),
         (403, "invalid_token", "couldn't verify"),
         (404, "not_found", "couldn't find that proposal"),

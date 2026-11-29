@@ -49,6 +49,8 @@ _BACKEND_REPLIES = {
     "approved": "Approved. The badge is now on their profile.",
     "skipped": "Skipped. Nothing was awarded.",
     "already_decided": "Someone has already decided this proposal, so nothing changed.",
+    "version_conflict": "Someone has already decided this proposal, so nothing changed.",
+    "ineligible": "They can't receive this badge right now, so nothing was awarded.",
     "self_approval_forbidden": "You can't approve a badge for yourself.",
     "nominator_cannot_approve": (
         "You nominated this person, so someone else on the committee needs to decide it."

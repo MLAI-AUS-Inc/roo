@@ -6,6 +6,15 @@ are labelled as such.
 
 ## 2026-11-29
 
+- Badge review fixes. Nominations are accepted only in a DM to Roo; in a
+  channel Roo asks for a DM and sends nothing to the backend. The intercept now
+  claims only commands whose leading mention is this Roo, and `@Roo badge`
+  questions keep normal routing. Reasons need 3 to 500 characters, as the
+  backend requires; role and account-lookup refusals share one reply. Approve
+  and Skip map `ineligible` and `version_conflict`. The rollout order for the
+  two button flags is documented. Tested with the nomination and button suites
+  and the main deploy pytest group.
+
 - Badge nominations (Roo side, off by default). `@Roo badge @person <id> for
   <reason>` sends a committee nomination for a Confirm badge to the backend and
   answers only the nominator; the reason is never posted. Flag

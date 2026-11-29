@@ -57,6 +57,11 @@ def event(**overrides):
             "channel": "C123", "user": "UCOMMITTEE", "ts": "123.456", **overrides}
 
 
+def dm(**overrides):
+    """The same command sent in a DM to Roo, the only place nominations are accepted."""
+    return event(type="message", channel_type="im", channel="D123", **overrides)
+
+
 async def send(data, *, event_id="Ev1"):
     body = json.dumps({"type": "event_callback", "team_id": "T123", "event_id": event_id, "event": data}).encode()
     stamp = str(int(time.time()))
@@ -82,6 +87,8 @@ async def send(data, *, event_id="Ev1"):
         ("<@UBOT> badge <@UMEMBER> for being lovely", BadgeUsage("UBOT")),
         ("<@UBOT> badge sam community.welcome for x", BadgeUsage("UBOT")),
         ("<@UBOT> badges for me", None),
+        ("<@UBOT> badge progress?", None),
+        ("<@UBOT> badge ideas for the meetup", None),
         ("<@UBOT> what badge should I get?", None),
         ("please <@UBOT> badge <@UMEMBER> community.welcome for x", None),
         ("", None),
@@ -91,11 +98,11 @@ def test_parse_command(text, expected):
     assert parse_command(text) == expected
 
 
-def test_channel_nomination_calls_backend_once_and_replies_privately(setup):
+def test_dm_nomination_calls_backend_once_and_replies_privately(setup):
     _, backend, private, forbidden = setup
-    first = asyncio.run(send(event()))
+    first = asyncio.run(send(dm()))
     assert first.status_code == 503  # lease held until delivery completes
-    assert asyncio.run(send(event())).status_code == 200
+    assert asyncio.run(send(dm())).status_code == 200
     backend.assert_awaited_once()
     call = backend.call_args
     assert call.args == ("POST", "/api/v1/community-chat/volunteer/internal/badge-nominations/")
@@ -104,20 +111,32 @@ def test_channel_nomination_calls_backend_once_and_replies_privately(setup):
     assert payload["member_slack_user_id"] == "UMEMBER"
     assert payload["badge_id"] == "community.welcome"
     assert payload["reason"] == REASON
-    assert payload["idempotency_key"] == nominations.nomination_idempotency_key(event())
+    assert payload["idempotency_key"] == nominations.nomination_idempotency_key(dm())
     assert call.kwargs["headers"] == {"X-API-Key": "test-roo-key"}
     private.assert_called_once()
     reply = private.call_args.kwargs
-    assert reply["channel"] == "C123" and reply["user"] == "UCOMMITTEE"
+    assert reply["channel"] == "D123" and reply["user"] == "UCOMMITTEE"
     assert "nominated <@UMEMBER>" in reply["text"]
     # The reason is stored by the backend, never echoed into Slack.
     assert REASON not in reply["text"]
     forbidden.assert_not_called()
 
 
+def test_channel_nomination_asks_for_a_dm_and_never_reaches_backend(setup):
+    _, backend, private, forbidden = setup
+    asyncio.run(send(event()))
+    backend.assert_not_awaited()
+    private.assert_called_once()
+    reply = private.call_args.kwargs
+    assert reply["channel"] == "C123" and reply["user"] == "UCOMMITTEE"
+    assert "in a DM" in reply["text"] and "Nothing was nominated" in reply["text"]
+    assert REASON not in reply["text"]
+    forbidden.assert_not_called()
+
+
 def test_thread_reply_stays_in_thread(setup):
     _, _, private, _ = setup
-    asyncio.run(send(event(thread_ts="100.001")))
+    asyncio.run(send(dm(thread_ts="100.001")))
     assert private.call_args.kwargs["thread_ts"] == "100.001"
 
 
@@ -125,9 +144,11 @@ def test_thread_reply_stays_in_thread(setup):
     "status, body, expected",
     [
         (403, {"error": "not_permitted"}, "Only committee members and admins can nominate"),
+        # Same reply as not_permitted, so a non-committee sender can't learn
+        # whether another member has linked MLAI Chat.
+        (404, {"error": "member_not_found"}, "Only committee members and admins can nominate"),
         (400, {"error": "not_confirm_badge"}, "isn't a badge people are nominated for"),
         (404, {"error": "unknown_badge"}, "I don't know a badge called `community.welcome`"),
-        (404, {"error": "member_not_found"}, "linked to <@UMEMBER>"),
         (200, {"outcome": "exists"}, "already has `community.welcome`"),
         (422, {"error": "ineligible"}, "can't receive"),
         (503, {}, "couldn't record that nomination"),
@@ -136,7 +157,7 @@ def test_thread_reply_stays_in_thread(setup):
 def test_backend_outcomes_map_to_private_replies(setup, status, body, expected):
     _, backend, private, _ = setup
     backend.return_value = _backend_response(status, body)
-    asyncio.run(send(event()))
+    asyncio.run(send(dm()))
     text = private.call_args.kwargs["text"]
     assert expected in text
     assert REASON not in text
@@ -146,37 +167,60 @@ def test_backend_outcomes_map_to_private_replies(setup, status, body, expected):
 @pytest.mark.parametrize(
     "text, expected",
     [
-        ("<@UBOT> badge oops", "To nominate someone for a badge"),
+        ("<@UBOT> badge help", "To nominate someone for a badge"),
+        ("<@UBOT> badge <@UMEMBER> oops", "To nominate someone for a badge"),
         (f"<@UBOT> badge <@UCOMMITTEE> community.welcome for {REASON}", "can't nominate yourself"),
-        ("<@UBOT> badge <@UMEMBER> community.welcome for " + "x" * 501, "up to 500 characters"),
-        ("<@UBOT> badge <@UMEMBER> community.welcome for <!channel>", "Please give a short reason"),
+        ("<@UBOT> badge <@UMEMBER> community.welcome for " + "x" * 501, "3 to 500 characters"),
+        ("<@UBOT> badge <@UMEMBER> community.welcome for <!channel>", "Please give a reason"),
+        # The backend requires 3 to 500 characters after normalising whitespace.
+        ("<@UBOT> badge <@UMEMBER> community.welcome for ok", "3 to 500 characters"),
     ],
 )
 def test_local_refusals_never_reach_backend(setup, text, expected):
     _, backend, private, _ = setup
-    asyncio.run(send(event(text=text)))
+    asyncio.run(send(dm(text=text)))
     backend.assert_not_awaited()
     assert expected in private.call_args.kwargs["text"]
 
 
 def test_reason_has_slack_broadcast_and_mention_tokens_removed(setup):
     _, backend, _, _ = setup
-    asyncio.run(send(event(text="<@UBOT> badge <@UMEMBER> community.welcome for helping <!here> and <@UOTHER> out")))
+    asyncio.run(send(dm(text="<@UBOT> badge <@UMEMBER> community.welcome for helping <!here> and <@UOTHER> out")))
     assert backend.call_args.kwargs["json"]["reason"] == "helping and out"
 
 
 def test_backend_transport_failure_replies_privately(setup):
     _, backend, private, _ = setup
     backend.side_effect = httpx.ConnectError("down")
-    asyncio.run(send(event()))
+    asyncio.run(send(dm()))
     assert "nothing was nominated" in private.call_args.kwargs["text"]
 
 
-def test_mention_of_another_bot_is_ignored(setup):
-    _, backend, private, _ = setup
-    asyncio.run(send(event(text=f"<@UOTHERBOT> badge <@UMEMBER> community.welcome for {REASON}")))
+def test_mention_of_another_bot_is_ignored_and_keeps_normal_routing(setup):
+    _, backend, private, forbidden = setup
+    forbidden.side_effect = None
+    asyncio.run(send(dm(text=f"<@UOTHERBOT> badge <@UMEMBER> community.welcome for {REASON}")))
     backend.assert_not_awaited()
     private.assert_not_called()
+    forbidden.assert_awaited_once()
+
+
+def test_leading_mention_of_someone_else_keeps_normal_routing(setup):
+    _, backend, private, forbidden = setup
+    forbidden.side_effect = None
+    asyncio.run(send(event(text=f"<@USAM> badge ideas? cc <@UBOT> community.welcome for {REASON}")))
+    backend.assert_not_awaited()
+    private.assert_not_called()
+    forbidden.assert_awaited_once()
+
+
+def test_badge_question_keeps_normal_routing(setup):
+    _, backend, private, forbidden = setup
+    forbidden.side_effect = None
+    asyncio.run(send(event(text="<@UBOT> badge progress?")))
+    backend.assert_not_awaited()
+    private.assert_not_called()
+    forbidden.assert_awaited_once()
 
 
 def test_flag_off_leaves_normal_routing_untouched(setup):
