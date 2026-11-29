@@ -1488,3 +1488,24 @@ async def test_event_finance_audit_uses_read_only_bounded_endpoint(monkeypatch):
         "until": "2026-08-02",
     }
     assert result["xero_writes"] is False
+
+
+def _cancel_status_error(status_code, *, body=None, text=None):
+    request = httpx.Request('POST', 'https://backend.test/api/v1/points/coworking/cancel/')
+    if text is not None:
+        response = httpx.Response(status_code, text=text, request=request)
+    else:
+        response = httpx.Response(status_code, json=body, request=request)
+    return httpx.HTTPStatusError('refused', request=request, response=response)
+
+
+@pytest.mark.parametrize('exc,expected', [
+    (_cancel_status_error(409, body={'error': 'x', 'code': 'historical_booking'}), True),
+    (_cancel_status_error(409, body={'error': 'x', 'code': 'conflict'}), False),
+    (_cancel_status_error(409, body=['historical_booking']), False),
+    (_cancel_status_error(409, text='not json'), False),
+    (_cancel_status_error(400, body={'code': 'historical_booking'}), False),
+    (RuntimeError('historical_booking'), False),
+])
+def test_historical_booking_refusal_is_only_the_coded_409(exc, expected):
+    assert backend_module.is_historical_booking_refusal(exc) is expected

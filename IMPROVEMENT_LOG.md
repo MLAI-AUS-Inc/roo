@@ -4,6 +4,16 @@ A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
 
+## 2026-11-29
+
+- Office Manager removal (Roo side). Removed the Office Manager runbook and
+  collapsed the README note to one line; the Victor runbook no longer repeats
+  the Office Manager text. Cancelling a historical Office Manager booking now
+  gets a plain reply when the backend refuses it with 409
+  `historical_booking`; other refusals keep their existing handling.
+  Historical free booking receipts are still accepted. Tested with the
+  surface-security and coworking client/executor suites.
+
 ## 2026-11-27
 
 - Studio payment burndowns list all verified projects and show recorded work

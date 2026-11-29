@@ -59,6 +59,22 @@ def _valid_coworking_discount(source, points_cost, standard_cost, discount_appli
     return source in (None, "points") and discount_applied is (points_cost < standard_cost)
 
 
+HISTORICAL_BOOKING_CANCEL_REPLY = (
+    "That was a free Office Manager day from the old pilot, so it can't be cancelled."
+)
+
+
+def is_historical_booking_refusal(exc: BaseException) -> bool:
+    """Return True for the backend's 409 refusal to cancel a historical booking."""
+    if not isinstance(exc, httpx.HTTPStatusError) or exc.response.status_code != 409:
+        return False
+    try:
+        body = exc.response.json()
+    except ValueError:
+        return False
+    return isinstance(body, dict) and body.get("code") == "historical_booking"
+
+
 def validate_coworking_booking_result(
     payload: Any,
     *,
