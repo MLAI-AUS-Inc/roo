@@ -79,6 +79,10 @@ from .coworking_snapshot_mentions import (
     parse_command as parse_coworking_mention,
     handle_mention as handle_coworking_mention,
 )
+from .badge_actions import (
+    BADGE_PROPOSAL_ACTION_IDS,
+    handle_badge_proposal_action,
+)
 from .coworking_booking_intents import (
     coworking_booking_retry_loop,
     get_coworking_intent_store,
@@ -7105,6 +7109,14 @@ async def _handle_slack_action_payload(request: Request, payload: dict):
             action_value=str(actions[0].get("value") or ""),
             verified_user_id=user_id,
             verified_channel_id=channel_id,
+        )
+
+    if action_id in BADGE_PROPOSAL_ACTION_IDS:
+        return await handle_badge_proposal_action(
+            settings=settings,
+            action_id=str(action_id),
+            action_value=str(actions[0].get("value") or ""),
+            verified_user_id=user_id,
         )
 
     if action_id == POINTS_FLEX_DELETE_ACTION_ID:

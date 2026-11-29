@@ -103,6 +103,7 @@ jobs:
             ../tests/roo/test_jobs_scheduler.py \
             ../tests/roo/test_private_points_delivery.py \
             ../tests/roo/test_points_flex.py \
+            ../tests/roo/test_badge_actions.py \
             ../tests/roo/test_admin_brain.py \
             ../tests/roo/test_admin_brain_interactions.py \
             ../tests/roo/test_admin_dispatch.py \

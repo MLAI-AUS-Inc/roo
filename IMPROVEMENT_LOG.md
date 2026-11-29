@@ -6,6 +6,12 @@ are labelled as such.
 
 ## 2026-11-29
 
+- Badge proposal buttons (Roo side, off by default). Signed Approve and Skip
+  buttons in the daily badge report are verified (signature, expiry, decision,
+  clicker) before the backend decides. Flag `BADGE_SLACK_ACTIONS_ENABLED`; see
+  `docs/badge-proposals.md`. Tested with the new button suite and the main
+  deploy pytest group.
+
 - Office Manager removal (Roo side). Removed the Office Manager runbook and
   collapsed the README note to one line; the Victor runbook no longer repeats
   the Office Manager text. Cancelling a historical Office Manager booking now

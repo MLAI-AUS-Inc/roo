@@ -3233,6 +3233,34 @@ class MLAIBackendClient:
         response.raise_for_status()
         return response.json()
 
+    _badge_internal_base = "/api/v1/community-chat/volunteer/internal"
+
+    async def decide_badge_proposal(
+        self,
+        *,
+        proposal_id: str,
+        slack_user_id: str,
+        decision: str,
+        token: str,
+    ) -> httpx.Response:
+        """Ask the backend to approve or skip a badge proposal from a signed button.
+
+        Returns the raw response so the caller can map refusal codes to replies.
+        Never retried: the backend decision is idempotent, but a repeat click is
+        the member's choice, not Roo's.
+        """
+        if not self.roo_api_key:
+            raise ValueError("ROO_API_KEY not configured")
+        cleaned_id = str(UUID(str(proposal_id)))
+        return await self._request(
+            "POST",
+            f"{self._badge_internal_base}/badge-proposals/{cleaned_id}/decision/",
+            json={"slack_user_id": slack_user_id, "decision": decision, "token": token},
+            headers={"X-API-Key": self.roo_api_key},
+            timeout=10.0,
+            redact_logs=True,
+        )
+
     async def get_rate_card(self) -> List[dict]:
         """Return valid rates; distinguish failed reads from an empty card."""
         try:
