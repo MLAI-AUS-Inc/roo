@@ -14,6 +14,10 @@ are labelled as such.
   Historical free booking receipts are still accepted. Tested with the
   surface-security and coworking client/executor suites.
 
+- Deployment no longer scrubs the retired `OFFICE_MANAGER_ACTIONS_ENABLED`
+  key from `.env`; settings ignore unknown keys, so a leftover value is inert.
+  The Victor key scrub is unchanged. Tested with the deployment-check suite.
+
 ## 2026-11-27
 
 - Studio payment burndowns list all verified projects and show recorded work

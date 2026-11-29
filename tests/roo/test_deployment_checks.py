@@ -26,7 +26,6 @@ def test_retired_feature_env_cleanup_preserves_skill_scope(tmp_path, value, expe
         "# keep this comment\n"
         "UNRELATED_CONFIG=synthetic-value\n"
         "VICTOR_AI_ROO_SIGNING_SECRET=synthetic-retired-secret\n"
-        "OFFICE_MANAGER_ACTIONS_ENABLED=true\n"
         f"ROO_ENABLED_SKILLS={value}\n"
     )
     retire_feature_config(path)
