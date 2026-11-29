@@ -12,7 +12,7 @@ are labelled as such.
   gates, fill missing timezones without replacing explicit values, and log
   unsupported agenda dispositions. Review regressions verified implicit-chat
   suppression and provenance preservation; removed unused prompt scaffolding.
-  Validation: offline WSL Python 3.11 workflow, 3,238 passing test executions
+  Validation after integrating main: offline WSL Python 3.11 workflow, 3,244 passing test executions
   (including repeated suites), one skipped and 77 deselected; skill lint,
   compilation and whitespace checks passed. User Slack checks and four
   gpt-4.1-mini adversarial probes passed; follow-up review found no blocker.
