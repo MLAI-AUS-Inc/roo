@@ -74,6 +74,13 @@ Settings: `BADGE_SLACK_ACTIONS_ENABLED` (default `false`) and
 characters; startup refuses the flag without it). Until the flag is on, the
 report should use the v1 Review link buttons.
 
+For the Public Roo production workflow, use the GitHub repository variables
+`BADGE_SLACK_ACTIONS_ENABLED` and `BADGE_NOMINATIONS_ENABLED` with values
+`true` or `false`. Store the shared URL-safe signing token in the protected
+GitHub secret `BADGE_ACTION_SIGNING_SECRET`. Missing variables and an absent
+secret preserve their existing values in the Public Roo environment. The
+workflow checks the active flags after deployment.
+
 **Rollout order.** The backend renders signed Approve and Skip buttons whenever
 its own `COMMUNITY_CHAT_BADGES_SLACK_DECISIONS_ENABLED` is on and its secret is
 set; it does not know Roo's flag. If the backend flag is on while Roo's is off,

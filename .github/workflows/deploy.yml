@@ -232,6 +232,9 @@ jobs:
           LINEAR_CHANNEL_ISSUE_WRITES_ENABLED: ${{ vars.LINEAR_CHANNEL_ISSUE_WRITES_ENABLED || 'false' }}
           LINEAR_MEETING_ASTRA_PROJECTS: ${{ vars.LINEAR_MEETING_ASTRA_PROJECTS }}
           FOUNDER_ACCOUNT_LINK_ENABLED: ${{ vars.FOUNDER_ACCOUNT_LINK_ENABLED || 'false' }}
+          BADGE_SLACK_ACTIONS_ENABLED: ${{ vars.BADGE_SLACK_ACTIONS_ENABLED }}
+          BADGE_NOMINATIONS_ENABLED: ${{ vars.BADGE_NOMINATIONS_ENABLED }}
+          BADGE_ACTION_SIGNING_SECRET: ${{ secrets.BADGE_ACTION_SIGNING_SECRET }}
           ROO_MANUAL_TIME_SLACK_WORKSPACE_ID: ${{ vars.ROO_MANUAL_TIME_SLACK_WORKSPACE_ID }}
           ROO_MANUAL_TIME_SLACK_REVIEW_CHANNEL_ID: ${{ vars.ROO_MANUAL_TIME_SLACK_REVIEW_CHANNEL_ID }}
           COWORKING_REPORT_SLACK_TEAM_ID: ${{ vars.COWORKING_REPORT_SLACK_TEAM_ID }}
@@ -241,7 +244,7 @@ jobs:
           host: ${{ secrets.DO_HOST }}
           username: ${{ secrets.DO_USERNAME }}
           key: ${{ secrets.DO_SSH_KEY }}
-          envs: SIM_PATIENT_API_KEY,SIM_PATIENT_SAFETY_SALT,ROO_API_KEY,ROO_PUBLIC_HOST,ROO_PRIVATE_BASE_URL,MEETING_ROOM_BOOKING_ENABLED,LINEAR_CHANNEL_ISSUE_WRITES_ENABLED,LINEAR_MEETING_ASTRA_PROJECTS,FOUNDER_ACCOUNT_LINK_ENABLED,COWORKING_REPORT_SLACK_TEAM_ID,COWORKING_REPORT_SLACK_CHANNEL_ID,COWORKING_INTENTS_V3_MIGRATION_APPROVED,ROO_MANUAL_TIME_SLACK_WORKSPACE_ID,ROO_MANUAL_TIME_SLACK_REVIEW_CHANNEL_ID,RELEASE_SHA
+          envs: SIM_PATIENT_API_KEY,SIM_PATIENT_SAFETY_SALT,ROO_API_KEY,ROO_PUBLIC_HOST,ROO_PRIVATE_BASE_URL,MEETING_ROOM_BOOKING_ENABLED,LINEAR_CHANNEL_ISSUE_WRITES_ENABLED,LINEAR_MEETING_ASTRA_PROJECTS,FOUNDER_ACCOUNT_LINK_ENABLED,COWORKING_REPORT_SLACK_TEAM_ID,COWORKING_REPORT_SLACK_CHANNEL_ID,COWORKING_INTENTS_V3_MIGRATION_APPROVED,ROO_MANUAL_TIME_SLACK_WORKSPACE_ID,ROO_MANUAL_TIME_SLACK_REVIEW_CHANNEL_ID,BADGE_SLACK_ACTIONS_ENABLED,BADGE_NOMINATIONS_ENABLED,BADGE_ACTION_SIGNING_SECRET,RELEASE_SHA
           script: |
             # Stop if any command fails
             set -eu
@@ -286,6 +289,33 @@ jobs:
               false|FALSE|False|0|no|NO|No|off|OFF|Off|'') FOUNDER_ACCOUNT_LINK_ENABLED=false ;;
               *) echo "FOUNDER_ACCOUNT_LINK_ENABLED must be boolean" >&2; exit 1 ;;
             esac
+            # Empty inputs preserve existing Public Roo configuration.
+            case "${BADGE_SLACK_ACTIONS_ENABLED:-}" in
+              true|false|'') ;;
+              *) echo "BADGE_SLACK_ACTIONS_ENABLED must be true or false" >&2; exit 1 ;;
+            esac
+            case "${BADGE_NOMINATIONS_ENABLED:-}" in
+              true|false|'') ;;
+              *) echo "BADGE_NOMINATIONS_ENABLED must be true or false" >&2; exit 1 ;;
+            esac
+            badge_signing_secret="${BADGE_ACTION_SIGNING_SECRET:-}"
+            if [ -n "$badge_signing_secret" ]; then
+              # Provision a URL-safe token so the value stays literal in Compose.
+              case "$badge_signing_secret" in
+                *[!A-Za-z0-9_-]*)
+                  echo "BADGE_ACTION_SIGNING_SECRET must be a URL-safe token" >&2
+                  exit 1
+                  ;;
+              esac
+              if [ "${#badge_signing_secret}" -lt 32 ]; then
+                echo "BADGE_ACTION_SIGNING_SECRET must contain at least 32 characters" >&2
+                exit 1
+              fi
+              if [ "$badge_signing_secret" = "$ROO_API_KEY" ] || [ "$badge_signing_secret" = "$SIM_PATIENT_API_KEY" ] || [ "$badge_signing_secret" = "$SIM_PATIENT_SAFETY_SALT" ]; then
+                echo "Badge signing requires a distinct credential" >&2
+                exit 1
+              fi
+            fi
             case "$COWORKING_INTENTS_V3_MIGRATION_APPROVED" in
               true|TRUE|True|1|yes|YES|Yes|on|ON|On) COWORKING_INTENTS_V3_MIGRATION_APPROVED=true ;;
               false|FALSE|False|0|no|NO|No|off|OFF|Off|'') COWORKING_INTENTS_V3_MIGRATION_APPROVED=false ;;
@@ -437,6 +467,13 @@ jobs:
               chmod 600 "$tmp_file"
               mv "$tmp_file" .env
             }
+            if [ "${BADGE_SLACK_ACTIONS_ENABLED:-}" = true ] && [ -z "$badge_signing_secret" ]; then
+              if ! docker compose --env-file .env -f ../infra/docker-compose.yml config --format json \
+                | python3 -c 'import json, sys; env = json.load(sys.stdin)["services"]["roo"]["environment"]; sys.exit(len((env.get("BADGE_ACTION_SIGNING_SECRET") or "").strip()) < 32)'; then
+                echo "Badge actions require a signing secret in GitHub or the existing Public Roo environment" >&2
+                exit 1
+              fi
+            fi
             upsert_env "ROO_ENVIRONMENT" "production"
             upsert_env "ROO_RELEASE_SHA" "$RELEASE_SHA"
             # Retired features no longer consume these keys. Preserve the shared
@@ -451,6 +488,15 @@ jobs:
             upsert_env "MEETING_ROOM_BOOKING_ENABLED" "$MEETING_ROOM_BOOKING_ENABLED"
             upsert_env "FOUNDER_TOOLS_LINK_ORIGINS" "https://mlai.au,https://chat.mlai.au"
             upsert_env "FOUNDER_ACCOUNT_LINK_ENABLED" "$FOUNDER_ACCOUNT_LINK_ENABLED"
+            if [ -n "$badge_signing_secret" ]; then
+              upsert_env "BADGE_ACTION_SIGNING_SECRET" "$badge_signing_secret"
+            fi
+            if [ -n "${BADGE_SLACK_ACTIONS_ENABLED:-}" ]; then
+              upsert_env "BADGE_SLACK_ACTIONS_ENABLED" "$BADGE_SLACK_ACTIONS_ENABLED"
+            fi
+            if [ -n "${BADGE_NOMINATIONS_ENABLED:-}" ]; then
+              upsert_env "BADGE_NOMINATIONS_ENABLED" "$BADGE_NOMINATIONS_ENABLED"
+            fi
             upsert_env "ROO_MANUAL_TIME_SLACK_WORKSPACE_ID" "${ROO_MANUAL_TIME_SLACK_WORKSPACE_ID:-}"
             upsert_env "ROO_MANUAL_TIME_SLACK_REVIEW_CHANNEL_ID" "${ROO_MANUAL_TIME_SLACK_REVIEW_CHANNEL_ID:-}"
             upsert_env "ROO_MANUAL_TIME_CHAT_ORIGIN" "https://chat.mlai.au"
@@ -501,6 +547,23 @@ jobs:
             docker compose --env-file .env -f ../infra/docker-compose.yml exec -T \
               -e EXPECTED_LINEAR_MEETING_ASTRA_PROJECTS="$LINEAR_MEETING_ASTRA_PROJECTS" \
               roo python -c 'import os; from roo.config import get_settings; scope = get_settings().LINEAR_MEETING_ASTRA_PROJECTS; assert scope == os.environ["EXPECTED_LINEAR_MEETING_ASTRA_PROJECTS"]; print({"linear_meeting_astra_projects": scope})'
+
+            docker compose --env-file .env -f ../infra/docker-compose.yml exec -T \
+              -e EXPECTED_BADGE_SLACK_ACTIONS_ENABLED="${BADGE_SLACK_ACTIONS_ENABLED:-}" \
+              -e EXPECTED_BADGE_NOMINATIONS_ENABLED="${BADGE_NOMINATIONS_ENABLED:-}" \
+              roo python -c '
+            import os
+            from roo.config import get_settings
+
+            settings = get_settings()
+            assert settings.ROO_SURFACE == "public"
+            for name in ("BADGE_SLACK_ACTIONS_ENABLED", "BADGE_NOMINATIONS_ENABLED"):
+                expected = os.environ["EXPECTED_" + name]
+                if expected:
+                    assert getattr(settings, name) is (expected == "true"), name
+            print({"badge_slack_actions_enabled": settings.BADGE_SLACK_ACTIONS_ENABLED,
+                   "badge_nominations_enabled": settings.BADGE_NOMINATIONS_ENABLED})
+            '
 
             if [ "$FOUNDER_ACCOUNT_LINK_ENABLED" = "true" ]; then
               docker compose --env-file .env -f ../infra/docker-compose.yml exec -T roo python -c '

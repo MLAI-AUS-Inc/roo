@@ -4,6 +4,13 @@ A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
 
+## 2026-11-30
+
+- The Public Roo deployment accepts GitHub settings for signed badge decisions
+  and nominations and verifies the resulting flags. Missing inputs preserve
+  the host's current badge configuration. The deployment tests cover the
+  configuration and retention paths.
+
 ## 2026-11-29
 
 - Badge review fixes. Nominations are accepted only in a DM to Roo; in a
