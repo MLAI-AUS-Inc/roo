@@ -96,5 +96,3 @@ def test_watt_knowledge_qa_includes_request_context(monkeypatch, tmp_path):
     messages = client.chat.call_args.args[0]
     assert "100.000003" in str(messages[1:])
     assert "HISTORY_SENTINEL" not in messages[0]["content"]
-
-

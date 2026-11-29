@@ -120,4 +120,3 @@ def test_metadata_status_does_not_invent_user_authority(monkeypatch, error, stat
     result = slack.get_channel_metadata("C1")
     assert isinstance(result, mod.ChannelMetadata) and result.status == status
     assert result.name is None
-

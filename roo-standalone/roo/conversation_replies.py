@@ -41,4 +41,3 @@ def render_unsupported_agenda(text: str, context: RequestContext) -> str:
         "I haven't saved an agenda item or obtained an agenda link.\n\n"
         "Proposed discussion text only, not saved:\n" + quoted
     )
-

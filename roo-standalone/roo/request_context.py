@@ -238,4 +238,3 @@ def complete_request_context(context: RequestContext, *, requester_id=None, work
                        evidence_truncated=context.evidence_truncated or truncated,
                        evidence_status="unknown" if context.evidence_status == "unknown" else status)
     return replace(context, **values)
-

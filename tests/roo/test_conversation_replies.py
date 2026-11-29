@@ -101,4 +101,3 @@ def test_real_agent_router_path_uses_owned_reply_and_never_generates_success(mon
     assert "Done, saved" not in result["message"]
     model.assert_not_awaited()
     value.skill_executor.execute.assert_not_awaited()
-
