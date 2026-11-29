@@ -19,6 +19,14 @@ are labelled as such.
   Hosted CI and maintainer review remain pending; downstream Content Factory
   prompt roles and other models remain outside the verified scope.
 
+- Boost admissions keep retrying while mlai-backend answers 503
+  `native_mirror_pending` for an MLAI Chat post whose Slack mirror is still
+  being linked. Roo now retries at the backend's `retry_after_seconds` until its
+  `retry_window_seconds` (15 minutes) plus two minutes have passed, instead of
+  blocking after five attempts. It posts no "approval is pending" thread reply
+  for this case. Other 503 answers keep the existing retry budget. The boost
+  moderation and backend client suites passed 120 tests.
+
 ## 2026-11-27
 
 - Studio payment burndowns list all verified projects and show recorded work
@@ -369,3 +377,7 @@ are labelled as such.
 - 2026-11-14. Private Studio reports validate submitted work and cached finance
   independently, preserve strict weekly checks and display the last verified
   receipt. Synthetic source, daily refresh and chart tests cover the new path.
+
+- 2026-11-29. Preserve pending Chat boost mirror retries through the backend's
+  full delivery window and across worker restarts. Approval confirms the earlier
+  Chat debit. The boost moderation and backend client suites passed locally.
