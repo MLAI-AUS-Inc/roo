@@ -42,6 +42,7 @@ jobs:
         run: |
           python -m pytest ../tests/roo/test_request_context_contract.py ../tests/roo/test_request_context_integration.py ../tests/roo/test_request_context_executors.py -q
           python -m pytest ../tests/roo/test_conversation_replies.py -q
+          python -m pytest ../tests/roo/test_prompt_trust_boundaries.py -q
           python -m pytest ../tests/roo/test_capability_honesty.py::test_agenda_reply_screen_accepts_curly_apostrophe_disclosure ../tests/roo/test_capability_honesty.py::test_agenda_reply_screen_rejects_observed_unsupported_redirects ../tests/roo/test_capability_honesty.py::test_unverified_agenda_success_is_not_delivered -q
 
   security-checks:
@@ -153,6 +154,7 @@ jobs:
           # it in a separate process to keep the security suite isolated.
           python -m pytest ../tests/roo/test_start_here_introductions.py -q
           python -m pytest ../tests/roo/test_request_context.py -q
+          python -m pytest ../tests/roo/test_prompt_trust_boundaries.py -q
           python -m pytest ../tests/roo/test_request_context_contract.py ../tests/roo/test_request_context_integration.py ../tests/roo/test_request_context_executors.py -q
           python -m pytest ../tests/roo/test_conversation_replies.py -q
           # Exact offline nodes: "not live" also deselects tests named "delivered".

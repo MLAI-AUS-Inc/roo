@@ -38,7 +38,7 @@ from .skills.executor import SkillExecutor
 from .slack_client import get_thread_messages
 from .request_context import (
     ChannelMetadata, RequestContext, RequestContextConflict, build_request_context,
-    render_request_context, validate_identity,
+    render_request_context, validate_identity, UNTRUSTED_CONTEXT_RULES,
     complete_request_context,
 )
 
@@ -130,6 +130,7 @@ class RooAgent:
                 workspace_id=kwargs.get("slack_team_id") or (actor.slack_team_id if actor else None),
                 channel_id=channel_id, thread_ts=thread_ts,
                 current_message_ts=kwargs.get("current_message_ts"),
+                timezone_name=getattr(get_settings(), "TIMEZONE", None),
             )
             channel_id = channel_id or request_context.channel_id
             thread_ts = thread_ts or request_context.thread_ts
@@ -258,6 +259,14 @@ class RooAgent:
         if (v2_decision.source == "router" and v2_decision.skill is None
                 and v2_decision.requested_resource == "committee_agenda"
                 and getattr(self, "_surface", "public") == "public"):
+            if implicit_addressing and not self._is_implicit_action_allowed("respond_in_chat", None):
+                return self._implicit_action_blocked("respond_in_chat", None)
+            self._log_routing_decision(
+                text=clean_text, channel_id=channel_id, thread_ts=thread_ts,
+                layer="v2-unsupported", skill_name=None,
+                requested_resource=v2_decision.requested_resource,
+                started_at=routing_started_at,
+            )
             from .conversation_replies import render_unsupported_agenda
             return {"message": render_unsupported_agenda(clean_text, request_context),
                     "skill_used": None, "data": {"resource": "committee_agenda", "unsupported": True}}
@@ -758,6 +767,7 @@ class RooAgent:
         action: Optional[str] = None,
         params: Optional[Dict[str, Any]] = None,
         started_at: Optional[float] = None,
+        requested_resource: Optional[str] = None,
     ) -> None:
         """Emit one structured, grep-able log line per routing decision.
 
@@ -790,6 +800,8 @@ class RooAgent:
                     else redact_log_text(text)
                 ),
             }
+            if requested_resource in ("general", "committee_agenda"):
+                payload["requested_resource"] = requested_resource
             print("ROUTING_DECISION " + json.dumps(payload, ensure_ascii=False, default=str))
         except Exception as exc:
             print(
@@ -1291,6 +1303,7 @@ class RooAgent:
             skill_list=skill_list,
             history_context="",
         )
+        prompt += "\n\n" + UNTRUSTED_CONTEXT_RULES
 
         try:
             response = await chat([

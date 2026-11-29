@@ -57,6 +57,20 @@ def test_identity_conflict_does_not_expose_ids():
     mod.validate_identity(requester_id="U1", channel_id="PRIVATE", actor_context=actor)
 
 
+def test_completing_source_time_filters_evidence_without_rewriting_provenance():
+    mod = context_module()
+    earlier = mod.EvidenceTurn("U1", "100.000001", "Original evidence", "retrieved_document")
+    current = mod.EvidenceTurn("U1", "100.000003", "Current request", "slack_thread")
+    later = mod.EvidenceTurn("U2", "100.000004", "Later evidence", "retrieved_document")
+    ctx = mod.RequestContext(requester_id="U1", evidence=(earlier, current, later),
+                             evidence_status="unanchored", evidence_truncated=True)
+    completed = mod.complete_request_context(ctx, current_message_ts="100.000003")
+    assert completed.evidence == (earlier,)
+    assert completed.evidence[0] is earlier
+    assert completed.evidence_status == "available" and completed.evidence_truncated
+    assert ctx.evidence == (earlier, current, later)
+
+
 def test_source_date_uses_original_timestamp_and_valid_timezone():
     mod = context_module()
     ctx = mod.build_request_context(current_message_ts="1730557800.123456", timezone_name="Australia/Sydney")

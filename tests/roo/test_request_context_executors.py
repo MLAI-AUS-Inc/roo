@@ -47,7 +47,8 @@ def test_tone_custom_prompt_preserves_options_and_receives_context():
     value = ToneOfVoiceExecutor(client_factory=lambda provider: client)
     assert asyncio.run(value.execute(req)) == "Rewritten"
     messages = client.chat.call_args.args[0]
-    assert messages[0] == {"role": "system", "content": "Reviewed instructions"}
+    assert messages[0]["role"] == "system"
+    assert messages[0]["content"].startswith("Reviewed instructions\n\n")
     assert "100.000003" in str(messages[1:]) and messages[-1]["content"].endswith("Original source")
     assert client.chat.call_args.kwargs["model"] == "gpt-6.2-sol"
 

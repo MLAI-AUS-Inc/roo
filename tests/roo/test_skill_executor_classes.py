@@ -50,7 +50,9 @@ async def test_prompt_executor_injects_instructions_parameters_and_history():
     assert result == 'Answer'
     messages = model.call_args.args[0]
     assert messages[0]['role'] == 'system'
-    for expected in ['Style rules', 'Original text', 'UHUMAN', 'Python', 'Earlier']:
+    assert 'Style rules' in messages[0]['content']
+    assert 'Style rules' not in messages[1]['content']
+    for expected in ['Original text', 'UHUMAN', 'Python', 'Earlier']:
         assert expected in messages[1]['content']
     model.assert_awaited_once()
 
@@ -66,7 +68,8 @@ async def test_tone_uses_shared_prompt_executor_with_unchanged_provider_options(
     assert isinstance(executor, PromptExecutor)
     assert await executor.execute(request(params={'text':'Selected source'})) == 'Rewrite'
     assert providers == ['openai']
-    assert client.chat.call_args.args[0][0] == {'role':'system','content':'Style rules'}
+    assert client.chat.call_args.args[0][0]['role'] == 'system'
+    assert client.chat.call_args.args[0][0]['content'].startswith('Style rules\n\n')
     assert client.chat.call_args.args[0][1]['content'].endswith('Selected source')
     assert client.chat.call_args.kwargs == dict(model='gpt-6.2-sol', max_tokens=8192, reasoning_effort='high')
 

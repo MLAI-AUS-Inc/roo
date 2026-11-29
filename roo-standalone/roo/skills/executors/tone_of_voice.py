@@ -2,6 +2,7 @@
 from __future__ import annotations
 from ..contracts import SkillRequest
 from .prompt import PromptExecutor
+from ...request_context import UNTRUSTED_CONTEXT_RULES
 
 class ToneOfVoiceExecutor(PromptExecutor):
     async def execute(self, request: SkillRequest):
@@ -40,7 +41,7 @@ class ToneOfVoiceExecutor(PromptExecutor):
         # Preserve the dedicated provider and generation options.
         response = await self.complete(
             [
-                {"role": "system", "content": system_prompt},
+                {"role": "system", "content": system_prompt + "\n\n" + UNTRUSTED_CONTEXT_RULES},
                 {"role": "user", "content": user_prompt}
             ],
             provider="openai",

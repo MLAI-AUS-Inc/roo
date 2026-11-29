@@ -1,5 +1,6 @@
 """Application-owned agenda limitations, driven by typed routing intent."""
 import asyncio
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -7,6 +8,38 @@ import pytest
 
 from roo import router
 from roo.llm import ToolCall
+
+
+@pytest.mark.parametrize("implicit,allowed,suppressed", [
+    (False, False, False), (True, False, True), (True, True, False),
+])
+def test_owned_agenda_reply_preserves_chat_gate_and_logs_disposition(monkeypatch, capsys, implicit, allowed, suppressed):
+    from roo.agent import RooAgent
+    from roo.request_context import build_request_context
+    value = object.__new__(RooAgent)
+    value._surface = "public"
+    value._thread_skill_context = {}
+    value.skills = []
+    value.skill_executor = SimpleNamespace(execute=AsyncMock(side_effect=AssertionError("No agenda writes")))
+    monkeypatch.setattr("roo.slack_client.get_bot_user_id", lambda: "UBOT")
+    monkeypatch.setattr("roo.agent.get_thread_messages", lambda *args: [])
+    monkeypatch.setattr(value, "_route_v2", AsyncMock(return_value=router.RouteDecision(
+        skill=None, requested_resource="committee_agenda")))
+    monkeypatch.setattr(value, "_is_implicit_action_allowed", lambda skill, action: allowed)
+    monkeypatch.setattr(value, "_general_response", AsyncMock(side_effect=AssertionError("No model reply")))
+    ctx = build_request_context(requester_id="U1", channel_id="C1", timezone_name="UTC")
+    result = asyncio.run(value.handle_mention("Add discussion to the committee agenda", "U1",
+        channel_id="C1", request_context=ctx, implicit_addressing=implicit))
+    if suppressed:
+        assert result["suppress_post"] is True and result["message"] is None
+    else:
+        assert "I haven't saved" in result["message"]
+        logs = [json.loads(line.removeprefix("ROUTING_DECISION "))
+                for line in capsys.readouterr().out.splitlines() if line.startswith("ROUTING_DECISION ")]
+        assert len(logs) == 1
+        assert logs[0]["layer"] == "v2-unsupported"
+        assert logs[0]["requested_resource"] == "committee_agenda"
+    value.skill_executor.execute.assert_not_awaited()
 
 
 def test_agenda_intent_is_explicit_and_does_not_authorize_a_skill(monkeypatch):

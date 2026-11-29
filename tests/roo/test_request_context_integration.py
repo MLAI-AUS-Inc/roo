@@ -54,6 +54,31 @@ def test_conflict_fails_before_mention_cleaning_or_other_slack_reads(monkeypatch
         asyncio.run(value.handle_mention("Hello", "OTHER", channel_id="C1", thread_ts="100.000001"))
 
 
+@pytest.mark.parametrize("status", ["unknown", "denied", "unavailable"])
+def test_fallback_prompt_distinguishes_catalog_channels_from_verified_destinations(monkeypatch, status):
+    from dataclasses import replace
+    from roo.request_context import ChannelMetadata
+    from roo.skills.loader import Skill
+
+    value = agent()
+    value.skills = [Skill("example", "Example", "", Path("."),
+                          exclusive_channels=["catalog-only-channel"])]
+    model = AsyncMock(return_value=SimpleNamespace(content="Synthetic reply"))
+    monkeypatch.setattr("roo.agent.chat", model)
+    ctx = replace(context(), channel_metadata=ChannelMetadata(status=status))
+    asyncio.run(value._general_response("Where should I post?", request_context=ctx))
+    messages = model.call_args.args[0]
+    system = "\n".join(m["content"] for m in messages if m["role"] == "system")
+    packet = json.loads(messages[1]["content"].split("\n", 1)[1])
+    assert "catalog-only-channel" in system  # Display metadata remains available.
+    assert "No verified alternative destination is supplied" in system
+    assert "Catalog channel names do not verify a referral destination" in system
+    assert "explicitly state that limitation" in system
+    assert packet["channel_metadata"]["status"] == status
+    assert packet["channel_metadata"]["name"] is None
+    assert packet["identity"]["channel_id"] == "C1"
+
+
 def test_agent_routes_and_executes_same_context_without_victor(monkeypatch):
     from roo.skills.loader import Skill
     value = agent()
@@ -159,7 +184,10 @@ def test_context_aware_linear_builder_does_not_invent_source_from_root(monkeypat
     assert packet["request"]["local_datetime"] == ""
 
 
-def test_partial_explicit_context_is_completed_from_known_ingress_fields(monkeypatch):
+@pytest.mark.parametrize("supplied_timezone,expected_timezone", [
+    (None, "Australia/Sydney"), ("UTC", "UTC"), ("Not/AZone", "Not/AZone"),
+])
+def test_partial_explicit_context_is_completed_from_known_ingress_fields(monkeypatch, supplied_timezone, expected_timezone):
     value = agent()
     seen = {}
     async def route(*args, **kwargs):
@@ -171,13 +199,19 @@ def test_partial_explicit_context_is_completed_from_known_ingress_fields(monkeyp
     monkeypatch.setattr(value, "_general_response", response)
     monkeypatch.setattr("roo.slack_client.get_bot_user_id", lambda: "UBOT")
     monkeypatch.setattr("roo.agent.get_thread_messages", lambda *args: [])
-    partial = build_request_context(history=[{"user": "U1", "ts": "100.000004", "text": "later"}])
+    monkeypatch.setattr("roo.agent.get_settings", lambda: SimpleNamespace(
+        TIMEZONE="Australia/Sydney", ROO_UNIFIED_ADMIN_ROUTING_ENABLED=False))
+    partial = build_request_context(timezone_name=supplied_timezone,
+        history=[{"user": "U1", "ts": "100.000004", "text": "later"}])
     asyncio.run(value.handle_mention("Hello", "U1", channel_id="C1", thread_ts="100.000001",
                                     current_message_ts="100.000003", slack_team_id="T1",
                                     request_context=partial))
     ctx = seen["context"]
     assert ctx.requester_id == "U1" and ctx.workspace_id == "T1" and ctx.current_message_ts == "100.000003"
     assert ctx.evidence == ()
+    assert ctx.timezone_name == expected_timezone
+    from roo.request_context import source_time
+    assert source_time(ctx)["status"] == ("unavailable" if supplied_timezone == "Not/AZone" else "available")
 
 
 def test_channel_priority_policy_survives_without_raw_metadata_in_system(monkeypatch):

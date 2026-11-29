@@ -4,18 +4,20 @@ A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
 
-## 2026-11-28
+## 2026-11-29
 
-- F01/F11: carry immutable conversation/source context through routing and skill
-  helpers; keep Slack history, descriptive channel data and router retry errors
-  outside system instructions. Preserve legacy event IDs, domain results and
-  Public/Admin authorization. A typed committee-agenda intent now selects an
-  application-owned unsupported/draft response rather than model-generated
-  completion claims. The initial, correction and save-verification fault-injection
-  cases are normal passing regressions. Targeted schema-free checks: 135 passed;
-  skill lint reports 20 packages and zero errors; compilation and workflow/link
-  checks pass. Fresh final review is pending; Linux security and live Slack checks
-  remain unverified. See [local Slack testing](docs/roo-f01-local-testing.md).
+- F01/F11: carry immutable source context through routing, response rendering
+  and executors; keep Slack history outside system instructions and retain
+  source attribution at the Content Factory handoff. Preserve actor/action
+  gates, fill missing timezones without replacing explicit values, and log
+  unsupported agenda dispositions. Review regressions verified implicit-chat
+  suppression and provenance preservation; removed unused prompt scaffolding.
+  Validation: offline WSL Python 3.11 workflow, 3,238 passing test executions
+  (including repeated suites), one skipped and 77 deselected; skill lint,
+  compilation and whitespace checks passed. User Slack checks and four
+  gpt-4.1-mini adversarial probes passed; follow-up review found no blocker.
+  Hosted CI and maintainer review remain pending; downstream Content Factory
+  prompt roles and other models remain outside the verified scope.
 
 ## 2026-11-27
 
@@ -145,8 +147,8 @@ are labelled as such.
   current Slack channel ID. Added prompt-capture and fallback wiring coverage;
   registered context and wiring suites as separate CI commands. Workflow YAML
   and paths checked; all 24 targeted tests passed locally in separate Python
-  3.11 processes with synthetic configuration. Full F01 remains in progress; see the
-  [draft approach](plans/2026-11-09-roo-f01-request-context-contract.md).
+  3.11 processes with synthetic configuration. This was an initial checkpoint;
+  subsequent F01/F11 validation is recorded in the 29 November entry above.
 
 ## 2026-11-05
 
