@@ -123,6 +123,7 @@ class BoostPostAdmissionStore:
                         social_post_url TEXT,
                         status TEXT NOT NULL,
                         attempt_count INTEGER NOT NULL DEFAULT 0,
+                        mirror_pending_count INTEGER NOT NULL DEFAULT 0,
                         next_attempt_at REAL NOT NULL,
                         locked_until REAL,
                         locked_by TEXT,
@@ -159,6 +160,7 @@ class BoostPostAdmissionStore:
                     ("decision_message_ts", "TEXT"),
                     ("restore_requested_at", "REAL"),
                     ("restored_message_ts", "TEXT"),
+                    ("mirror_pending_count", "INTEGER NOT NULL DEFAULT 0"),
                 ):
                     if column not in columns:
                         conn.execute(
@@ -693,25 +695,32 @@ class BoostPostAdmissionStore:
         """Schedule another attempt, or block the admission once its budget is spent.
 
         By default the budget is ``max_attempts`` with exponential backoff. With
-        ``retry_until`` the budget is a deadline instead, and ``delay_seconds``
-        replaces the backoff.
+        ``retry_until`` (a ``native_mirror_pending`` answer) the budget is a
+        deadline instead, and ``delay_seconds`` replaces the backoff. Pending
+        answers are counted apart, so they never spend the ordinary budget of a
+        later plain error.
         """
 
         row = self.get_by_id(admission_id)
         attempt_count = int(row.get("attempt_count") or 0)
-        if retry_until is not None:
+        pending_count = int(row.get("mirror_pending_count") or 0)
+        mirror_pending = retry_until is not None
+        if mirror_pending:
             exhausted = _now() >= float(retry_until)
+            pending_count += 1
         else:
-            exhausted = attempt_count >= max(1, int(max_attempts))
+            exhausted = attempt_count - pending_count >= max(1, int(max_attempts))
         status = "blocked" if exhausted else "retry"
-        delay = _retry_delay(attempt_count) if delay_seconds is None else float(delay_seconds)
+        ordinary_attempts = max(1, attempt_count - pending_count)
+        delay = _retry_delay(ordinary_attempts) if delay_seconds is None else float(delay_seconds)
         self._ensure_schema()
         with self._connect() as conn:
             conn.execute(
                 """
                 UPDATE boost_post_admissions
                 SET status = ?, next_attempt_at = ?, locked_by = NULL,
-                    locked_until = NULL, last_error = ?, updated_at = ?
+                    locked_until = NULL, last_error = ?, updated_at = ?,
+                    mirror_pending_count = ?
                 WHERE id = ?
                 """,
                 (
@@ -719,6 +728,7 @@ class BoostPostAdmissionStore:
                     _now() + delay,
                     error[:1000],
                     _now(),
+                    pending_count,
                     int(admission_id),
                 ),
             )

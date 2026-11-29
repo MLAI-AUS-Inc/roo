@@ -729,6 +729,63 @@ async def test_native_mirror_pending_retries_for_the_backend_window_without_noti
     assert posts == []
 
 
+@pytest.mark.asyncio
+async def test_plain_error_after_mirror_pending_answers_keeps_its_own_budget(
+    tmp_path, monkeypatch
+):
+    from roo.clients.mlai_backend import (
+        MLAIBackendNativeMirrorPendingError,
+        MLAIBackendUnavailableError,
+    )
+
+    settings = moderation_settings(BOOST_POST_AUTO_DELETE_ENABLED=True)
+    monkeypatch.setattr(module, "get_settings", lambda: settings)
+    clock = {"now": 1_800_000_000.0}
+    monkeypatch.setattr(module, "_now", lambda: clock["now"])
+    store = BoostPostAdmissionStore(tmp_path / "admissions.db")
+
+    class FlakyClient:
+        def __init__(self):
+            self.calls = 0
+
+        async def admit_boost_post(self, **payload):
+            self.calls += 1
+            if self.calls <= 8:
+                raise MLAIBackendNativeMirrorPendingError(
+                    "Native MLAI Chat mirror is still being linked",
+                    retry_after_seconds=15,
+                    retry_window_seconds=900,
+                )
+            raise MLAIBackendUnavailableError("backend deploy in progress")
+
+    client = FlakyClient()
+    dms = []
+    await handle_boost_root_post(
+        root_event(),
+        workspace_id="TTEAM123",
+        store=store,
+        client=client,
+        post_message_fn=lambda **kwargs: None,
+        send_dm_fn=lambda *args, **kwargs: dms.append((args, kwargs)),
+        delete_fn=lambda **kwargs: None,
+    )
+    for _ in range(8):
+        clock["now"] += 60
+        await process_due_boost_posts_once(
+            store=store,
+            client=client,
+            post_message_fn=lambda **kwargs: None,
+            send_dm_fn=lambda *args, **kwargs: dms.append((args, kwargs)),
+        )
+    admission = store.get("CBOOST123", "1800000000.123456")
+    assert client.calls == 9
+    assert admission["mirror_pending_count"] == 8
+    # One ordinary error after eight pending answers is the first of five, not the last.
+    assert admission["status"] == "retry"
+    assert admission["next_attempt_at"] == clock["now"] + 15
+    assert dms == []
+
+
 def test_reward_decision_preserves_pre_cutoff_roots(tmp_path, monkeypatch):
     settings = moderation_settings()
     monkeypatch.setattr(module, "get_settings", lambda: settings)
