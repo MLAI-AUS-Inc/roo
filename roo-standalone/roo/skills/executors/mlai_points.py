@@ -7,7 +7,7 @@ from ...coworking_dates import CoworkingDateError, resolve_coworking_date
 from .constants import FOUNDER_ACCOUNT_LINK_MAX_FUTURE_SECONDS
 from .constants import FULL_POINTS_ADMIN_ROLES
 from ...clients.mlai_backend import MLAIBackendClient, MLAIBackendUnavailableError, validate_coworking_booking_result
-from ...clients.mlai_backend import PointsAwardValidationError
+from ...clients.mlai_backend import HISTORICAL_BOOKING_CANCEL_REPLY, PointsAwardValidationError, is_historical_booking_refusal
 from uuid import NAMESPACE_URL, uuid4, uuid5
 from ...coworking_messages import NO_FOOD_REMINDER
 from .constants import POINTS_SUPER_ADMIN_SLACK_ID
@@ -4334,10 +4334,15 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
                     )
                 booking_id = str(matching_bookings[0]["id"])
 
-            result = await client.cancel_coworking(
-                user_id,
-                booking_id=booking_id,
-            )
+            try:
+                result = await client.cancel_coworking(
+                    user_id,
+                    booking_id=booking_id,
+                )
+            except httpx.HTTPStatusError as exc:
+                if is_historical_booking_refusal(exc):
+                    return HISTORICAL_BOOKING_CANCEL_REPLY
+                raise
             refunded = result.get("refunded", False)
             refund_amount = result.get("refund_amount", 0)
             

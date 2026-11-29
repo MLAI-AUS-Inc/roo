@@ -191,6 +191,66 @@ async def test_date_cancellation_resolves_immutable_booking_id_before_mutation()
     assert "8 point refunded" in result
 
 
+class RefusingCancellationClient(FakeCancellationClient):
+    def __init__(self, bookings, *, status_code, body):
+        super().__init__(bookings)
+        self.status_code = status_code
+        self.body = body
+
+    async def cancel_coworking(self, slack_user_id, **kwargs):
+        self.cancel_calls.append((slack_user_id, kwargs))
+        request = httpx.Request("POST", "https://backend.test/api/v1/points/coworking/cancel/")
+        response = httpx.Response(self.status_code, json=self.body, request=request)
+        raise httpx.HTTPStatusError("refused", request=request, response=response)
+
+
+@pytest.mark.asyncio
+async def test_historical_booking_cancel_refusal_gets_plain_reply():
+    client = RefusingCancellationClient(
+        [{"id": "booking-old", "date": "2026-07-04", "status": "booked"}],
+        status_code=409,
+        body={
+            "error": "This is a historical booking and can't be cancelled.",
+            "code": "historical_booking",
+        },
+    )
+
+    result = await _run_points_action(
+        client,
+        action="cancel_coworking",
+        text="cancel coworking 2026-07-04",
+    )
+
+    assert client.cancel_calls == [("UADMIN", {"booking_id": "booking-old"})]
+    assert result == (
+        "That was a free Office Manager day from the old pilot, so it can't be cancelled."
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "status_code,body",
+    [
+        (409, {"error": "Booking changed.", "code": "conflict"}),
+        (409, {"error": "Booking changed."}),
+        (400, {"error": "Bad request", "code": "historical_booking"}),
+    ],
+)
+async def test_other_cancel_refusals_keep_existing_handling(status_code, body):
+    client = RefusingCancellationClient(
+        [{"id": "booking-1", "date": "2026-07-04", "status": "booked"}],
+        status_code=status_code,
+        body=body,
+    )
+
+    with pytest.raises(httpx.HTTPStatusError):
+        await _run_points_action(
+            client,
+            action="cancel_coworking",
+            text="cancel coworking 2026-07-04",
+        )
+
+
 @pytest.mark.asyncio
 async def test_ambiguous_date_cancellation_fails_closed():
     client = FakeCancellationClient(

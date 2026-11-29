@@ -6,6 +6,35 @@ are labelled as such.
 
 ## 2026-11-29
 
+- Badge review fixes. Nominations are accepted only in a DM to Roo; in a
+  channel Roo asks for a DM and sends nothing to the backend. The intercept now
+  claims only commands whose leading mention is this Roo, and `@Roo badge`
+  questions keep normal routing. Reasons need 3 to 500 characters, as the
+  backend requires; role and account-lookup refusals share one reply. Approve
+  and Skip map `ineligible` and `version_conflict`. The rollout order for the
+  two button flags is documented. Tested with the nomination and button suites
+  and the main deploy pytest group.
+
+- Badge nominations (Roo side, off by default). `@Roo badge @person <id> for
+  <reason>` sends a committee nomination for a Confirm badge to the backend and
+  answers only the nominator; the reason is never posted. Flag
+  `BADGE_NOMINATIONS_ENABLED`; see `docs/badge-proposals.md`. Tested with the
+  new nomination suite and the main deploy pytest group.
+
+- Badge proposal buttons (Roo side, off by default). Signed Approve and Skip
+  buttons in the daily badge report are verified (signature, expiry, decision,
+  clicker) before the backend decides. Flag `BADGE_SLACK_ACTIONS_ENABLED`; see
+  `docs/badge-proposals.md`. Tested with the new button suite and the main
+  deploy pytest group.
+
+- Office Manager removal (Roo side). Removed the Office Manager runbook and
+  collapsed the README note to one line; the Victor runbook no longer repeats
+  the Office Manager text. Cancelling a historical Office Manager booking now
+  gets a plain reply when the backend refuses it with 409
+  `historical_booking`; other refusals keep their existing handling.
+  Historical free booking receipts are still accepted. Tested with the
+  surface-security and coworking client/executor suites.
+
 - Boost admissions keep retrying while mlai-backend answers 503
   `native_mirror_pending` for an MLAI Chat post whose Slack mirror is still
   being linked. Roo now retries at the backend's `retry_after_seconds` until its
