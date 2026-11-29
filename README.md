@@ -96,7 +96,7 @@ uvicorn roo.main:app --reload
 For offline and live model evaluations, see the [eval guide](tests/EVALS.md)
 and run `./tests/run_evals.sh --help` from the repository root.
 
-Import [the local Postman collection](postman/roo-dev-local.postman_collection.json).
+Import [the local Postman collection](postman/Roo-Local.postman_collection.json).
 Set its `mention_api_key` variable locally to `INTERNAL_MENTION_API_KEY` from
 `roo-standalone/.env`. It includes readiness, greeting, custom prompt, and authentication
 checks; the collection contains no credentials.

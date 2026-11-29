@@ -153,7 +153,6 @@ jobs:
           # This legacy module installs an executor stub at import time, so run
           # it in a separate process to keep the security suite isolated.
           python -m pytest ../tests/roo/test_start_here_introductions.py -q
-          python -m pytest ../tests/roo/test_request_context.py -q
           python -m pytest ../tests/roo/test_prompt_trust_boundaries.py -q
           python -m pytest ../tests/roo/test_request_context_contract.py ../tests/roo/test_request_context_integration.py ../tests/roo/test_request_context_executors.py -q
           python -m pytest ../tests/roo/test_conversation_replies.py -q

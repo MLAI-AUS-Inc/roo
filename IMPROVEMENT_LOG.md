@@ -16,6 +16,9 @@ are labelled as such.
   (including repeated suites), one skipped and 77 deselected; skill lint,
   compilation and whitespace checks passed. User Slack checks and four
   gpt-4.1-mini adversarial probes passed; follow-up review found no blocker.
+  PR cleanup removed the manual live probe and unrelated README change,
+  consolidated the fallback regression, and passed all 98 targeted checks
+  plus skill validation.
   Hosted CI and maintainer review remain pending; downstream Content Factory
   prompt roles and other models remain outside the verified scope.
 
