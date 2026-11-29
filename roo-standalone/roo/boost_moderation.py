@@ -44,12 +44,10 @@ TERMINAL_REJECTION_STATUSES = {
     "blocked",
 }
 RETRYABLE_STATUSES = {"pending", "retry"}
-# The backend answers ``native_mirror_pending`` for up to 15 minutes while it links
-# a native MLAI Chat boost post to its Slack mirror, then decides the charge itself.
-# Roo keeps retrying for that window plus a grace period instead of its usual
-# attempt budget, which gives up after a few minutes.
+# The backend may wait for a 24-hour delivery and another 15 minutes for its
+# link. Pending mirrors use the advertised window plus grace.
 NATIVE_MIRROR_DEFAULT_WINDOW_SECONDS = 15 * 60
-NATIVE_MIRROR_MAX_WINDOW_SECONDS = 60 * 60
+NATIVE_MIRROR_MAX_WINDOW_SECONDS = 24 * 60 * 60 + 15 * 60
 NATIVE_MIRROR_GRACE_SECONDS = 2 * 60
 NATIVE_MIRROR_MIN_DELAY_SECONDS = 5.0
 NATIVE_MIRROR_MAX_DELAY_SECONDS = 60.0
@@ -1039,6 +1037,8 @@ def _approval_notice(admission: dict[str, Any]) -> str:
         "New discounts require an approved update shared publicly or with the MLAI community."
         if discount else ""
     )
+    if _backend_result(admission).get("native_origin") is True:
+        return f":white_check_mark: Approved. This post already cost {charged} Roo points in MLAI Chat.{discount_text}"
     return f":white_check_mark: Approved — {charged} Roo points deducted.{discount_text}"
 
 
@@ -1492,6 +1492,7 @@ async def process_boost_post_admission(
     if current is None:
         return {"status": "not_due"}
     client = client or MLAIBackendClient()
+    mirror_retry = {"retrying_native_mirror": True} if current.get("mirror_pending_count") else {}
     try:
         result = await client.admit_boost_post(
             submission_key=str(current["submission_key"]),
@@ -1502,6 +1503,7 @@ async def process_boost_post_admission(
             root_text=str(current.get("root_text") or ""),
             social_post_url=str(current.get("social_post_url") or ""),
             timeout=float(getattr(settings, "BOOST_POST_DECISION_TIMEOUT_SECONDS", 30.0)),
+            **mirror_retry,
         )
         backend_status = str(result.get("status") or "approved").strip().lower()
         if backend_status in {"approved", "charged", "already_approved"}:
@@ -1550,8 +1552,7 @@ async def process_boost_post_admission(
                 f"{' code=native_mirror_pending' if mirror_pending else ''}"
             )
             if not mirror_pending:
-                # The mirror race is short and the member already posted from MLAI
-                # Chat, so a public "approval is pending" reply would be misleading.
+                # The member already posted from Chat while the bridge links its mirror.
                 _post_pending_notice(
                     updated,
                     store=store,

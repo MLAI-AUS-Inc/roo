@@ -355,3 +355,7 @@ are labelled as such.
 - 2026-11-14. Private Studio reports validate submitted work and cached finance
   independently, preserve strict weekly checks and display the last verified
   receipt. Synthetic source, daily refresh and chart tests cover the new path.
+
+- 2026-11-29. Preserve pending Chat boost mirror retries through the backend's
+  full delivery window and across worker restarts. Approval confirms the earlier
+  Chat debit. The boost moderation and backend client suites passed locally.

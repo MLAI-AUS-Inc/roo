@@ -4057,6 +4057,7 @@ class MLAIBackendClient:
         social_post_url: Optional[str] = None,
         timeout: float = 30.0,
         recheck_insufficient_points: bool = False,
+        retrying_native_mirror: bool = False,
     ) -> dict:
         """Atomically price and debit one boost post in mlai-backend."""
 
@@ -4071,6 +4072,8 @@ class MLAIBackendClient:
             "source": "roo_slack_event",
             "recheck_insufficient_points": bool(recheck_insufficient_points),
         }
+        if retrying_native_mirror:
+            payload["retrying_native_mirror"] = True
         response = await self._request(
             "POST",
             f"{self._points_base}/boost-posts/admissions/",
