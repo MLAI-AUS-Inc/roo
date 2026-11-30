@@ -497,3 +497,108 @@ def test_location_answer_does_not_resume_an_unrelated_historical_agenda(monkeypa
     reply = asyncio.run(agent()._general_response("What channel are we in?", request_context=ctx))
     assert "We're already in <#C1>" in reply
     assert "agenda" not in reply and "old topic" not in reply
+
+
+@pytest.mark.parametrize("model_reply", [
+    "Ask in roo-testing.",
+    "Ask in sponsor-desk.",
+    "boost-my-startup handles that.",
+    "Ask in watt-the-hack for that.",
+    "The committee is the best place to post this.",
+    "See https://mlai.slack.com/docs/T1/F123 for the plan.",
+])
+def test_general_path_blocks_prose_referrals_to_channels_shown_in_context(monkeypatch, model_reply):
+    from roo.request_context import ChannelMetadata
+
+    ctx = build_request_context(
+        requester_id="U1", channel_id="C1",
+        channel_metadata=ChannelMetadata(status="available", name="roo-testing",
+                                         topic="Sponsor questions: <#C9|sponsor-desk>"),
+        history=[{"user": "U2", "ts": "100.000001", "text": "Founders use #boost-my-startup"}],
+    )
+    value = agent()
+    monkeypatch.setattr(value, "_skills_for_slack_context", lambda **kwargs: [SimpleNamespace(
+        name="watt-the-hack", description="Hackathon help", exclusive_channels=["watt-the-hack"])])
+    monkeypatch.setattr("roo.agent.chat", AsyncMock(return_value=SimpleNamespace(content=model_reply)))
+    reply = asyncio.run(value._general_response("Where should I ask?", request_context=ctx))
+    assert reply != model_reply
+    assert "We're already in <#C1>" in reply
+
+
+@pytest.mark.parametrize("model_reply", [
+    "This is our #1 priority.",
+    "See issue #42 for details.",
+    "Send reminders to attendees the day before.",
+    "Let's move on to the next item.",
+    "Switch to Python 3.11.",
+    "Go to the Luma page to register.",
+    "The post-event survey goes to attendees.",
+    "Share your draft to get feedback.",
+    "In general, sponsorship works best with a booth.",
+])
+def test_ordinary_prose_is_not_mistaken_for_a_referral(monkeypatch, model_reply):
+    from roo.request_context import ChannelMetadata
+
+    ctx = build_request_context(channel_id="C1", channel_metadata=ChannelMetadata(status="available", name="general"))
+    monkeypatch.setattr("roo.agent.chat", AsyncMock(return_value=SimpleNamespace(content=model_reply)))
+    assert asyncio.run(agent()._general_response("Help me plan.", request_context=ctx)) == model_reply
+
+
+def test_connect_users_cannot_deliver_unverified_referral():
+    from roo.skills.executors.connect_users import ConnectUsersExecutor
+
+    skill = SimpleNamespace(name="connect-users", description="Find people", content="Suggest people",
+                            exclusive_channels=[])
+    executor = ConnectUsersExecutor(chat_fn=AsyncMock(return_value=SimpleNamespace(content="Ask in #ml-help.")))
+    reply = asyncio.run(executor._execute_connect_users(
+        skill, "Who knows about RAG?", {}, "U1", request_context=context()))
+    assert "ml-help" not in reply
+    assert "We're already in <#C1>" in reply
+
+
+def committee_context():
+    from roo.request_context import ChannelMetadata
+
+    return build_request_context(requester_id="U1", channel_id="C1",
+                                 channel_metadata=ChannelMetadata(status="available", name="committee"))
+
+
+@pytest.mark.parametrize("model_reply", ["Ask in committee.", "Take this to committee.", "Try raising it in the committee."])
+def test_single_word_current_channel_referral_is_blocked(monkeypatch, model_reply):
+    monkeypatch.setattr("roo.agent.chat", AsyncMock(return_value=SimpleNamespace(content=model_reply)))
+    reply = asyncio.run(agent()._general_response("Where should I ask?", request_context=committee_context()))
+    assert reply != model_reply
+    assert "We're already in <#C1>" in reply
+
+
+@pytest.mark.parametrize("model_reply", [
+    "Are you registered for watt-the-hack?",
+    "The watt-the-hack skill answers hackathon questions.",
+    "The committee meets on Tuesdays.",
+])
+def test_skill_and_event_names_without_referral_cue_are_preserved(monkeypatch, model_reply):
+    value = agent()
+    monkeypatch.setattr(value, "_skills_for_slack_context", lambda **kwargs: [SimpleNamespace(
+        name="watt-the-hack", description="Hackathon help", exclusive_channels=["watt-the-hack"])])
+    monkeypatch.setattr("roo.agent.chat", AsyncMock(return_value=SimpleNamespace(content=model_reply)))
+    assert asyncio.run(value._general_response("Tell me more.", request_context=committee_context())) == model_reply
+
+
+@pytest.mark.parametrize("question,blocked", [
+    ("Could you ask in watt-the-hack?", True),
+    ("Could you ask in committee instead of here?", True),
+    ("Is this about watt-the-hack?", False),
+])
+def test_router_clarification_screens_skill_and_current_channel_names(monkeypatch, question, blocked):
+    value = agent()
+    value.skills = [SimpleNamespace(name="watt-the-hack", exclusive_channels=["watt-the-hack"])]
+    monkeypatch.setattr("roo.slack_client.get_bot_user_id", lambda: "UBOT")
+    monkeypatch.setattr("roo.agent.get_thread_messages", lambda *args: [])
+    monkeypatch.setattr(value, "_route_v2", AsyncMock(return_value=RouteDecision(skill=None, clarification=question)))
+    result = asyncio.run(value.handle_mention(
+        "Help with the hackathon.", "U1", channel_id="C1", thread_ts="100.000001",
+        request_context=committee_context(),
+    ))
+    assert (result["message"] != question) is blocked
+    if blocked:
+        assert "We're already in <#C1>" in result["message"]

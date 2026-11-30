@@ -21,7 +21,18 @@ are labelled as such.
   responses and router clarifications before delivery; all 142 targeted
   checks pass, including referrals without an agenda hint, normal drafts,
   clarification questions and current-request selection over stale history.
-  Hosted CI and maintainer review remain pending; downstream Content Factory
+  Second follow-up: the screen also blocks prose referrals to channel names the
+  model was shown: hyphenated channel mentions from the topic, purpose or thread
+  anywhere, and the current channel (including single words such as
+  "committee") or exclusive skill channels after a referral cue, so event and
+  skill names stay usable. Router clarifications receive the skill channels,
+  connect-users replies are screened, "best place to post" phrasing is caught,
+  and "#1", "post-event" and generic send/move/go-to prose are no longer
+  blocked. Names the model was never shown, in plain prose, are not caught;
+  that scope needs maintainer agreement.
+  Targeted request-context, reply, trust-boundary, routing and executor suites
+  pass on Windows Python 3.11 (one pre-existing POSIX-only `fcntl` import
+  failure). Hosted CI and maintainer review remain pending; downstream Content Factory
   prompt roles and other models remain outside the verified scope.
 
 - Boost admissions keep retrying while mlai-backend answers 503
