@@ -34,8 +34,9 @@ async def test_immediate_refusal_uses_backend_reason():
         booking_date=DATE, channel_id="C123", thread_ts="111.222",
         admin_checkin=False, exc=rejection(),
     )
-    assert DATE in message
-    assert COMMITTEE_BOOKING_REQUIRED_MESSAGE in message
+    assert message == (
+        f"🛑 I couldn't book you in for *{DATE}*: {COMMITTEE_BOOKING_REQUIRED_MESSAGE}"
+    )
 
 
 @pytest.mark.asyncio
@@ -75,7 +76,11 @@ async def test_queued_refusal_saves_terminal_reason_and_delivers_it(monkeypatch,
     assert blocked.call_args.kwargs["error"] == COMMITTEE_BOOKING_REQUIRED
     store.mark_retryable_failure.assert_not_called()
     store.mark_batch_retryable_failure.assert_not_called()
-    assert COMMITTEE_BOOKING_REQUIRED_MESSAGE in send.call_args.kwargs["text"]
+    message = send.call_args.kwargs["text"]
+    assert "Stone & Chalk requires a committee member on site" in message
+    assert "No committee member has booked for that date yet." in message
+    if is_batch:
+        assert f"No bookings were created for *{DATE}*." in message
     alternate_send.assert_not_called()
 
 

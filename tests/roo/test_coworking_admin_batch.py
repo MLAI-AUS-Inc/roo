@@ -437,7 +437,7 @@ async def test_backend_batch_failure_formats_no_bookings_created_response(batch_
         text="check <@U1> <@U2> in today",
     )
 
-    assert "No bookings were created" in result
+    assert "No bookings were created for *2026-07-04*." in result
     assert "One or more users have insufficient Roo Points" in result
     assert "<@U2>: Not enough Roo Points: **4** available, **8** needed." in result
     intent = batch_runtime["store"].get_by_key(
@@ -533,6 +533,7 @@ async def test_retry_terminal_batch_failure_notifies_requester_privately(
     assert retry_result["notification_status"] == "delivered"
     assert batch_runtime["direct_messages"][-1]["user"] == "UADMIN"
     assert "No new bookings were created" in batch_runtime["direct_messages"][-1]["text"]
+    assert "*2026-07-04*, but MLAI backend rejected it" in batch_runtime["direct_messages"][-1]["text"]
     stored = batch_runtime["store"].get(int(batch["id"]))
     assert stored["status"] == "batch_blocked"
     assert stored["notification_status"] == "delivered"
