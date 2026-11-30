@@ -15,7 +15,7 @@ from roo.skills.executor import SkillExecutor
 
 
 DATE = "2026-12-26"
-REMINDER = "Please check in with the committee when you arrive."
+REMINDER = "A committee member will open the space."
 
 
 def rejection():
@@ -114,6 +114,8 @@ async def test_recovered_confirmation_renders_optional_reminder(monkeypatch, fla
     message = send.call_args.kwargs["text"]
     assert NO_FOOD_REMINDER in message
     assert (REMINDER in message) is bool(flag)
+    if flag:
+        assert "drop a message in the coworking channel" in message
 
 
 @pytest.mark.asyncio
@@ -127,3 +129,4 @@ async def test_direct_profile_check_in_uses_the_same_reminder():
         booking_date=DATE, channel_id="C123",
     )
     assert f"{NO_FOOD_REMINDER}\n{REMINDER}" in message
+    assert "drop a message in this channel to check what time they’ll be there." in message

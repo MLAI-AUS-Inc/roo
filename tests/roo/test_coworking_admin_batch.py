@@ -301,8 +301,9 @@ async def test_admin_checkin_coworking_batches_deduped_targets(batch_runtime):
     assert "Admin Roo Points were not charged" in result
     assert {message["user"] for message in batch_runtime["direct_messages"]} == {"U1", "U2"}
     notices = {message["user"]: message["text"] for message in batch_runtime["direct_messages"]}
-    reminder = "Please check in with the committee when you arrive."
+    reminder = "A committee member will open the space."
     assert reminder in notices["U1"]
+    assert "drop a message in <#C123>" in notices["U1"]
     assert reminder not in notices["U2"]
     rows = [batch_runtime["store"].get_by_key(
         coworking_module.build_coworking_intent_key(target, "2026-07-04"))

@@ -67,6 +67,12 @@ are labelled as such.
   and agent tests cover bounded failure codes, chat hints and resource handling.
   A regression test keeps editing advice intact across sentence boundaries.
 
+## 2026-12-01
+
+- Roo explains who opens the coworking space and where early arrivals can ask
+  about opening time. Confirmations sent by DM link back to the booking channel
+  when available. The 91 focused booking, retry, and private delivery tests passed.
+
 ## 2026-11-30
 
 - Roo explains the Stone & Chalk access rule in immediate and queued refusals
