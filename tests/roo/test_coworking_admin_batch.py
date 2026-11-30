@@ -272,9 +272,11 @@ async def test_ambiguous_date_cancellation_fails_closed():
 
 @pytest.mark.asyncio
 async def test_admin_checkin_coworking_batches_deduped_targets(batch_runtime):
+    batch_result = _batch_result(second_created=False)
+    batch_result["results"][0]["booking"]["committee_check_in_required"] = True
     client = FakeCoworkingClient(
         admin_details={"role": "admin"},
-        batch_result=_batch_result(second_created=False),
+        batch_result=batch_result,
     )
 
     result = await _run_points_action(
@@ -298,6 +300,10 @@ async def test_admin_checkin_coworking_batches_deduped_targets(batch_runtime):
     assert "<@U1>" not in result and "<@U2>" not in result and "8" not in result
     assert "Admin Roo Points were not charged" in result
     assert {message["user"] for message in batch_runtime["direct_messages"]} == {"U1", "U2"}
+    notices = {message["user"]: message["text"] for message in batch_runtime["direct_messages"]}
+    reminder = "Please check in with the committee when you arrive."
+    assert reminder in notices["U1"]
+    assert reminder not in notices["U2"]
     rows = [batch_runtime["store"].get_by_key(
         coworking_module.build_coworking_intent_key(target, "2026-07-04"))
         for target in ("U1", "U2")]

@@ -162,6 +162,7 @@ def validate_coworking_booking_result(
         )
         and account_linked is (connection_type is not None)
         and explicitly_linked is (connection_type == "explicit")
+        and isinstance(payload.get("committee_check_in_required", False), bool)
         and valid_replay_state
     )
     if expected_date is not None:

@@ -9,7 +9,7 @@ from .constants import FULL_POINTS_ADMIN_ROLES
 from ...clients.mlai_backend import MLAIBackendClient, MLAIBackendUnavailableError, validate_coworking_booking_result
 from ...clients.mlai_backend import HISTORICAL_BOOKING_CANCEL_REPLY, PointsAwardValidationError, is_historical_booking_refusal
 from uuid import NAMESPACE_URL, uuid4, uuid5
-from ...coworking_messages import NO_FOOD_REMINDER
+from ...coworking_messages import NO_FOOD_REMINDER, coworking_reminders
 from .constants import POINTS_SUPER_ADMIN_SLACK_ID
 from .constants import ROO_TOPUP_PACKS
 from .constants import ROO_TOPUP_PACK_BY_POINTS
@@ -2614,7 +2614,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
             f"You beauty! 🎉\n\n"
             f"Checked {name} in for **{booking_date}** at the coworking space.\n"
             f"Cost: {cost} {point_word}{balance_line}\n\n"
-            f"{NO_FOOD_REMINDER}"
+            f"{coworking_reminders(result.get('committee_check_in_required') is True)}"
         )
 
 
@@ -2734,8 +2734,10 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
         discount_applied: Optional[bool] = None,
         include_balance: bool = True,
         founder_tools_explicitly_linked: Optional[bool] = None,
+        committee_check_in_required: bool = False,
     ) -> str:
         point_word = "point" if cost == 1 else "points"
+        reminders = coworking_reminders(committee_check_in_required)
         if admin_checkin:
             balance_line = (
                 f"\nTheir balance: {new_balance} pts"
@@ -2746,7 +2748,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
                 f"You beauty! 🎉\n\n"
                 f"Checked <@{target_user_id}> in for **{booking_date}** at the coworking space.\n"
                 f"Cost: {cost} {point_word}{balance_line}\n\n"
-                f"{NO_FOOD_REMINDER}"
+                f"{reminders}"
             )
 
         balance_line = ""
@@ -2758,7 +2760,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
             f"Booked you in for **{booking_date}** at the coworking space.\n"
             f"Cost: {cost} {point_word}{balance_line}\n\n"
             f"See you there, legend!\n\n"
-            f"{NO_FOOD_REMINDER}"
+            f"{reminders}"
         )
 
         if discount_applied is False and cost > 0:
@@ -2856,6 +2858,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
                 f"exc_type={exc.__class__.__name__}"
             )
 
+        committee_check_in_required = backend_result.get("committee_check_in_required") is True
         private_message = self._format_coworking_booking_success(
             booking_date=booking_date,
             target_user_id=target_user_id,
@@ -2864,6 +2867,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
             admin_checkin=False,
             discount_applied=discount_applied,
             founder_tools_explicitly_linked=founder_tools_explicitly_linked,
+            committee_check_in_required=committee_check_in_required,
         )
         public_message = self._format_coworking_booking_success(
             booking_date=booking_date,
@@ -2874,6 +2878,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
             discount_applied=discount_applied,
             # Cross-account guidance belongs in the member's private DM.
             founder_tools_explicitly_linked=None,
+            committee_check_in_required=committee_check_in_required,
         )
         return self._deliver_personal_points_message(
             recipient_user_id=target_user_id,
