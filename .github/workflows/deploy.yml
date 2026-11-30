@@ -118,6 +118,7 @@ jobs:
             ../tests/roo/test_points_claims.py \
             ../tests/roo/test_internal_mentions.py \
             ../tests/roo/test_coworking_dates.py \
+            ../tests/roo/test_coworking_committee_coverage.py \
             ../tests/roo/test_backend_identity.py \
             ../tests/roo/test_mlai_backend_client.py \
             ../tests/roo/test_points_admin_authorization.py \

@@ -69,6 +69,10 @@ are labelled as such.
 
 ## 2026-11-30
 
+- Roo explains Melbourne coworking coverage refusals in immediate and queued
+  replies, and adds the arrival reminder when the backend flags a booking.
+  Checked with the focused coverage, date parsing, and backend-client tests.
+
 - Verified Chat awards accept a purpose after the amount, such as “24 points to
   try coworking.” Award tests cover the canonical beneficiary and exclude people
   mentioned only in the purpose.
