@@ -13,6 +13,7 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 import httpx
 
 from .config import get_settings
+from .coworking_messages import COMMITTEE_BOOKING_REQUIRED, COMMITTEE_BOOKING_REQUIRED_MESSAGE
 from .points_shortfall import shortfall_failure_code, shortfall_from_failure_code
 from .coworking_booking_schema_v3 import (
     REQUIRED_COLUMNS,
@@ -76,15 +77,19 @@ def is_retryable_coworking_exception(exc: Exception) -> bool:
     return False
 
 
-def _http_shortfall_code(exc: httpx.HTTPStatusError) -> Optional[str]:
-    """Keep a points shortfall's numbers so a later retry can still explain it."""
+def _http_booking_rejection_code(exc: httpx.HTTPStatusError) -> Optional[str]:
+    """Keep recognized booking reasons so a later notification can explain them."""
     if exc.response.status_code != 400:
         return None
     try:
         payload = exc.response.json()
     except Exception:
         return None
-    detail = payload.get("error") if isinstance(payload, dict) else None
+    if not isinstance(payload, dict):
+        return None
+    if payload.get("code") == COMMITTEE_BOOKING_REQUIRED:
+        return COMMITTEE_BOOKING_REQUIRED
+    detail = payload.get("error")
     return shortfall_failure_code(detail) if isinstance(detail, str) else None
 
 
@@ -98,9 +103,9 @@ def coworking_failure_code(exc: Exception) -> str:
             return reason_code
         return "backend_unavailable"
     if isinstance(exc, httpx.HTTPStatusError):
-        shortfall = _http_shortfall_code(exc)
-        if shortfall:
-            return shortfall
+        rejection = _http_booking_rejection_code(exc)
+        if rejection:
+            return rejection
         return f"backend_http_{int(exc.response.status_code)}"
     if isinstance(exc, httpx.TransportError):
         return "backend_transport_error"
@@ -1362,6 +1367,7 @@ async def deliver_coworking_booking_notification(
                 user_id=requested_by_slack_id,
                 text=_coworking_batch_retry_blocked_message(
                     booking_date=booking_date,
+                    error=error_code,
                 ),
                 client_msg_id=str(
                     uuid5(
@@ -1511,11 +1517,15 @@ def _coworking_retry_blocked_message(
     requested_by_slack_id: str,
     error: str,
 ) -> str:
-    shortfall = shortfall_from_failure_code(error)
+    reason = (
+        COMMITTEE_BOOKING_REQUIRED_MESSAGE
+        if error == COMMITTEE_BOOKING_REQUIRED
+        else shortfall_from_failure_code(error)
+    )
     if requested_by_slack_id and requested_by_slack_id != slack_user_id:
-        if shortfall:
+        if reason:
             return (
-                f"🛑 I couldn't check <@{slack_user_id}> in: {shortfall} "
+                f"🛑 I couldn't check <@{slack_user_id}> in: {reason} "
                 "No booking was created."
             )
         return (
@@ -1523,18 +1533,23 @@ def _coworking_retry_blocked_message(
             f"<@{slack_user_id}>, but I still couldn't process it. "
             "No new booking was created. Please try again or contact an MLAI admin."
         )
-    if shortfall:
-        return f"🛑 I couldn't book you in: {shortfall} No booking was created."
+    if reason:
+        return f"🛑 I couldn't book you in: {reason} No booking was created."
     return (
         "I retried your coworking booking request, but I still couldn't process it. "
         "No new booking was created. Please try again or contact an MLAI admin."
     )
 
 
-def _coworking_batch_retry_blocked_message(*, booking_date: str) -> str:
+def _coworking_batch_retry_blocked_message(*, booking_date: str, error: str) -> str:
+    if error == COMMITTEE_BOOKING_REQUIRED:
+        return (
+            f"🛑 No bookings were created for *{booking_date}*. "
+            f"{COMMITTEE_BOOKING_REQUIRED_MESSAGE}"
+        )
     return (
         "I retried your queued multi-person coworking check-in for "
-        f"**{booking_date}**, but MLAI backend rejected it. No new bookings "
+        f"*{booking_date}*, but MLAI backend rejected it. No new bookings "
         "were created. Please review availability, member balances, and your "
         "admin access, then submit the batch again."
     )
