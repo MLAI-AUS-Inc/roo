@@ -2941,7 +2941,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
             return f"🛑 I couldn't check <@{target_user_id}> in: {safe_detail}"
 
         public_message = (
-            f"🛑 I couldn't book you in for **{booking_date}**: {safe_detail}"
+            f"🛑 I couldn't book you in for *{booking_date}*: {safe_detail}"
         )
         if not self._is_points_balance_error(error_detail):
             return public_message
@@ -3024,7 +3024,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
             per_target_errors = []
 
         lines = [
-            f"🛑 No bookings were created for **{booking_date}**.",
+            f"🛑 No bookings were created for *{booking_date}*.",
             error_detail,
         ]
         for item in per_target_errors[:10]:

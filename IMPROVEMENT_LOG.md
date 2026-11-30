@@ -6,9 +6,12 @@ are labelled as such.
 
 ## 2026-11-30
 
-- Roo explains Melbourne coworking coverage refusals in immediate and queued
-  replies, and adds the arrival reminder when the backend flags a booking.
+- Roo explains the Stone & Chalk access rule in immediate and queued refusals
+  and adds the arrival reminder when the backend flags a booking.
   Checked with the focused coverage, date parsing, and backend-client tests.
+
+- Fixed coworking refusal dates to use Slack bold formatting. Verified the
+  single-booking and batch refusal text in the focused Roo tests.
 
 - Verified Chat awards accept a purpose after the amount, such as “24 points to
   try coworking.” Award tests cover the canonical beneficiary and exclude people

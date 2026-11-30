@@ -1544,12 +1544,12 @@ def _coworking_retry_blocked_message(
 def _coworking_batch_retry_blocked_message(*, booking_date: str, error: str) -> str:
     if error == COMMITTEE_BOOKING_REQUIRED:
         return (
-            f"🛑 No bookings were created for **{booking_date}**. "
+            f"🛑 No bookings were created for *{booking_date}*. "
             f"{COMMITTEE_BOOKING_REQUIRED_MESSAGE}"
         )
     return (
         "I retried your queued multi-person coworking check-in for "
-        f"**{booking_date}**, but MLAI backend rejected it. No new bookings "
+        f"*{booking_date}*, but MLAI backend rejected it. No new bookings "
         "were created. Please review availability, member balances, and your "
         "admin access, then submit the batch again."
     )

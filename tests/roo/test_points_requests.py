@@ -3903,7 +3903,7 @@ async def test_book_coworking_surfaces_terminal_backend_reason_instead_of_outage
     assert result["message"] == ""
     assert result["suppress_post"] is True
     assert posted_messages[0]["text"] == (
-        "🛑 I couldn't book you in for **2026-08-25**: "
+        "🛑 I couldn't book you in for *2026-08-25*: "
         "Please link your Slack account first"
     )
     assert "connecting" not in posted_messages[0]["text"]
@@ -4015,14 +4015,14 @@ async def test_book_coworking_explains_balance_rejection_in_channel(
     assert result["message"] == ""
     assert result["suppress_post"] is True
     assert posted_messages[0]["text"] == (
-        "🛑 I couldn't book you in for **2026-08-25**: "
+        "🛑 I couldn't book you in for *2026-08-25*: "
         "Not enough Roo Points: **0** available, **8** needed. "
         "DM Roo `topup` to add more."
     )
     assert direct_messages == [
         (
             "U123",
-            "🛑 I couldn't book you in for **2026-08-25**: "
+            "🛑 I couldn't book you in for *2026-08-25*: "
             "Not enough Roo Points: **0** available, **8** needed. "
             "DM Roo `topup` to add more.\n\n"
             "Your current balance is **0 Roo Points**.",
