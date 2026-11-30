@@ -54,10 +54,15 @@ def bridge_award_details(text: str, context: VerifiedBridgeContext) -> tuple[int
     if any(re.search(r"\d\s+$", visible[:amount.start()]) for amount in amounts):
         return None, "", ""  # Unsupported spaced thousands cannot become a smaller award.
     points = int(amounts[0].group(1)) if len(amounts) == 1 else None
-    trailing_text = visible[amounts[0].end():] if len(amounts) == 1 else ""
-    reason_match = re.search(r"\bfor(?=\s)", trailing_text, re.IGNORECASE)
-    reason = text[amounts[0].end() + reason_match.end():].strip() if reason_match else ""
-    boundary = amounts[0].end() + reason_match.start() if reason_match else 0
+    amount_end = amounts[0].end() if len(amounts) == 1 else len(text)
+    # An infinitive after the amount starts the purpose. "Points to @Member"
+    # still introduces a recipient. Look at the original text for the latter
+    # distinction because verified recipient spans are masked above.
+    reason_match = re.match(r"\s+to(?=\s+[a-z])", text[amount_end:], re.IGNORECASE)
+    if reason_match is None:
+        reason_match = re.search(r"\bfor(?=\s)", visible[amount_end:], re.IGNORECASE)
+    reason = text[amount_end + reason_match.end():].strip() if reason_match else ""
+    boundary = amount_end + reason_match.start() if reason_match else 0
     return points, reason, mask_markdown_code(text)[:boundary]
 
 

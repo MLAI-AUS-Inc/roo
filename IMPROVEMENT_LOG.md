@@ -6,6 +6,10 @@ are labelled as such.
 
 ## 2026-11-30
 
+- Verified Chat awards accept a purpose after the amount, such as “24 points to
+  try coworking.” Award tests cover the canonical beneficiary and exclude people
+  mentioned only in the purpose.
+
 - The Public Roo deployment accepts GitHub settings for signed badge decisions
   and nominations and verifies the resulting flags. Missing inputs preserve
   the host's current badge configuration. The deployment tests cover the
