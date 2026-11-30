@@ -402,6 +402,23 @@ async def test_verified_alias_before_reason_is_beneficiary_and_native_reason_per
 
 
 @pytest.mark.asyncio
+async def test_natural_purpose_awards_one_canonical_recipient():
+    client = SimpleNamespace(award_points=AsyncMock(return_value=confirmation()))
+    context = replace(CONTEXT, source_labels=("Member", "Other"), recipient_targets=(
+        BridgeRecipient(TARGET, "Member", ("Member",), "UMEMBER"),
+        BridgeRecipient(OTHER, "Other", ("Other",), "UOTHER"),
+    ))
+    result = await award(
+        client, context=context,
+        text="<@UROO> give <@UMEMBER> 24 points to check out coworking with <@UOTHER>",
+    )
+    assert "Awarded 24 points to Member" in result
+    client.award_points.assert_awaited_once()
+    assert client.award_points.call_args.args[2:] == (24, "check out coworking with <@UOTHER>")
+    assert client.award_points.call_args.kwargs["target_profile_id"] == TARGET
+
+
+@pytest.mark.asyncio
 async def test_recipient_only_in_reason_cannot_replace_an_unbound_beneficiary():
     client = SimpleNamespace(award_points=AsyncMock())
     context = replace(CONTEXT, source_labels=("B",), recipient_targets=(BridgeRecipient(OTHER, "B", ("B",)),))
