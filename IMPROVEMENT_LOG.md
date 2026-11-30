@@ -4,6 +4,12 @@ A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
 
+## 2026-12-01
+
+- Roo explains who opens the coworking space and where early arrivals can ask
+  about opening time. Confirmations sent by DM link back to the booking channel
+  when available. The 91 focused booking, retry, and private delivery tests passed.
+
 ## 2026-11-30
 
 - Roo explains the Stone & Chalk access rule in immediate and queued refusals

@@ -2610,11 +2610,15 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
             if isinstance(balance, (int, float)) and not isinstance(balance, bool)
             else ""
         )
+        reminders = coworking_reminders(
+            result.get("committee_check_in_required") is True,
+            channel_id=channel_id, in_channel=True,
+        )
         return (
             f"You beauty! 🎉\n\n"
             f"Checked {name} in for **{booking_date}** at the coworking space.\n"
             f"Cost: {cost} {point_word}{balance_line}\n\n"
-            f"{coworking_reminders(result.get('committee_check_in_required') is True)}"
+            f"{reminders}"
         )
 
 
@@ -2735,9 +2739,13 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
         include_balance: bool = True,
         founder_tools_explicitly_linked: Optional[bool] = None,
         committee_check_in_required: bool = False,
+        channel_id: Optional[str] = None,
+        in_channel: bool = False,
     ) -> str:
         point_word = "point" if cost == 1 else "points"
-        reminders = coworking_reminders(committee_check_in_required)
+        reminders = coworking_reminders(
+            committee_check_in_required, channel_id=channel_id, in_channel=in_channel,
+        )
         if admin_checkin:
             balance_line = (
                 f"\nTheir balance: {new_balance} pts"
@@ -2868,6 +2876,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
             discount_applied=discount_applied,
             founder_tools_explicitly_linked=founder_tools_explicitly_linked,
             committee_check_in_required=committee_check_in_required,
+            channel_id=channel_id,
         )
         public_message = self._format_coworking_booking_success(
             booking_date=booking_date,
@@ -2879,6 +2888,8 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
             # Cross-account guidance belongs in the member's private DM.
             founder_tools_explicitly_linked=None,
             committee_check_in_required=committee_check_in_required,
+            channel_id=channel_id,
+            in_channel=True,
         )
         return self._deliver_personal_points_message(
             recipient_user_id=target_user_id,
