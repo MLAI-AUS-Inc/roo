@@ -544,6 +544,19 @@ def test_general_path_blocks_prose_referrals_to_channels_shown_in_context(monkey
     "Slack channels can be public or private.",
     "Promote it on LinkedIn and email channels.",
     "A DM is private to the people in it.",
+    "Roo works in DMs too.",
+    "To create a channel, click the + button.",
+    "You'll need to join a channel first.",
+    "Reply to the DM from Roo.",
+    "Roo can't see messages sent to DMs.",
+    "Roo answers in the general channel and in DMs.",
+    "Add Roo to your channel with /invite.",
+    "Roo can send you a DM when it's ready.",
+    "Roo can send a DM when it is ready.",
+    "Use threads to keep replies grouped in the same channel.",
+    "I can post a summary in this channel.",
+    "Post it on LinkedIn to promote the event.",
+    "Post your updates on LinkedIn.",
 ])
 def test_ordinary_prose_is_not_mistaken_for_a_referral(monkeypatch, model_reply):
     from roo.request_context import ChannelMetadata
@@ -572,7 +585,10 @@ def committee_context():
                                  channel_metadata=ChannelMetadata(status="available", name="committee"))
 
 
-@pytest.mark.parametrize("model_reply", ["Ask in committee.", "Take this to committee.", "Try raising it in the committee."])
+@pytest.mark.parametrize("model_reply", [
+    "Ask in committee.", "Take this to committee.", "Try raising it in the committee.",
+    "Please post your question about the booth in committee.", "Submit the sponsorship idea to committee.",
+])
 def test_single_word_current_channel_referral_is_blocked(monkeypatch, model_reply):
     monkeypatch.setattr("roo.agent.chat", AsyncMock(return_value=SimpleNamespace(content=model_reply)))
     reply = asyncio.run(agent()._general_response("Where should I ask?", request_context=committee_context()))
@@ -621,6 +637,19 @@ def test_router_clarification_screens_skill_and_current_channel_names(monkeypatc
     "Take it to direct messages.",
     "Feel free to DM me.",
     "DM <@U999> about it.",
+    "DM the organisers about it.",
+    "Send me a DM.",
+    "Send a DM to Callum.",
+    "Check the committee channel.",
+    "The committee channel is the best place.",
+    "Reach out via DM.",
+    "Your best bet is the events channel.",
+    "Send Callum a DM.",
+    "Send the organisers a DM.",
+    "Send a DM to the organisers.",
+    "Drop me a DM with the details.",
+    "Ask in the same channel as the sponsors.",
+    "Post it on the events channel.",
 ])
 def test_channel_and_dm_referrals_are_still_blocked(monkeypatch, model_reply):
     monkeypatch.setattr("roo.agent.chat", AsyncMock(return_value=SimpleNamespace(content=model_reply)))

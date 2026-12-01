@@ -75,6 +75,15 @@ def test_new_agenda_request_is_not_replaced_with_an_older_goal():
     assert "new budget topic" in reply
 
 
+def test_unknown_speaker_is_not_quoted_as_the_requester():
+    from roo.conversation_replies import render_unsupported_agenda
+    from roo.request_context import build_request_context
+    # No requester and no speaker ID: None == None must not count as "you".
+    ctx = build_request_context(history=[{"ts": "100.000001", "text": "Put sponsorship on the agenda"}])
+    reply = render_unsupported_agenda("Add this to the agenda", ctx)
+    assert "you supplied" not in reply
+
+
 def test_real_agent_router_path_uses_owned_reply_and_never_generates_success(monkeypatch):
     from roo.agent import RooAgent
     from roo.request_context import build_request_context

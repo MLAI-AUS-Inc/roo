@@ -23,20 +23,45 @@ _TEXT_OBJECT = (
 )
 # "#1"/"#42", "post-event" and generic send/move/go-to phrasing are ordinary
 # prose; real channel names are caught by _names_known_channel instead.
-# "channel"/"DM" count only as a place to go ("in the committee channel", "move
-# to DMs", "DM me"), not in explanations ("in a channel", "draft a DM").
+# "channel"/"DM" count only after a referral cue that sends the user somewhere
+# ("ask in the committee channel", "continue in DMs", "DM the organisers"), not
+# in explanations ("Roo works in DMs", "join a channel first", "draft a DM").
+_REFERRAL_VERB = (
+    r"\b(?:ask|post|repost|put|share|raise|continue|move|switch|take|head|go|hop|join|try|use"
+    r"|check|bring|drop|send|forward|reach\s+out|contact|discuss|ping|mention|follow\s+up)\b"
+    r"[^.!?]{0,60}?"
+)
+# The current conversation is not a different destination, unless "the same channel as X".
+_HERE = (
+    r"(?:this|the\s+same|the\s+current|our\s+current|your\s+current)\s+(?:[\w-]+\s+)?"
+    r"(?:channel|thread|conversation|dm)(?![\w-])(?!\s+as\b)"
+)
+# A particular channel ("the committee channel", "another channel"), not "a channel".
+_SPECIFIC_CHANNEL = (
+    rf"\b(?:(?:the|our|that|your)\s+(?!(?:same|current)\s+(?:[\w-]+\s+)?channels?\b(?!\s+as\b))"
+    r"(?:[\w-]+\s+){1,2}"
+    r"|(?:another|other|a\s+(?:different|separate|dedicated|better))\s+(?:[\w-]+\s+){0,2})channels?\b"
+)
+_DM = r"(?:dms?|direct\s+messages?|private\s+messages?)\b"
 _DESTINATION_LANGUAGE = re.compile(
     r"<\#|(?<!\w)\#(?=[^\W\d_])[\w-]+"
-    r"|\b(?:in|into|to|on|via|join|try|use)\s+"
-    r"(?!(?:a|an|any|each|every|one|some|the|this)\s+(?:slack\s+|public\s+|private\s+)?channel\b)"
-    r"(?:[\w-]+\s+){0,2}?channel\b"
-    r"|\b(?:in|into|via|over|to|through)\s+(?:the\s+)?(?:dms?|direct\s+messages?)\b"
-    r"|\bdm\s+(?:me|us|them|him|her|<@|@)"
+    rf"|{_REFERRAL_VERB}{_SPECIFIC_CHANNEL}"
+    rf"|{_REFERRAL_VERB}\b(?:in|into|to|via|over|through)\s+(?:an?\s+|the\s+|your\s+)?{_DM}"
+    r"|\bdm\s+(?:me|us|them|him|her|the\s+\w+|<@|@)"
+    # A DM to a named recipient is a referral ("send Callum a DM", "send a DM to Callum");
+    # "Roo can send you a DM" and "Roo can send a DM when it's ready" describe Roo.
+    rf"|\b(?:send|shoot|drop)\s+(?:the\s+)?(?!(?:you|an?|the|it|this|that)\b)\S+\s+(?:an?\s+)?{_DM}"
+    rf"|\b(?:send|shoot|drop)\s+(?:an?\s+)?{_DM}\s+to\b(?!\s+you\b)"
+    rf"|{_SPECIFIC_CHANNEL}\s+(?:is|would\s+be)\s+(?:the|a|your)\s+(?:best|right|better|good|go-to)\b"
+    rf"|\b(?:best|right|better)\s+(?:bet|place|spot|option)\s+(?:is|would\s+be)\s+{_SPECIFIC_CHANNEL}"
     r"|(?:https?://)?(?:[\w-]+\.)?slack\.com/(?:archives|client|messages|app_redirect|docs|team)\b"
     r"|(?:https?://)?join\.slack\.com/|slack://"
-    r"|\b(?:post|repost|put|submit)\b(?!-)"
-    r"[^.!?]{0,120}"
-    rf"(?:\b(?:in|to|on|via)\s+(?=\S)(?!{_TEXT_OBJECT})|\b(?:there|elsewhere|instead)\b)"
+    # Unknown names ("post it in committee") only within two words of the verb, so
+    # "post it on LinkedIn to promote" isn't read as a destination. Known channel
+    # names further away are caught by _names_known_channel.
+    r"|\b(?:post|repost|put|submit)\b(?!-)(?:\s+\S+){0,2}?"
+    rf"\s+(?:in|to|via)\s+(?=\S)(?!{_TEXT_OBJECT})(?!{_HERE})"
+    r"|\b(?:post|repost|put|submit)\b(?!-)[^.!?]{0,120}\b(?:there|elsewhere|instead)\b"
     r"|\b(?:send|share|move|switch)\b[^.!?]{0,120}\b(?:there|elsewhere|instead)\b"
     r"|(?<![\w.])(?:try|join|rejoin)\s+(?:(?:the|our|this|that)\s+)?"
     rf"(?!{_TEXT_OBJECT})[\w-]+\s+(?:for|to)\b"
@@ -48,8 +73,8 @@ _CHANNEL_MENTION = re.compile(r"<\#[A-Z0-9]+\|([\w-]+)>|(?<!\w)\#([\w-]+)")
 # Referral verbs the general pattern above doesn't already cover. "go/head to" is
 # left out: channel names double as event names ("go to healthhack").
 _REFERRAL_CUE = (
-    r"(?:\b(?:ask|asking|raise|share|drop|ping|discuss|mention|try|bring)\b[^.!?]{0,60}?\bin"
-    r"|\b(?:take|send|forward|move)\b[^.!?]{0,60}?\b(?:to|into))\s+(?:the\s+)?"
+    r"(?:\b(?:ask|asking|raise|share|drop|ping|discuss|mention|try|bring|post|put)\b[^.!?]{0,60}?\bin"
+    r"|\b(?:take|send|forward|move|post|submit)\b[^.!?]{0,60}?\b(?:to|into))\s+(?:the\s+)?"
 )
 
 
@@ -113,7 +138,7 @@ def render_unsupported_agenda(text: str, context: RequestContext) -> str:
     # Evidence selection is for quoting a draft, not resolving authority or intent.
     # Never inherit another participant's goal as the requester's proposed item.
     for turn in reversed(context.evidence):
-        if turn.speaker_id == context.requester_id and "agenda" in turn.text.casefold():
+        if context.requester_id and turn.speaker_id == context.requester_id and "agenda" in turn.text.casefold():
             earlier = turn.text
             break
     location = _current_conversation(context)

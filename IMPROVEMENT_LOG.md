@@ -41,9 +41,18 @@ are labelled as such.
   and "#1", "post-event" and generic send/move/go-to prose are no longer
   blocked. Names the model was never shown, in plain prose, are not caught;
   that scope needs maintainer agreement. Maintainer review kept the
-  deterministic guard: "channel" and "DM" now count only as referral targets
-  ("in the committee channel", "continue in DMs", "DM me"), so explanations
-  such as "draft a DM" or "replies in a channel" are delivered unchanged.
+  deterministic guard: "channel" and "DM" now count only after a referral cue
+  ("ask in the committee channel", "continue in DMs", "DM the organisers",
+  "send me a DM"), so explanations such as "draft a DM", "Roo works in DMs"
+  or "join a channel first" are delivered unchanged. "This", "the same" and
+  "the current" channel count as the current conversation; "send a DM" needs
+  a named recipient; unknown names after "post/put/submit" must be within two
+  words, so "post it on LinkedIn to promote the event" is delivered. Agenda
+  replies quote earlier text as the requester's only when the requester ID is
+  known. Known limits: "share files in DMs", "try Canva for the slides" and
+  "submit it to get feedback" are still replaced; referrals to people ("DM
+  Callum", "message the organisers directly") and unknown names further from
+  the verb are not screened.
   Targeted request-context, reply, trust-boundary, routing and executor suites
   pass on Windows Python 3.11 (one pre-existing POSIX-only `fcntl` import
   failure). Hosted CI and maintainer review remain pending; downstream Content Factory
