@@ -8,6 +8,7 @@ that used to live here were ported to roo/routing_eval/cases/ when the
 regex/keyword funnel was deleted (Phase 3 of the routing redesign).
 """
 import asyncio
+import pytest
 import json
 import sys
 import types
@@ -24,6 +25,12 @@ sys.modules.setdefault("roo.skills.executor", fake_executor_module)
 from roo.agent import RooAgent
 from roo.router import RouteDecision
 from roo.skills.loader import Skill
+
+
+@pytest.fixture(autouse=True)
+def offline_bot_identity(monkeypatch):
+    # Unit tests must never call Slack auth.test, even on exception paths.
+    monkeypatch.setattr("roo.slack_client.get_bot_user_id", lambda: "U_ROO_TEST")
 
 
 def _make_agent() -> RooAgent:
@@ -59,7 +66,7 @@ class _CaptureExecutor:
 
 
 def _patch_route(monkeypatch, decision: RouteDecision, captured: dict):
-    async def fake_route(self, text, thread_history, channel_id, thread_ts, event_files=None):
+    async def fake_route(self, text, thread_history, channel_id, thread_ts, event_files=None, *, request_context=None):
         captured["routed_text"] = text
         return decision
 
@@ -209,6 +216,8 @@ def test_bare_link_in_roo_dm_uses_secure_implicit_action(monkeypatch):
     )
 
     assert result["message"] == "Founder Tools link sent"
+    received_context = captured.pop("request_context")
+    assert received_context.channel_id == "D123"
     assert captured == {
         "user_id": "U123",
         "action": "link_founder_account",

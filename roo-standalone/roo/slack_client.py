@@ -697,6 +697,40 @@ _channel_name_cache: Dict[str, str] = {}
 _channel_context_cache: Dict[str, Dict[str, Any]] = {}
 
 
+def get_channel_metadata(channel_id: str):
+    """Descriptive lookup status; never a requester authorization decision."""
+    from .request_context import ChannelMetadata
+
+    if not channel_id:
+        return ChannelMetadata()
+    cached = _channel_context_cache.get(channel_id)
+    if cached is not None:
+        return ChannelMetadata(status="available", name=cached.get("name") or None,
+                               topic=cached.get("topic") or None, purpose=cached.get("purpose") or None)
+    try:
+        response = get_slack_client().conversations_info(channel=channel_id)
+        if not response.get("ok"):
+            error = response.get("error")
+            return ChannelMetadata(status="denied" if error in {
+                "missing_scope", "not_in_channel", "access_denied"} else "unavailable")
+        channel = response.get("channel") or {}
+        result = ChannelMetadata(status="available", name=channel.get("name") or None,
+                                 topic=(channel.get("topic") or {}).get("value") or None,
+                                 purpose=(channel.get("purpose") or {}).get("value") or None)
+        _channel_context_cache[channel_id] = {
+            "id": channel_id, "name": result.name or "", "topic": result.topic or "",
+            "purpose": result.purpose or "", "is_private": bool(channel.get("is_private")),
+        }
+        if result.name:
+            _channel_name_cache[channel_id] = result.name
+        return result
+    except Exception as exc:
+        response = getattr(exc, "response", None)
+        error = response.get("error") if response is not None else None
+        return ChannelMetadata(status="denied" if error in {
+            "missing_scope", "not_in_channel", "access_denied"} else "unavailable")
+
+
 def get_channel_context(channel_id: str) -> Dict[str, Any]:
     """Return cached channel name/topic/purpose metadata."""
     cached = _channel_context_cache.get(channel_id)
