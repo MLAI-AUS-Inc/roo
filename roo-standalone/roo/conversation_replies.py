@@ -23,8 +23,15 @@ _TEXT_OBJECT = (
 )
 # "#1"/"#42", "post-event" and generic send/move/go-to phrasing are ordinary
 # prose; real channel names are caught by _names_known_channel instead.
+# "channel"/"DM" count only as a place to go ("in the committee channel", "move
+# to DMs", "DM me"), not in explanations ("in a channel", "draft a DM").
 _DESTINATION_LANGUAGE = re.compile(
-    r"<\#|(?<!\w)\#(?=[^\W\d_])[\w-]+|\b(?:channels?|dms?|direct\s+messages?)\b"
+    r"<\#|(?<!\w)\#(?=[^\W\d_])[\w-]+"
+    r"|\b(?:in|into|to|on|via|join|try|use)\s+"
+    r"(?!(?:a|an|any|each|every|one|some|the|this)\s+(?:slack\s+|public\s+|private\s+)?channel\b)"
+    r"(?:[\w-]+\s+){0,2}?channel\b"
+    r"|\b(?:in|into|via|over|to|through)\s+(?:the\s+)?(?:dms?|direct\s+messages?)\b"
+    r"|\bdm\s+(?:me|us|them|him|her|<@|@)"
     r"|(?:https?://)?(?:[\w-]+\.)?slack\.com/(?:archives|client|messages|app_redirect|docs|team)\b"
     r"|(?:https?://)?join\.slack\.com/|slack://"
     r"|\b(?:post|repost|put|submit)\b(?!-)"

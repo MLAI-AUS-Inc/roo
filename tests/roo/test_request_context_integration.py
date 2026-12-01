@@ -535,6 +535,15 @@ def test_general_path_blocks_prose_referrals_to_channels_shown_in_context(monkey
     "The post-event survey goes to attendees.",
     "Share your draft to get feedback.",
     "In general, sponsorship works best with a booth.",
+    "I can help draft a DM.",
+    "Threads group replies under a message in a channel.",
+    "Threads group replies under a message in the channel.",
+    "Roo can reply in a channel or in a DM.",
+    "Messages in a Slack channel can be threaded.",
+    "Invite Roo to the channel first.",
+    "Slack channels can be public or private.",
+    "Promote it on LinkedIn and email channels.",
+    "A DM is private to the people in it.",
 ])
 def test_ordinary_prose_is_not_mistaken_for_a_referral(monkeypatch, model_reply):
     from roo.request_context import ChannelMetadata
@@ -602,3 +611,19 @@ def test_router_clarification_screens_skill_and_current_channel_names(monkeypatc
     assert (result["message"] != question) is blocked
     if blocked:
         assert "We're already in <#C1>" in result["message"]
+
+
+@pytest.mark.parametrize("model_reply", [
+    "Ask in the right channel.",
+    "Move this to a different channel.",
+    "Join the events channel for that.",
+    "Let's continue in DMs.",
+    "Take it to direct messages.",
+    "Feel free to DM me.",
+    "DM <@U999> about it.",
+])
+def test_channel_and_dm_referrals_are_still_blocked(monkeypatch, model_reply):
+    monkeypatch.setattr("roo.agent.chat", AsyncMock(return_value=SimpleNamespace(content=model_reply)))
+    reply = asyncio.run(agent()._general_response("Where should I ask?", request_context=context()))
+    assert reply != model_reply
+    assert "We're already in <#C1>" in reply

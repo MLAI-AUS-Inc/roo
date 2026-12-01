@@ -29,7 +29,10 @@ are labelled as such.
   connect-users replies are screened, "best place to post" phrasing is caught,
   and "#1", "post-event" and generic send/move/go-to prose are no longer
   blocked. Names the model was never shown, in plain prose, are not caught;
-  that scope needs maintainer agreement.
+  that scope needs maintainer agreement. Maintainer review kept the
+  deterministic guard: "channel" and "DM" now count only as referral targets
+  ("in the committee channel", "continue in DMs", "DM me"), so explanations
+  such as "draft a DM" or "replies in a channel" are delivered unchanged.
   Targeted request-context, reply, trust-boundary, routing and executor suites
   pass on Windows Python 3.11 (one pre-existing POSIX-only `fcntl` import
   failure). Hosted CI and maintainer review remain pending; downstream Content Factory
