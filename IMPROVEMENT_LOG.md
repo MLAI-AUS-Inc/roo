@@ -4,6 +4,17 @@ A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
 
+## 2026-11-30
+
+- Verified Chat awards accept a purpose after the amount, such as “24 points to
+  try coworking.” Award tests cover the canonical beneficiary and exclude people
+  mentioned only in the purpose.
+
+- The Public Roo deployment accepts GitHub settings for signed badge decisions
+  and nominations and verifies the resulting flags. Missing inputs preserve
+  the host's current badge configuration. The deployment tests cover the
+  configuration and retention paths.
+
 ## 2026-11-29
 
 - F01/F11: carry immutable source context through routing, response rendering
@@ -37,6 +48,35 @@ are labelled as such.
   pass on Windows Python 3.11 (one pre-existing POSIX-only `fcntl` import
   failure). Hosted CI and maintainer review remain pending; downstream Content Factory
   prompt roles and other models remain outside the verified scope.
+
+- Badge review fixes. Nominations are accepted only in a DM to Roo; in a
+  channel Roo asks for a DM and sends nothing to the backend. The intercept now
+  claims only commands whose leading mention is this Roo, and `@Roo badge`
+  questions keep normal routing. Reasons need 3 to 500 characters, as the
+  backend requires; role and account-lookup refusals share one reply. Approve
+  and Skip map `ineligible` and `version_conflict`. The rollout order for the
+  two button flags is documented. Tested with the nomination and button suites
+  and the main deploy pytest group.
+
+- Badge nominations (Roo side, off by default). `@Roo badge @person <id> for
+  <reason>` sends a committee nomination for a Confirm badge to the backend and
+  answers only the nominator; the reason is never posted. Flag
+  `BADGE_NOMINATIONS_ENABLED`; see `docs/badge-proposals.md`. Tested with the
+  new nomination suite and the main deploy pytest group.
+
+- Badge proposal buttons (Roo side, off by default). Signed Approve and Skip
+  buttons in the daily badge report are verified (signature, expiry, decision,
+  clicker) before the backend decides. Flag `BADGE_SLACK_ACTIONS_ENABLED`; see
+  `docs/badge-proposals.md`. Tested with the new button suite and the main
+  deploy pytest group.
+
+- Office Manager removal (Roo side). Removed the Office Manager runbook and
+  collapsed the README note to one line; the Victor runbook no longer repeats
+  the Office Manager text. Cancelling a historical Office Manager booking now
+  gets a plain reply when the backend refuses it with 409
+  `historical_booking`; other refusals keep their existing handling.
+  Historical free booking receipts are still accepted. Tested with the
+  surface-security and coworking client/executor suites.
 
 - Boost admissions keep retrying while mlai-backend answers 503
   `native_mirror_pending` for an MLAI Chat post whose Slack mirror is still

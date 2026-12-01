@@ -360,11 +360,10 @@ runtime owner.
 For the local, channel-bound Linear issue reader workflow, see
 [`docs/linear-channel-issues.md`](docs/linear-channel-issues.md).
 
-Office Manager volunteering and Victor applicant reporting were retired on
-12 October 2026. Coworking and meeting-room bookings remain supported.
-The former [Office Manager runbook](docs/office-manager.md)
-and [Victor reporting runbook](docs/victor-ai-applications.md)
-now record retirement and historical-data behavior.
+Office Manager volunteering was retired on 12 October 2026; Roo still reads historical free bookings but cannot cancel them.
+Victor applicant reporting was retired on the same day; see the
+[Victor reporting runbook](docs/victor-ai-applications.md).
+Coworking and meeting-room bookings remain supported.
 
 ## Scheduled jobs
 

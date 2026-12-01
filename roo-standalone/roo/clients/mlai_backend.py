@@ -84,6 +84,22 @@ def _valid_coworking_discount(source, points_cost, standard_cost, discount_appli
     return source in (None, "points") and discount_applied is (points_cost < standard_cost)
 
 
+HISTORICAL_BOOKING_CANCEL_REPLY = (
+    "That was a free Office Manager day from the old pilot, so it can't be cancelled."
+)
+
+
+def is_historical_booking_refusal(exc: BaseException) -> bool:
+    """Return True for the backend's 409 refusal to cancel a historical booking."""
+    if not isinstance(exc, httpx.HTTPStatusError) or exc.response.status_code != 409:
+        return False
+    try:
+        body = exc.response.json()
+    except ValueError:
+        return False
+    return isinstance(body, dict) and body.get("code") == "historical_booking"
+
+
 def validate_coworking_booking_result(
     payload: Any,
     *,
@@ -3241,6 +3257,62 @@ class MLAIBackendClient:
         )
         response.raise_for_status()
         return response.json()
+
+    _badge_internal_base = "/api/v1/community-chat/volunteer/internal"
+
+    async def decide_badge_proposal(
+        self,
+        *,
+        proposal_id: str,
+        slack_user_id: str,
+        decision: str,
+        token: str,
+    ) -> httpx.Response:
+        """Ask the backend to approve or skip a badge proposal from a signed button.
+
+        Returns the raw response so the caller can map refusal codes to replies.
+        Never retried: the backend decision is idempotent, but a repeat click is
+        the member's choice, not Roo's.
+        """
+        if not self.roo_api_key:
+            raise ValueError("ROO_API_KEY not configured")
+        cleaned_id = str(UUID(str(proposal_id)))
+        return await self._request(
+            "POST",
+            f"{self._badge_internal_base}/badge-proposals/{cleaned_id}/decision/",
+            json={"slack_user_id": slack_user_id, "decision": decision, "token": token},
+            headers={"X-API-Key": self.roo_api_key},
+            timeout=10.0,
+            redact_logs=True,
+        )
+
+    async def nominate_badge(
+        self,
+        *,
+        nominator_slack_user_id: str,
+        member_slack_user_id: str,
+        badge_id: str,
+        reason: str,
+        idempotency_key: str,
+    ) -> httpx.Response:
+        """Create a Confirm-badge proposal for a member from a committee nomination."""
+        if not self.roo_api_key:
+            raise ValueError("ROO_API_KEY not configured")
+        return await self._request(
+            "POST",
+            f"{self._badge_internal_base}/badge-nominations/",
+            json={
+                "nominator_slack_user_id": nominator_slack_user_id,
+                "member_slack_user_id": member_slack_user_id,
+                "badge_id": badge_id,
+                "reason": reason,
+                "idempotency_key": idempotency_key,
+            },
+            headers={"X-API-Key": self.roo_api_key},
+            timeout=10.0,
+            transport_retries=1,
+            redact_logs=True,
+        )
 
     async def get_rate_card(self) -> List[dict]:
         """Return valid rates; distinguish failed reads from an empty card."""
