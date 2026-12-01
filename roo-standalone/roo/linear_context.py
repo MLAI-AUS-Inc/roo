@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timezone
+from .request_context import RequestContext, source_time, validate_identity
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
@@ -51,6 +52,7 @@ def build_linear_slack_context(
     max_messages: int = 50,
     lookback_hours: int = 24,
     max_chars: int = 16000,
+    request_context: Optional[RequestContext] = None,
 ) -> dict[str, Any]:
     """Build a normalized, bounded context packet for the Linear executor.
 
@@ -59,7 +61,14 @@ def build_linear_slack_context(
     is appended so downstream code can explicitly exclude it by timestamp.
     """
     contextual_reference = is_contextual_linear_reference(text)
-    current_ts = str(current_message_ts or thread_ts or "").strip()
+    if request_context is not None:
+        validate_identity(requester_id=requester_user_id, workspace_id=workspace_id,
+                          channel_id=channel_id, thread_ts=thread_ts, context=request_context)
+        current_ts = request_context.current_message_ts or ""
+        workspace_id = request_context.workspace_id
+        timezone_name = request_context.timezone_name or ""
+    else:
+        current_ts = str(current_message_ts or thread_ts or "").strip()
     resolved_thread_ts = str(thread_ts or "").strip()
     is_top_level = bool(current_ts and resolved_thread_ts == current_ts)
     mode = "thread"
@@ -93,8 +102,12 @@ def build_linear_slack_context(
     messages, truncated = _cap_context_messages(messages, max_messages=max_messages, max_chars=max_chars)
 
     requester = _safe_user_info(requester_user_id)
-    requester_local_datetime = _local_datetime(current_ts, timezone_name)
-    channel = get_channel_context(channel_id) if channel_id else {}
+    requester_local_datetime = (source_time(request_context)["local_datetime"] or ""
+                               if request_context is not None else _local_datetime(current_ts, timezone_name))
+    channel = ({"name": request_context.channel_metadata.name,
+                "topic": request_context.channel_metadata.topic,
+                "purpose": request_context.channel_metadata.purpose}
+               if request_context is not None else get_channel_context(channel_id) if channel_id else {})
 
     return {
         "workspace_id": str(workspace_id or ""),

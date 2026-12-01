@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from abc import ABC, abstractmethod
 from typing import Any
 from .loader import Skill
+from ..request_context import RequestContext, validate_identity
 
 @dataclass
 class SkillRequest:
@@ -15,6 +16,11 @@ class SkillRequest:
     thread_ts: str | None = None
     thread_history: list[dict] | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
+    request_context: RequestContext | None = None
+
+    def __post_init__(self):
+        validate_identity(requester_id=self.user_id, channel_id=self.channel_id,
+                          thread_ts=self.thread_ts, context=self.request_context)
 
 @dataclass
 class SkillResult:

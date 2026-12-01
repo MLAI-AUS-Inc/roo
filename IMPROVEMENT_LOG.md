@@ -4,6 +4,12 @@ A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
 
+## 2026-12-02
+
+- Integrated router failure handling with attributed Slack context. Offline router
+  and agent tests cover bounded failure codes, chat hints and resource handling.
+  A regression test keeps editing advice intact across sentence boundaries.
+
 ## 2026-11-30
 
 - Verified Chat awards accept a purpose after the amount, such as “24 points to
@@ -16,6 +22,47 @@ are labelled as such.
   configuration and retention paths.
 
 ## 2026-11-29
+
+- F01/F11: carry immutable source context through routing, response rendering
+  and executors; keep Slack history outside system instructions and retain
+  source attribution at the Content Factory handoff. Preserve actor/action
+  gates, fill missing timezones without replacing explicit values, and log
+  unsupported agenda dispositions. Review regressions verified implicit-chat
+  suppression and provenance preservation; removed unused prompt scaffolding.
+  Validation after review follow-up: offline WSL Python 3.11 workflow, 3,333 passing test executions
+  (including repeated suites), one skipped and 77 deselected; skill lint,
+  compilation and whitespace checks passed. User Slack checks and four
+  gpt-4.1-mini adversarial probes passed; follow-up review found no blocker.
+  PR cleanup removed the manual live probe and unrelated README change,
+  and consolidated the fallback regression. Review follow-up screens general
+  responses and router clarifications before delivery; all 142 targeted
+  checks pass, including referrals without an agenda hint, normal drafts,
+  clarification questions and current-request selection over stale history.
+  Second follow-up: the screen also blocks prose referrals to channel names the
+  model was shown: hyphenated channel mentions from the topic, purpose or thread
+  anywhere, and the current channel (including single words such as
+  "committee") or exclusive skill channels after a referral cue, so event and
+  skill names stay usable. Router clarifications receive the skill channels,
+  connect-users replies are screened, "best place to post" phrasing is caught,
+  and "#1", "post-event" and generic send/move/go-to prose are no longer
+  blocked. Names the model was never shown, in plain prose, are not caught;
+  that scope needs maintainer agreement. Maintainer review kept the
+  deterministic guard: "channel" and "DM" now count only after a referral cue
+  ("ask in the committee channel", "continue in DMs", "DM the organisers",
+  "send me a DM"), so explanations such as "draft a DM", "Roo works in DMs"
+  or "join a channel first" are delivered unchanged. "This", "the same" and
+  "the current" channel count as the current conversation; "send a DM" needs
+  a named recipient; unknown names after "post/put/submit" must be within two
+  words, so "post it on LinkedIn to promote the event" is delivered. Agenda
+  replies quote earlier text as the requester's only when the requester ID is
+  known. Known limits: "share files in DMs", "try Canva for the slides" and
+  "submit it to get feedback" are still replaced; referrals to people ("DM
+  Callum", "message the organisers directly") and unknown names further from
+  the verb are not screened.
+  Targeted request-context, reply, trust-boundary, routing and executor suites
+  pass on Windows Python 3.11 (one pre-existing POSIX-only `fcntl` import
+  failure). Hosted CI and maintainer review remain pending; downstream Content Factory
+  prompt roles and other models remain outside the verified scope.
 
 - Badge review fixes. Nominations are accepted only in a DM to Roo; in a
   channel Roo asks for a DM and sends nothing to the backend. The intercept now
@@ -199,6 +246,15 @@ are labelled as such.
 
 - Standard-price coworking confirmations link to the Pulse update editor in MLAI
   Chat. Eleven offline coworking booking regressions passed.
+
+## 2026-11-09
+
+- Initial F01 checkpoint (`d6cd932`): general-response prompts now receive the
+  current Slack channel ID. Added prompt-capture and fallback wiring coverage;
+  registered context and wiring suites as separate CI commands. Workflow YAML
+  and paths checked; all 24 targeted tests passed locally in separate Python
+  3.11 processes with synthetic configuration. This was an initial checkpoint;
+  subsequent F01/F11 validation is recorded in the 29 November entry above.
 
 ## 2026-11-05
 

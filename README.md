@@ -306,8 +306,8 @@ metadata-only linter, structured load reports, and explicit executor registry.
 
 The general chat fallback system prompt lives in
 [`roo-standalone/roo/prompts/system_prompt.md`](roo-standalone/roo/prompts/system_prompt.md).
-Roo fills `{skill_list}` and `{history_context}` at request time. Preserve these
-placeholders when editing; escape any other literal braces as `{{` and `}}`.
+Roo fills `{skill_list}` from the available skills. It supplies attributed Slack
+history and channel metadata in a separate user message.
 
 When response policy allows an outage reply, router failures return
 `data.outcome="unavailable"` with one safe `data.reason_code`: `provider_timeout`, `provider_transport_error`,

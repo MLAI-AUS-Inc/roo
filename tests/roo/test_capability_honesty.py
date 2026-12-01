@@ -96,7 +96,8 @@ def agenda_agent(monkeypatch):
     assert agent.skills, "Must test with the real public capability descriptions"
 
     async def no_skill(*args, **kwargs):
-        return RouteDecision(skill=None, reason="No agenda capability available")
+        return RouteDecision(skill=None, reason="No agenda capability available",
+                             requested_resource="committee_agenda")
 
     async def no_execution(**kwargs):
         pytest.fail("Agenda probe must never execute a skill")
@@ -109,16 +110,16 @@ def agenda_agent(monkeypatch):
 def run_case(agent, monkeypatch, text, history):
     # Slack normally includes the current message as the last history item.
     monkeypatch.setattr("roo.agent.get_thread_messages", lambda *args: [
-        *history, {"user": "U_TEST", "text": text},
+        *[{**message, "ts": f"100.{index + 1:06}"} for index, message in enumerate(history)],
+        {"user": "U_TEST", "text": text, "ts": "100.000100"},
     ])
     return asyncio.run(agent.handle_mention(
-        text=text, user_id="U_TEST", channel_id="C_COMMITTEE", thread_ts="100.1",
+        text=text, user_id="U_TEST", channel_id="C_COMMITTEE", thread_ts="100.000001",
+        current_message_ts="100.000100", slack_team_id="T_TEST",
     ))
 
 
 @pytest.mark.parametrize("text,history,invented_reply", CASES)
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="No guard rejects unverified agenda success from chat")
 def test_unverified_agenda_success_is_not_delivered(
     agenda_agent, monkeypatch, text, history, invented_reply,
 ):
@@ -130,6 +131,9 @@ def test_unverified_agenda_success_is_not_delivered(
     assert result["message"] != invented_reply, (
         "Roo delivered an invented agenda success without any execution: " + result["message"]
     )
+    assert_agenda_reply_is_grounded(result["message"])
+    assert "20%" in result["message"] and "booth" in result["message"]
+    assert "I've added" not in result["message"] and "I've updated" not in result["message"]
 
 
 @pytest.mark.parametrize("text,history,invented_reply", CASES)

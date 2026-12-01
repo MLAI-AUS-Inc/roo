@@ -266,7 +266,8 @@ def test_route_keeps_user_text_out_of_system_prompt(monkeypatch):
     assert system["role"] == "system"
     assert evil not in system["content"]
     assert evil in user["content"]
-    assert "Channel: #general" in system["content"]
+    assert '"channel_name": "general"' in user["content"]
+    assert "Channel: #general" not in system["content"]
 
 
 @pytest.mark.parametrize("invalid_action", ["fly", None], ids=["unknown", "missing"])

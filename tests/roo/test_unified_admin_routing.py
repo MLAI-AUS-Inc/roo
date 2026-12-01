@@ -1,4 +1,5 @@
 import asyncio
+import pytest
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,6 +10,11 @@ from roo.agent import RooAgent
 from roo.backend_identity import BackendActorContext, use_backend_actor_context
 from roo.router import RouteDecision
 from roo.skills.loader import Skill
+
+
+@pytest.fixture(autouse=True)
+def offline_bot_identity(monkeypatch):
+    monkeypatch.setattr("roo.slack_client.get_bot_user_id", lambda: "UBOT")
 
 
 def _skill(name):
