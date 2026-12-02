@@ -555,7 +555,7 @@ jobs:
             upsert_env "POINTS_SUPER_ADMIN_SLACK_TEAM_ID" "$POINTS_SUPER_ADMIN_SLACK_TEAM_ID"
             upsert_env "COWORKING_REPORT_SLACK_TEAM_ID" "$COWORKING_REPORT_SLACK_TEAM_ID"
             upsert_env "COWORKING_REPORT_SLACK_CHANNEL_ID" "$COWORKING_REPORT_SLACK_CHANNEL_ID"
-            implicit_actions="respond_in_chat,mlai-points:balance,mlai-points:topup_points"
+            implicit_actions="respond_in_chat,mlai-points:balance,mlai-points:topup_points,mlai-points:book_coworking"
             if [ "$FOUNDER_ACCOUNT_LINK_ENABLED" = "true" ]; then
               implicit_actions="$implicit_actions,mlai-points:link_founder_account"
             fi

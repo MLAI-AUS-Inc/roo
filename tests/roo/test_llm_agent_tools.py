@@ -320,3 +320,35 @@ def test_gpt6_router_selects_one_tool_without_executing_it():
         "tool_choice": "required", "parallel_tool_calls": False, "max_output_tokens": 4096,
         "reasoning": {"effort": "medium"}, "safety_identifier": "example",
     }]
+
+
+@pytest.mark.parametrize("model, forwarded", [
+    ("gpt-4.1-mini", False), ("gpt-5.6-terra", False),
+    ("gemini-2.5-flash", True), ("o3-mini", True),
+])
+def test_chat_tools_forwards_reasoning_effort_only_where_accepted(model, forwarded):
+    captured = {}
+
+    class FakeCompletions:
+        async def create(self, **kwargs):
+            captured.update(kwargs)
+            call = SimpleNamespace(name="decide_addressing", arguments="{}")
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(
+                    tool_calls=[SimpleNamespace(function=call)],
+                ))],
+                model=model,
+            )
+
+    client = OpenAIClient.__new__(OpenAIClient)
+    client.model = model
+    client.client = SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions()))
+
+    _run(client.chat_tools(
+        [{"role": "user", "content": "hello"}],
+        [{"type": "function", "function": {"name": "decide_addressing"}}],
+        tool_choice="required",
+        reasoning_effort="low",
+    ))
+
+    assert ("reasoning_effort" in captured) is forwarded

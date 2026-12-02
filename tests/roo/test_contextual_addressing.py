@@ -71,6 +71,45 @@ def test_candidate_prefilter_requires_a_strong_context_signal():
     ) == "same_user_thread_continuation"
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "book me in", "can I come in tomorrow?", "Booking for Friday pls", "coworking today?",
+        "I want to be at co-working space tomorrow", "at the co working space friday",
+        "see you at the hub tomorrow",
+    ],
+)
+def test_untagged_booking_attempts_reach_the_classifier(text):
+    assert addressing.candidate_reason_for_message(
+        text=text, explicit_mention=False, thread_ts=None, session=None,
+    ) == "booking_phrase"
+
+
+@pytest.mark.parametrize("text", ["me too", "same please", "+1 for tomorrow"])
+def test_thread_replies_without_booking_words_reach_the_classifier(text):
+    assert addressing.candidate_reason_for_message(
+        text=text, explicit_mention=False, thread_ts="1.0", session=None,
+    ) == "thread_reply"
+    # Top-level chatter without booking words still never costs a model call.
+    assert addressing.candidate_reason_for_message(
+        text=text, explicit_mention=False, thread_ts=None, session=None,
+    ) is None
+
+
+def test_session_continuations_keep_their_reason_with_booking_words():
+    assert addressing.candidate_reason_for_message(
+        text="great, book me in friday too",
+        explicit_mention=False,
+        thread_ts="1.0",
+        session=SimpleNamespace(session_key="thread:1.0"),
+    ) == "same_user_thread_continuation"
+
+
+def test_implicit_coworking_booking_is_allowed_by_default():
+    settings = Settings(SLACK_BOT_TOKEN="x", SLACK_SIGNING_SECRET="x", OPENAI_API_KEY="x")
+    assert "mlai-points:book_coworking" in settings.implicit_action_allowlist
+
+
 def test_exact_indirect_mention_from_conversation_is_detected_without_llm():
     assert addressing.obvious_indirect_mention(
         "lol sorry sam you'll need to say <@UROO> topup 20 points",
@@ -559,6 +598,55 @@ async def test_implicit_admin_action_is_blocked_before_executor(monkeypatch):
 
     assert result["suppress_post"] is True
     assert result["data"]["implicit_action_blocked"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "text, params, implicit, executes",
+    [
+        ("book <@USUSAN> in", {}, True, False),
+        ("book Susan in tomorrow", {"target_users": ["Susan"]}, True, False),
+        ("book me in tomorrow", {}, True, True),
+        ("book <@USUSAN> in", {}, False, True),
+    ],
+)
+async def test_untagged_booking_cannot_check_in_other_members(
+    monkeypatch, text, params, implicit, executes
+):
+    # Booking someone else is an admin check-in, which still needs a direct mention.
+    agent = object.__new__(agent_module.RooAgent)
+    agent.skills = [Skill(name="mlai-points", description="points", content="", path=Path("."))]
+    agent._thread_skill_context = {}
+    executed = []
+
+    class CaptureExecutor:
+        async def execute(self, **kwargs):
+            executed.append(kwargs)
+            return SimpleNamespace(message="ok", data=None, blocks=None, suppress_post=False)
+
+    agent.skill_executor = CaptureExecutor()
+
+    async def fake_route(self, *args, **kwargs):
+        return RouteDecision(skill="mlai-points", action="book_coworking", params=params)
+
+    monkeypatch.setattr(agent_module.RooAgent, "_route_v2", fake_route)
+    monkeypatch.setattr(agent_module, "get_thread_messages", lambda *a, **k: [])
+    monkeypatch.setattr("roo.slack_client.get_bot_user_id", lambda: "UROO")
+    monkeypatch.setattr(
+        agent_module,
+        "get_settings",
+        lambda: SimpleNamespace(
+            implicit_action_allowlist=frozenset({"mlai-points:book_coworking"})
+        ),
+    )
+
+    result = await agent.handle_mention(
+        text=text, user_id="UADMIN", channel_id="C1", thread_ts="1.0",
+        implicit_addressing=implicit,
+    )
+
+    assert bool(executed) is executes
+    assert bool(result.get("suppress_post")) is not executes
 
 
 @pytest.mark.asyncio
