@@ -256,9 +256,9 @@ class OpenAIClient(BaseLLMClient):
             if not is_reasoning_model:
                 create_kwargs["temperature"] = kwargs.get("temperature", 0.2)
             # gpt-5.x rejects function tools + reasoning_effort on /v1/chat/completions
-            # (API error 400: "use /v1/responses instead"), so only forward the knob
-            # for models that accept the combination.
-            if "reasoning_effort" in kwargs and not model.startswith("gpt-5"):
+            # (API error 400: "use /v1/responses instead") and non-reasoning gpt-4.x
+            # rejects the knob outright (400), so skip only those families.
+            if "reasoning_effort" in kwargs and not model.startswith(("gpt-5", "gpt-4")):
                 create_kwargs["reasoning_effort"] = kwargs["reasoning_effort"]
 
             if kwargs.get("safety_identifier"):

@@ -369,9 +369,19 @@ class RooAgent:
 
         if skill:
             print(f"🎯 Selected skill: {skill.name}")
-            if implicit_addressing and not self._is_implicit_action_allowed(
-                skill.name,
-                v2_decision.action,
+            # An untagged booking may only book the sender: naming another member
+            # turns it into an admin check-in, which still needs a direct mention.
+            implicit_books_others = (
+                v2_decision.action == "book_coworking"
+                and (
+                    re.search(r"<@[UW][A-Z0-9]+>", clean_text)
+                    or any((v2_decision.params or {}).get(key) for key in
+                           ("target_users", "target_user", "target_slack_id"))
+                )
+            )
+            if implicit_addressing and (
+                implicit_books_others
+                or not self._is_implicit_action_allowed(skill.name, v2_decision.action)
             ):
                 return self._implicit_action_blocked(skill.name, v2_decision.action)
             if skill.name == "admin-brain" and self._surface == "public":
@@ -1043,7 +1053,7 @@ class RooAgent:
 
         tail = str(booking_match.group("tail") or "").strip()
         if not tail:
-            return "today"
+            return "default"
 
         date_token = r"(?:today|tomorrow|tomorow|tommorow|tommorrow|\d{4}-\d{2}-\d{2})"
         time_token = r"(?:(?:[01]?\d|2[0-3])(?::[0-5]\d)?\s*(?:am|pm)?)"
@@ -1058,7 +1068,7 @@ class RooAgent:
             return None
 
         date_hint = str(
-            tail_match.group("date_first") or tail_match.group("date_last") or "today"
+            tail_match.group("date_first") or tail_match.group("date_last") or "default"
         )
         if date_hint in {"tomorow", "tommorow", "tommorrow"}:
             return "tomorrow"
@@ -1132,14 +1142,18 @@ class RooAgent:
             )
 
         if action == "book_coworking":
+            # No generic hint means the explicit "coworking book today" command.
             date_hint = self._generic_coworking_booking_date_hint(text) or "today"
             today = self._get_today()
             if date_hint == "tomorrow":
                 booking_date = (today + timedelta(days=1)).isoformat()
             elif re.fullmatch(r"\d{4}-\d{2}-\d{2}", date_hint):
                 booking_date = date_hint
-            else:
+            elif date_hint == "today":
                 booking_date = today.isoformat()
+            else:
+                from roo.utils import get_default_self_booking_date
+                booking_date = get_default_self_booking_date(today).isoformat()
             return await self._execute_fast_points(
                 user_id, "book_coworking",
                 date=booking_date, channel_id=channel_id, thread_ts=thread_ts, **context_kwargs
@@ -1341,6 +1355,8 @@ class RooAgent:
         cleaned = normalize_slack_text(cleaned)
         # Remove extra whitespace
         cleaned = ' '.join(cleaned.split())
+        # "@Roo book me in" typed as plain text is not a Slack mention.
+        cleaned = re.sub(r'^@?roo(?:[\s,:]+|$)', '', cleaned, flags=re.IGNORECASE)
         return cleaned.strip()
     
 

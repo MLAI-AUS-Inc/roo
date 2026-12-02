@@ -3474,7 +3474,8 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
                     )
                 resolved_date = self._resolve_coworking_booking_date(
                     params, date_text,
-                    default_to_today=action in {"book_coworking", "admin_checkin_coworking"},
+                    # book_coworking picks its default once it knows self vs admin.
+                    default_to_today=action == "admin_checkin_coworking",
                 )
             except CoworkingDateError as exc:
                 return str(exc)
@@ -4344,18 +4345,19 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
                 bot_id=bot_id,
                 verified_bridge_context=verified_bridge_context,
             )
+            from ...utils import get_current_date, get_default_self_booking_date
             if target_slack_ids or profile_targets:
                 return await self._admin_coworking_checkin(
                     client=client,
                     user_id=user_id,
                     target_slack_ids=target_slack_ids,
                     profile_targets=profile_targets,
-                    booking_date=params["date"],
+                    booking_date=params["date"] or get_current_date().isoformat(),
                     channel_id=channel_id,
                     thread_ts=thread_ts,
                 )
 
-            booking_date = params["date"]
+            booking_date = params["date"] or get_default_self_booking_date().isoformat()
             return await self._book_coworking_with_intent(
                 client=client,
                 target_user_id=user_id,
