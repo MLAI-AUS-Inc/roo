@@ -549,7 +549,7 @@ jobs:
             upsert_env "SIM_PATIENT_API_KEY" "$SIM_PATIENT_API_KEY"
             upsert_env "SIM_PATIENT_SAFETY_SALT" "$SIM_PATIENT_SAFETY_SALT"
             upsert_env "ROO_API_KEY" "$ROO_API_KEY"
-            upsert_env "ROO_PRIVATE_COMMAND_API_KEY" "$ROO_PRIVATE_COMMAND_API_KEY"
+            upsert_env "ROO_PRIVATE_COMMAND_API_KEY" "${ROO_PRIVATE_COMMAND_API_KEY:-}"
             upsert_env "ROO_POINTS_TOPUP_ENABLED" "true"
             upsert_env "ROO_POINTS_TOPUP_BUTTONS_ENABLED" "true"
             upsert_env "ROO_POINTS_STRIPE_CHECKOUT_HOSTS" "checkout.stripe.com"
