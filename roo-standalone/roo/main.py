@@ -4210,26 +4210,27 @@ def _validated_case_id(value: Any, settings: Settings) -> int:
     return value
 
 
-def require_internal_public_roo(request: Request, settings: Settings = Depends(get_settings)):
+def require_internal_public_roo(
+    request: Request, settings: Settings, key: str | None
+) -> None:
     """Authenticate internal requests to Public Roo."""
-    if settings.ROO_SURFACE != "public" or not settings.INTERNAL_MENTION_API_KEY:
+    if settings.ROO_SURFACE != "public" or not key:
         raise HTTPException(status_code=404, detail="Not found")
     authorization = request.headers.get("Authorization", "")
-    expected = f"Bearer {settings.INTERNAL_MENTION_API_KEY}"
+    expected = f"Bearer {key}"
     if not hmac.compare_digest(authorization, expected):
         raise HTTPException(
             status_code=401,
             detail="Invalid internal mention credentials",
         )
 
-    return settings
-
 
 @app.post("/api/chat-command")
 async def private_chat_command(
-    request: Request, settings: Settings = Depends(require_internal_public_roo)
+    request: Request, settings: Settings = Depends(get_settings)
 ):
     """Run a single member-authored command and return the reply to the composer."""
+    require_internal_public_roo(request, settings, settings.ROO_PRIVATE_COMMAND_API_KEY)
     from .internal_mentions import handle_private_command
 
     return await handle_private_command(
@@ -4242,7 +4243,7 @@ async def private_chat_command(
 @app.post("/api/mention")
 async def api_mention(request: Request, settings: Settings = Depends(get_settings)):
     """Authenticated Public Roo entry point for trusted internal services."""
-    require_internal_public_roo(request, settings)
+    require_internal_public_roo(request, settings, settings.INTERNAL_MENTION_API_KEY)
     from .internal_mentions import handle_internal_mention
 
     payload = await request.json()

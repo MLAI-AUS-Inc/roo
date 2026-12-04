@@ -48,3 +48,8 @@ selected recipients and one source ID. The agent receives no channel or thread
 identifier and returns a text reply to the invoking composer. Its existing
 points permissions and per-recipient award keys apply. Duplicate dispatch is
 suppressed by the worker-shared receipt store.
+
+Set `ROO_PRIVATE_COMMAND_API_KEY` to the same scoped credential in the Public
+Roo and MLAI Backend release settings. Keep it separate from the mention,
+backend, and Admin Roo credentials. The route stays unavailable when the
+command key is absent.

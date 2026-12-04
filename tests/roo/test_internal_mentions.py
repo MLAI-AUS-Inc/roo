@@ -126,8 +126,9 @@ async def test_private_command_passes_no_conversation_and_blocks_second_executio
     ("surface", "key", "authorization", "status"),
     [
         ("public", "", "", 404),
-        ("admin", "test-internal-key", "Bearer test-internal-key", 404),
-        ("public", "test-internal-key", "Bearer other-test-key", 401),
+        ("admin", "test-private-command-key", "Bearer test-private-command-key", 404),
+        ("public", "test-private-command-key", "Bearer legacy-mention-key", 401),
+        ("public", "test-private-command-key", "Bearer test-private-command-key", 400),
     ],
 )
 def test_private_command_requires_public_surface_and_service_identity(
@@ -136,11 +137,19 @@ def test_private_command_requires_public_surface_and_service_identity(
     from fastapi.testclient import TestClient
     from roo.main import app, get_settings
 
-    settings = get_settings().model_copy(update={"ROO_SURFACE": surface, "INTERNAL_MENTION_API_KEY": key})
+    settings = get_settings().model_copy(
+        update={
+            "ROO_SURFACE": surface,
+            "INTERNAL_MENTION_API_KEY": "legacy-mention-key",
+            "ROO_PRIVATE_COMMAND_API_KEY": key,
+        }
+    )
     monkeypatch.setitem(app.dependency_overrides, get_settings, lambda: settings)
-    with patch("roo.main.get_agent") as agent:
+    with patch("roo.main.get_agent") as agent, patch("roo.main.get_slack_receipt_store"):
         result = TestClient(app).post(
             "/api/chat-command", headers={"Authorization": authorization}, json={}
         )
         assert result.status_code == status
-        agent.assert_not_called()
+        if status in (401, 404):
+            agent.assert_not_called()
+        agent.return_value.handle_mention.assert_not_called()
