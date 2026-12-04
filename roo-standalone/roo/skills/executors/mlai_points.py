@@ -7,10 +7,10 @@ from ...coworking_dates import CoworkingDateError, resolve_coworking_date
 from .constants import FOUNDER_ACCOUNT_LINK_MAX_FUTURE_SECONDS
 from .constants import FULL_POINTS_ADMIN_ROLES
 from ...clients.mlai_backend import MLAIBackendClient, MLAIBackendUnavailableError, validate_coworking_booking_result
-from ...clients.mlai_backend import PointsAwardValidationError
+from ...clients.mlai_backend import HISTORICAL_BOOKING_CANCEL_REPLY, PointsAwardValidationError, is_historical_booking_refusal
 from uuid import NAMESPACE_URL, uuid4, uuid5
 from ...coworking_messages import NO_FOOD_REMINDER
-from .constants import POINTS_SUPER_ADMIN_SLACK_ID
+from .constants import can_manage_points_admins
 from .constants import ROO_TOPUP_PACKS
 from .constants import ROO_TOPUP_PACK_BY_POINTS
 from difflib import SequenceMatcher
@@ -54,6 +54,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
                 or kwargs.get("current_message_ts")
             ),
             verified_bridge_context=kwargs.get("verified_bridge_context"),
+            request_context=request.request_context,
         )
         return result
 
@@ -149,6 +150,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
         thread_ts: Optional[str],
         request_id: Optional[str] = None,
         verified_bridge_context=None,
+        request_context=None,
     ) -> Any:
         """Execute the MLAI Points skill."""
         import httpx
@@ -200,6 +202,8 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
                 handle_kwargs["request_id"] = request_id
             if verified_bridge_context is not None:
                 handle_kwargs["verified_bridge_context"] = verified_bridge_context
+            if request_context is not None:
+                handle_kwargs["request_context"] = request_context
             return await self._handle_points_action(
                 **handle_kwargs
             )
@@ -1147,13 +1151,18 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
 
     def _is_points_super_admin(self, user_id: str) -> bool:
         """Return true when the requester can manage points admins and allowances."""
-        return user_id == POINTS_SUPER_ADMIN_SLACK_ID
+        actor = get_backend_actor_context()
+        return bool(
+            actor
+            and actor.acting_slack_user_id == user_id
+            and can_manage_points_admins(get_settings(), user_id, actor.slack_team_id)
+        )
 
 
     def _points_super_admin_denial(self) -> str:
         """Fixed denial response for restricted points super-admin actions."""
         return (
-            f"Sorry mate, only <@{POINTS_SUPER_ADMIN_SLACK_ID}> can manage "
+            "Sorry mate, only the configured Points Admin manager in the authorized Slack workspace can manage "
             "Points Admin access and weekly allowances. 🔒"
         )
 
@@ -1486,6 +1495,22 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
         return "I couldn't confirm whether this award went through.", True
 
 
+    @staticmethod
+    def _post_points_dm_notice(
+        *, channel_id: Optional[str], thread_ts: Optional[str], text: str,
+    ) -> None:
+        """Announce private delivery in the request thread when available."""
+        if not channel_id or not channel_id.startswith(("C", "G")) or not thread_ts:
+            return
+        try:
+            post_message(channel=channel_id, thread_ts=thread_ts, text=text)
+        except Exception as exc:
+            # A failed acknowledgement must not prevent the DM.
+            print(
+                "⚠️ Points thread acknowledgement failed "
+                f"exc_type={exc.__class__.__name__}"
+            )
+
     def _deliver_personal_points_message(
         self,
         *,
@@ -1495,6 +1520,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
         thread_ts: Optional[str],
         private_message: str,
         action: str,
+        thread_ack: Optional[str] = None,
         public_message: Optional[str] = None,
         private_ack: str = "I've sent your Roo Points details privately.",
         private_failure_ack: str = (
@@ -1551,6 +1577,11 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
                 )
                 dm_delivered = False
         result_data["dm_delivered"] = dm_delivered
+
+        if dm_delivered and thread_ack:
+            self._post_points_dm_notice(
+                channel_id=channel_id, thread_ts=thread_ts, text=thread_ack,
+            )
 
         if public_message is not None:
             if not dm_delivered and recipient_user_id == requester_user_id:
@@ -3392,6 +3423,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
         skill,
         request_id: Optional[str] = None,
         verified_bridge_context=None,
+        request_context=None,
     ) -> Any:
         """Handle individual points actions."""
         if action in {
@@ -3632,6 +3664,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
                 thread_ts=thread_ts,
                 private_message=message,
                 action="balance",
+                thread_ack="I'll DM your Roo Points balance to you.",
                 private_ack="I've sent your Roo Points summary privately.",
             )
 
@@ -3950,6 +3983,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
                 thread_ts=thread_ts,
                 private_message=message,
                 action="history",
+                thread_ack="I'll DM your Roo Points history to you.",
                 private_ack="I've sent your Roo Points history privately.",
             )
         
@@ -4334,10 +4368,15 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
                     )
                 booking_id = str(matching_bookings[0]["id"])
 
-            result = await client.cancel_coworking(
-                user_id,
-                booking_id=booking_id,
-            )
+            try:
+                result = await client.cancel_coworking(
+                    user_id,
+                    booking_id=booking_id,
+                )
+            except httpx.HTTPStatusError as exc:
+                if is_historical_booking_refusal(exc):
+                    return HISTORICAL_BOOKING_CANCEL_REPLY
+                raise
             refunded = result.get("refunded", False)
             refund_amount = result.get("refund_amount", 0)
             
@@ -4357,6 +4396,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
                 thread_ts=thread_ts,
                 private_message=message,
                 action="list_rewards",
+                thread_ack="I'll DM your personalised Roo Rewards list to you.",
                 private_ack="I've sent your personalised Roo Rewards list privately.",
             )
         
@@ -4944,6 +4984,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
         
         else:
             # Fall back to LLM for unrecognized actions
-            return await self._execute_with_llm(skill, text, params, user_id, None)
+            return await self._execute_with_llm(skill, text, params, user_id, None,
+                                                 request_context=request_context)
 
 

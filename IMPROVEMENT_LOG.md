@@ -4,7 +4,109 @@ A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
 
+## 2026-12-02
+
+- Integrated router failure handling with attributed Slack context. Offline router
+  and agent tests cover bounded failure codes, chat hints and resource handling.
+  A regression test keeps editing advice intact across sentence boundaries.
+
+## 2026-11-30
+
+- Verified Chat awards accept a purpose after the amount, such as “24 points to
+  try coworking.” Award tests cover the canonical beneficiary and exclude people
+  mentioned only in the purpose.
+
+- The Public Roo deployment accepts GitHub settings for signed badge decisions
+  and nominations and verifies the resulting flags. Missing inputs preserve
+  the host's current badge configuration. The deployment tests cover the
+  configuration and retention paths.
+
+## 2026-11-29
+
+- F01/F11: carry immutable source context through routing, response rendering
+  and executors; keep Slack history outside system instructions and retain
+  source attribution at the Content Factory handoff. Preserve actor/action
+  gates, fill missing timezones without replacing explicit values, and log
+  unsupported agenda dispositions. Review regressions verified implicit-chat
+  suppression and provenance preservation; removed unused prompt scaffolding.
+  Validation after review follow-up: offline WSL Python 3.11 workflow, 3,333 passing test executions
+  (including repeated suites), one skipped and 77 deselected; skill lint,
+  compilation and whitespace checks passed. User Slack checks and four
+  gpt-4.1-mini adversarial probes passed; follow-up review found no blocker.
+  PR cleanup removed the manual live probe and unrelated README change,
+  and consolidated the fallback regression. Review follow-up screens general
+  responses and router clarifications before delivery; all 142 targeted
+  checks pass, including referrals without an agenda hint, normal drafts,
+  clarification questions and current-request selection over stale history.
+  Second follow-up: the screen also blocks prose referrals to channel names the
+  model was shown: hyphenated channel mentions from the topic, purpose or thread
+  anywhere, and the current channel (including single words such as
+  "committee") or exclusive skill channels after a referral cue, so event and
+  skill names stay usable. Router clarifications receive the skill channels,
+  connect-users replies are screened, "best place to post" phrasing is caught,
+  and "#1", "post-event" and generic send/move/go-to prose are no longer
+  blocked. Names the model was never shown, in plain prose, are not caught;
+  that scope needs maintainer agreement. Maintainer review kept the
+  deterministic guard: "channel" and "DM" now count only after a referral cue
+  ("ask in the committee channel", "continue in DMs", "DM the organisers",
+  "send me a DM"), so explanations such as "draft a DM", "Roo works in DMs"
+  or "join a channel first" are delivered unchanged. "This", "the same" and
+  "the current" channel count as the current conversation; "send a DM" needs
+  a named recipient; unknown names after "post/put/submit" must be within two
+  words, so "post it on LinkedIn to promote the event" is delivered. Agenda
+  replies quote earlier text as the requester's only when the requester ID is
+  known. Known limits: "share files in DMs", "try Canva for the slides" and
+  "submit it to get feedback" are still replaced; referrals to people ("DM
+  Callum", "message the organisers directly") and unknown names further from
+  the verb are not screened.
+  Targeted request-context, reply, trust-boundary, routing and executor suites
+  pass on Windows Python 3.11 (one pre-existing POSIX-only `fcntl` import
+  failure). Hosted CI and maintainer review remain pending; downstream Content Factory
+  prompt roles and other models remain outside the verified scope.
+
+- Badge review fixes. Nominations are accepted only in a DM to Roo; in a
+  channel Roo asks for a DM and sends nothing to the backend. The intercept now
+  claims only commands whose leading mention is this Roo, and `@Roo badge`
+  questions keep normal routing. Reasons need 3 to 500 characters, as the
+  backend requires; role and account-lookup refusals share one reply. Approve
+  and Skip map `ineligible` and `version_conflict`. The rollout order for the
+  two button flags is documented. Tested with the nomination and button suites
+  and the main deploy pytest group.
+
+- Badge nominations (Roo side, off by default). `@Roo badge @person <id> for
+  <reason>` sends a committee nomination for a Confirm badge to the backend and
+  answers only the nominator; the reason is never posted. Flag
+  `BADGE_NOMINATIONS_ENABLED`; see `docs/badge-proposals.md`. Tested with the
+  new nomination suite and the main deploy pytest group.
+
+- Badge proposal buttons (Roo side, off by default). Signed Approve and Skip
+  buttons in the daily badge report are verified (signature, expiry, decision,
+  clicker) before the backend decides. Flag `BADGE_SLACK_ACTIONS_ENABLED`; see
+  `docs/badge-proposals.md`. Tested with the new button suite and the main
+  deploy pytest group.
+
+- Office Manager removal (Roo side). Removed the Office Manager runbook and
+  collapsed the README note to one line; the Victor runbook no longer repeats
+  the Office Manager text. Cancelling a historical Office Manager booking now
+  gets a plain reply when the backend refuses it with 409
+  `historical_booking`; other refusals keep their existing handling.
+  Historical free booking receipts are still accepted. Tested with the
+  surface-security and coworking client/executor suites.
+
+- Boost admissions keep retrying while mlai-backend answers 503
+  `native_mirror_pending` for an MLAI Chat post whose Slack mirror is still
+  being linked. Roo now retries at the backend's `retry_after_seconds` until its
+  `retry_window_seconds` (15 minutes) plus two minutes have passed, instead of
+  blocking after five attempts. It posts no "approval is pending" thread reply
+  for this case. Other 503 answers keep the existing retry budget. The boost
+  moderation and backend client suites passed 120 tests.
+
 ## 2026-11-27
+
+- Studio payment burndowns list all verified projects and show recorded work
+  awaiting paid-hour credits or the remaining credits. Unavailable project
+  hours are labelled in partial reports. Routing coverage includes requests
+  for unpaid hours across all of a client's projects.
 
 - Studio worker-breakdown requests render a monthly contributor chart from scoped
   report rows. A private worker watches new chart requests while finance and
@@ -15,6 +117,30 @@ are labelled as such.
   tests. The skill executor suites passed 34 tests and the skill linter passed.
 
 ## 2026-11-26
+
+- F03 Phase 2 returns four allowlisted failure codes based on SDK/HTTPX
+  exception types. Router logs, repair prompts and fallback error logs discard
+  exception details. A bounded chat hint reaches rendering without treating a
+  model-selected capability limit as a verified TaskOutcome or provider outage.
+  Phase 1's strict validation and response suppression remain intact. Added
+  isolated CI invocations and documented the interim contract in README.
+  Regressions reproduced 47 expected failures against the hash-verified Phase 1
+  source; two boundary controls passed. Final isolated checks: 39 router,
+  46 agent wiring, 15 agent plumbing, 19 addressing, 6 Admin routing, 4 catalog,
+  8 LLM adapter and one affected caller test (138 passed). Dummy credentials,
+  disabled dotenv and blocked service connections; no service or POSIX-lock
+  calls. Validation used Windows Python 3.14 and the supported OpenAI 2.54 SDK.
+  Python 3.11/3.12 and full Linux CI remain to validate. Durable task identity,
+  authorised retry and F02's verified unsupported outcome are still outstanding.
+
+- F03 Phase 1 rejects unknown or missing router actions on both attempts,
+  and applies the existing implicit-chat suppression guard to router failures.
+  New regressions first reproduced six expected failures. Offline checks passed:
+  15 router, 21 agent wiring, 15 agent plumbing, 19 addressing and one affected
+  validator-caller test (71 total), with dummy credentials and no service
+  connections. Windows Python 3.14 needed an import-only POSIX locking stand-in;
+  no locking calls occurred. F02, durable retry identity, safe failure codes
+  and fallback-reason rendering remain outside this phase.
 
 - Audited draft Roo PR #341 against the contributor report waiting notice.
   Its 59 contributor, refresh and daily-worker tests passed. A separate
@@ -29,6 +155,17 @@ are labelled as such.
 
 - Contributor chart footers show the complete review cutoff and latest
   included work date from the signed report. Tests cover both exports.
+
+## 2026-11-25
+
+- Points Admin promotion, revocation and allowance changes require a configured
+  member/workspace pair and verified Slack actor context. Roo forwards that
+  context with its dedicated service key; missing or invalid configuration
+  denies access. Environment examples, production deployment wiring and rollout
+  guidance cover matching backend settings. Focused offline authorization,
+  client and existing command tests cover both allowed and denied requests.
+  Validation: 146 authorization/client/identity tests and 11 management-command
+  tests passed; deployment YAML/shell syntax and `git diff --check` passed.
 
 ## 2026-11-23
 
@@ -120,6 +257,15 @@ are labelled as such.
 
 - Standard-price coworking confirmations link to the Pulse update editor in MLAI
   Chat. Eleven offline coworking booking regressions passed.
+
+## 2026-11-09
+
+- Initial F01 checkpoint (`d6cd932`): general-response prompts now receive the
+  current Slack channel ID. Added prompt-capture and fallback wiring coverage;
+  registered context and wiring suites as separate CI commands. Workflow YAML
+  and paths checked; all 24 targeted tests passed locally in separate Python
+  3.11 processes with synthetic configuration. This was an initial checkpoint;
+  subsequent F01/F11 validation is recorded in the 29 November entry above.
 
 ## 2026-11-05
 
@@ -340,6 +486,10 @@ are labelled as such.
 - 2026-11-14. Private Studio reports validate submitted work and cached finance
   independently, preserve strict weekly checks and display the last verified
   receipt. Synthetic source, daily refresh and chart tests cover the new path.
+
+- 2026-11-29. Preserve pending Chat boost mirror retries through the backend's
+  full delivery window and across worker restarts. Approval confirms the earlier
+  Chat debit. The boost moderation and backend client suites passed locally.
 
 - Added explicit composer commands to Public Roo with a conversation-free payload,
   verified award recipients and duplicate suppression. The internal mention and

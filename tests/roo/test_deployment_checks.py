@@ -318,3 +318,75 @@ def test_runtime_account_link_check_rejects_wrong_release_or_flag(monkeypatch):
     settings.implicit_action_allowlist = set()
     with pytest.raises(AssertionError):
         exec(code, {})
+
+
+@pytest.mark.parametrize(
+    "actions,nominations,secret,existing_secret,expect_ok",
+    [
+        ("", "", "", "existing_test_token_" * 2, True),
+        ("true", "true", "new_test_token_" * 3, "", True),
+        ("true", "false", "", "existing_test_token_" * 2, True),
+        ("true", "", "", "", False),
+        ("enabled", "", "", "", False),
+        ("false", "", "short", "", False),
+        ("false", "", "unsafe=token-" * 3, "", False),
+        ("false", "", "unrelated_roo_key_" * 2, "", False),
+    ],
+)
+def test_badge_rollout_deploy_preserves_blank_inputs(
+    tmp_path, actions, nominations, secret, existing_secret, expect_ok
+):
+    import json
+    import os
+
+    script = _public_deploy_script()
+    validation = script[script.index('# Empty inputs preserve existing Public Roo configuration.'):
+                        script.index('case "$COWORKING_INTENTS_V3_MIGRATION_APPROVED"')]
+    write_steps = script[script.index('upsert_env() {'):
+                         script.index('upsert_env "ROO_MANUAL_TIME_SLACK_WORKSPACE_ID"')]
+    # The production helper is used as written. Mock only the read of Compose's
+    # effective environment so the test never starts or reconfigures a service.
+    shell = (
+        'docker() { printf "%s" "$TEST_COMPOSE"; }\n'
+        + validation
+        + write_steps
+    )
+    path = tmp_path / ".env"
+    original = (
+        "UNRELATED_SETTING=retained\n"
+        "BADGE_SLACK_ACTIONS_ENABLED=false\n"
+        "BADGE_NOMINATIONS_ENABLED=true\n"
+        f"BADGE_ACTION_SIGNING_SECRET={existing_secret}\n"
+    )
+    path.write_text(original)
+    result = subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", shell], cwd=tmp_path,
+        env={
+            **os.environ,
+            "BADGE_SLACK_ACTIONS_ENABLED": actions,
+            "BADGE_NOMINATIONS_ENABLED": nominations,
+            "BADGE_ACTION_SIGNING_SECRET": secret,
+            "ROO_API_KEY": "unrelated_roo_key_" * 2,
+            "SIM_PATIENT_API_KEY": "unrelated_sim_key_" * 2,
+            "SIM_PATIENT_SAFETY_SALT": "unrelated_sim_salt_" * 2,
+            "FOUNDER_ACCOUNT_LINK_ENABLED": "false",
+            "MEETING_ROOM_BOOKING_ENABLED": "false",
+            "RELEASE_SHA": "a" * 40,
+            "PYTHONPATH": str(Path(__file__).resolve().parents[2] / "roo-standalone"),
+            "TEST_COMPOSE": json.dumps({"services": {"roo": {"environment": {
+                "BADGE_ACTION_SIGNING_SECRET": existing_secret,
+            }}}}),
+        },
+        capture_output=True, text=True,
+    )
+    assert (result.returncode == 0) is expect_ok, result.stderr
+    if secret:
+        assert secret not in result.stdout + result.stderr
+    if not expect_ok:
+        assert path.read_text() == original
+        return
+    entries = path.read_text().splitlines()
+    assert "UNRELATED_SETTING=retained" in entries
+    assert entries.count(f"BADGE_SLACK_ACTIONS_ENABLED={actions or 'false'}") == 1
+    assert entries.count(f"BADGE_NOMINATIONS_ENABLED={nominations or 'true'}") == 1
+    assert entries.count(f"BADGE_ACTION_SIGNING_SECRET={secret or existing_secret}") == 1

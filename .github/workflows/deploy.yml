@@ -18,6 +18,33 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  request-context-checks:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.diagnostics_only != true }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: roo-standalone/requirements.txt
+      - name: Install Roo dependencies for deployment-runtime checks
+        run: python -m pip install -r roo-standalone/requirements.txt
+      - name: Run schema-free request context and reply regressions
+        working-directory: roo-standalone
+        env:
+          DEBUG: "false"
+          PYTHONUTF8: "1"
+          SLACK_BOT_TOKEN: test
+          SLACK_SIGNING_SECRET: test
+          OPENAI_API_KEY: test
+          FOUNDER_TOOLS_LINK_ORIGINS: https://mlai.au
+        run: |
+          python -m pytest ../tests/roo/test_request_context_contract.py ../tests/roo/test_request_context_integration.py ../tests/roo/test_request_context_executors.py -q
+          python -m pytest ../tests/roo/test_conversation_replies.py -q
+          python -m pytest ../tests/roo/test_prompt_trust_boundaries.py -q
+          python -m pytest ../tests/roo/test_capability_honesty.py::test_agenda_reply_screen_accepts_curly_apostrophe_disclosure ../tests/roo/test_capability_honesty.py::test_agenda_reply_screen_rejects_observed_unsupported_redirects ../tests/roo/test_capability_honesty.py::test_unverified_agenda_success_is_not_delivered -q
+
   security-checks:
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.diagnostics_only != true }}
     runs-on: ubuntu-latest
@@ -64,6 +91,7 @@ jobs:
             ../tests/roo/test_linear_repeat_meetings.py \
             -q
           python -m pytest ../tests/roo/test_bridge_mentions.py -q
+          python -m pytest ../tests/roo/test_internal_mentions.py -q
           python -m pytest ../tests/roo/test_chat_dm_routing.py -q
           python -m pytest ../tests/roo/test_chat_link_love.py ../tests/roo/test_link_love.py -q
           python -m pytest ../tests/roo/test_boost_moderation.py ../tests/roo/test_slack_moderation.py -q
@@ -74,6 +102,7 @@ jobs:
           # Chart rendering and binary uploads run offline, isolated from legacy stubs.
           python -m pytest ../tests/roo/test_coworking_charts.py ../tests/roo/test_slack_file_upload.py -q
           python -m pytest ../tests/roo/test_points_requests.py -k coworking -q
+          python -m pytest ../tests/roo/test_points_requests.py -k 'promote_points_admin or revoke_points_admin or set_points_admin_allowance' -q
           python -m pytest ../tests/roo/test_points_confirmation_delivery.py -q
           # Meeting-room schema tests need the real skill parser, so keep them
           # isolated from legacy suites that stub the frontmatter module.
@@ -89,6 +118,7 @@ jobs:
             ../tests/roo/test_coworking_dates.py \
             ../tests/roo/test_backend_identity.py \
             ../tests/roo/test_mlai_backend_client.py \
+            ../tests/roo/test_points_admin_authorization.py \
             ../tests/roo/test_rate_card.py \
             ../tests/roo/test_founder_account_link.py \
             ../tests/roo/test_coworking_booking_intents.py \
@@ -103,6 +133,8 @@ jobs:
             ../tests/roo/test_jobs_scheduler.py \
             ../tests/roo/test_private_points_delivery.py \
             ../tests/roo/test_points_flex.py \
+            ../tests/roo/test_badge_actions.py \
+            ../tests/roo/test_badge_nominations.py \
             ../tests/roo/test_admin_brain.py \
             ../tests/roo/test_admin_brain_interactions.py \
             ../tests/roo/test_admin_dispatch.py \
@@ -126,7 +158,15 @@ jobs:
           # This legacy module installs an executor stub at import time, so run
           # it in a separate process to keep the security suite isolated.
           python -m pytest ../tests/roo/test_start_here_introductions.py -q
+          python -m pytest ../tests/roo/test_prompt_trust_boundaries.py -q
+          python -m pytest ../tests/roo/test_request_context_contract.py ../tests/roo/test_request_context_integration.py ../tests/roo/test_request_context_executors.py -q
+          python -m pytest ../tests/roo/test_conversation_replies.py -q
+          # Exact offline nodes: "not live" also deselects tests named "delivered".
+          python -m pytest ../tests/roo/test_capability_honesty.py::test_agenda_reply_screen_accepts_curly_apostrophe_disclosure ../tests/roo/test_capability_honesty.py::test_agenda_reply_screen_rejects_observed_unsupported_redirects ../tests/roo/test_capability_honesty.py::test_unverified_agenda_success_is_not_delivered -q
+          python -m pytest ../tests/roo/test_router_v2.py -q
+          python -m pytest ../tests/roo/test_agent_router_v2_wiring.py -q
           python -m pytest ../tests/roo/test_agent_routing.py -q
+          python -m pytest ../tests/roo/test_contextual_addressing.py -q
           python -m pytest ../tests/roo/test_event_discounts.py -q
           python -m pytest ../tests/roo/test_routing_eval_gate.py -q
           python -m compileall -q roo bridge
@@ -189,7 +229,7 @@ jobs:
         (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
         (github.event_name == 'workflow_dispatch' && inputs.diagnostics_only != true)
       }}
-    needs: security-checks
+    needs: [security-checks, request-context-checks]
     runs-on: ubuntu-latest
     steps:
       - name: Validate required Roo security secrets
@@ -230,8 +270,13 @@ jobs:
           LINEAR_CHANNEL_ISSUE_WRITES_ENABLED: ${{ vars.LINEAR_CHANNEL_ISSUE_WRITES_ENABLED || 'false' }}
           LINEAR_MEETING_ASTRA_PROJECTS: ${{ vars.LINEAR_MEETING_ASTRA_PROJECTS }}
           FOUNDER_ACCOUNT_LINK_ENABLED: ${{ vars.FOUNDER_ACCOUNT_LINK_ENABLED || 'false' }}
+          BADGE_SLACK_ACTIONS_ENABLED: ${{ vars.BADGE_SLACK_ACTIONS_ENABLED }}
+          BADGE_NOMINATIONS_ENABLED: ${{ vars.BADGE_NOMINATIONS_ENABLED }}
+          BADGE_ACTION_SIGNING_SECRET: ${{ secrets.BADGE_ACTION_SIGNING_SECRET }}
           ROO_MANUAL_TIME_SLACK_WORKSPACE_ID: ${{ vars.ROO_MANUAL_TIME_SLACK_WORKSPACE_ID }}
           ROO_MANUAL_TIME_SLACK_REVIEW_CHANNEL_ID: ${{ vars.ROO_MANUAL_TIME_SLACK_REVIEW_CHANNEL_ID }}
+          POINTS_SUPER_ADMIN_SLACK_ID: ${{ vars.POINTS_SUPER_ADMIN_SLACK_ID }}
+          POINTS_SUPER_ADMIN_SLACK_TEAM_ID: ${{ vars.POINTS_SUPER_ADMIN_SLACK_TEAM_ID }}
           COWORKING_REPORT_SLACK_TEAM_ID: ${{ vars.COWORKING_REPORT_SLACK_TEAM_ID }}
           COWORKING_REPORT_SLACK_CHANNEL_ID: ${{ vars.COWORKING_REPORT_SLACK_CHANNEL_ID }}
           COWORKING_INTENTS_V3_MIGRATION_APPROVED: ${{ vars.COWORKING_INTENTS_V3_MIGRATION_APPROVED || 'false' }}
@@ -239,7 +284,7 @@ jobs:
           host: ${{ secrets.DO_HOST }}
           username: ${{ secrets.DO_USERNAME }}
           key: ${{ secrets.DO_SSH_KEY }}
-          envs: SIM_PATIENT_API_KEY,SIM_PATIENT_SAFETY_SALT,ROO_API_KEY,ROO_PUBLIC_HOST,ROO_PRIVATE_BASE_URL,MEETING_ROOM_BOOKING_ENABLED,LINEAR_CHANNEL_ISSUE_WRITES_ENABLED,LINEAR_MEETING_ASTRA_PROJECTS,FOUNDER_ACCOUNT_LINK_ENABLED,COWORKING_REPORT_SLACK_TEAM_ID,COWORKING_REPORT_SLACK_CHANNEL_ID,COWORKING_INTENTS_V3_MIGRATION_APPROVED,ROO_MANUAL_TIME_SLACK_WORKSPACE_ID,ROO_MANUAL_TIME_SLACK_REVIEW_CHANNEL_ID,RELEASE_SHA
+          envs: SIM_PATIENT_API_KEY,SIM_PATIENT_SAFETY_SALT,POINTS_SUPER_ADMIN_SLACK_ID,POINTS_SUPER_ADMIN_SLACK_TEAM_ID,ROO_API_KEY,ROO_PUBLIC_HOST,ROO_PRIVATE_BASE_URL,MEETING_ROOM_BOOKING_ENABLED,LINEAR_CHANNEL_ISSUE_WRITES_ENABLED,LINEAR_MEETING_ASTRA_PROJECTS,FOUNDER_ACCOUNT_LINK_ENABLED,COWORKING_REPORT_SLACK_TEAM_ID,COWORKING_REPORT_SLACK_CHANNEL_ID,COWORKING_INTENTS_V3_MIGRATION_APPROVED,ROO_MANUAL_TIME_SLACK_WORKSPACE_ID,ROO_MANUAL_TIME_SLACK_REVIEW_CHANNEL_ID,BADGE_SLACK_ACTIONS_ENABLED,BADGE_NOMINATIONS_ENABLED,BADGE_ACTION_SIGNING_SECRET,RELEASE_SHA
           script: |
             # Stop if any command fails
             set -eu
@@ -284,6 +329,33 @@ jobs:
               false|FALSE|False|0|no|NO|No|off|OFF|Off|'') FOUNDER_ACCOUNT_LINK_ENABLED=false ;;
               *) echo "FOUNDER_ACCOUNT_LINK_ENABLED must be boolean" >&2; exit 1 ;;
             esac
+            # Empty inputs preserve existing Public Roo configuration.
+            case "${BADGE_SLACK_ACTIONS_ENABLED:-}" in
+              true|false|'') ;;
+              *) echo "BADGE_SLACK_ACTIONS_ENABLED must be true or false" >&2; exit 1 ;;
+            esac
+            case "${BADGE_NOMINATIONS_ENABLED:-}" in
+              true|false|'') ;;
+              *) echo "BADGE_NOMINATIONS_ENABLED must be true or false" >&2; exit 1 ;;
+            esac
+            badge_signing_secret="${BADGE_ACTION_SIGNING_SECRET:-}"
+            if [ -n "$badge_signing_secret" ]; then
+              # Provision a URL-safe token so the value stays literal in Compose.
+              case "$badge_signing_secret" in
+                *[!A-Za-z0-9_-]*)
+                  echo "BADGE_ACTION_SIGNING_SECRET must be a URL-safe token" >&2
+                  exit 1
+                  ;;
+              esac
+              if [ "${#badge_signing_secret}" -lt 32 ]; then
+                echo "BADGE_ACTION_SIGNING_SECRET must contain at least 32 characters" >&2
+                exit 1
+              fi
+              if [ "$badge_signing_secret" = "$ROO_API_KEY" ] || [ "$badge_signing_secret" = "$SIM_PATIENT_API_KEY" ] || [ "$badge_signing_secret" = "$SIM_PATIENT_SAFETY_SALT" ]; then
+                echo "Badge signing requires a distinct credential" >&2
+                exit 1
+              fi
+            fi
             case "$COWORKING_INTENTS_V3_MIGRATION_APPROVED" in
               true|TRUE|True|1|yes|YES|Yes|on|ON|On) COWORKING_INTENTS_V3_MIGRATION_APPROVED=true ;;
               false|FALSE|False|0|no|NO|No|off|OFF|Off|'') COWORKING_INTENTS_V3_MIGRATION_APPROVED=false ;;
@@ -298,6 +370,18 @@ jobs:
               printf '%s' "${ROO_MANUAL_TIME_SLACK_REVIEW_CHANNEL_ID:-}" | grep -Eq '^[CG][A-Z0-9]+$'
             fi
             
+            # Require an explicit production grant before deploying this release.
+            python3 - <<'PYPOINTS'
+            import os
+            import re
+            for name, pattern in (
+                ("POINTS_SUPER_ADMIN_SLACK_ID", r"[UW][A-Z0-9]+"),
+                ("POINTS_SUPER_ADMIN_SLACK_TEAM_ID", r"T[A-Z0-9]+"),
+            ):
+                if not re.fullmatch(pattern, os.environ.get(name, "")):
+                    raise SystemExit(f"Configure a valid {name} before deployment")
+            PYPOINTS
+
             # Define deployment directory
             DEPLOY_DIR="/root/roo"
             
@@ -435,6 +519,13 @@ jobs:
               chmod 600 "$tmp_file"
               mv "$tmp_file" .env
             }
+            if [ "${BADGE_SLACK_ACTIONS_ENABLED:-}" = true ] && [ -z "$badge_signing_secret" ]; then
+              if ! docker compose --env-file .env -f ../infra/docker-compose.yml config --format json \
+                | python3 -c 'import json, sys; env = json.load(sys.stdin)["services"]["roo"]["environment"]; sys.exit(len((env.get("BADGE_ACTION_SIGNING_SECRET") or "").strip()) < 32)'; then
+                echo "Badge actions require a signing secret in GitHub or the existing Public Roo environment" >&2
+                exit 1
+              fi
+            fi
             upsert_env "ROO_ENVIRONMENT" "production"
             upsert_env "ROO_RELEASE_SHA" "$RELEASE_SHA"
             # Retired features no longer consume these keys. Preserve the shared
@@ -449,9 +540,20 @@ jobs:
             upsert_env "MEETING_ROOM_BOOKING_ENABLED" "$MEETING_ROOM_BOOKING_ENABLED"
             upsert_env "FOUNDER_TOOLS_LINK_ORIGINS" "https://mlai.au,https://chat.mlai.au"
             upsert_env "FOUNDER_ACCOUNT_LINK_ENABLED" "$FOUNDER_ACCOUNT_LINK_ENABLED"
+            if [ -n "$badge_signing_secret" ]; then
+              upsert_env "BADGE_ACTION_SIGNING_SECRET" "$badge_signing_secret"
+            fi
+            if [ -n "${BADGE_SLACK_ACTIONS_ENABLED:-}" ]; then
+              upsert_env "BADGE_SLACK_ACTIONS_ENABLED" "$BADGE_SLACK_ACTIONS_ENABLED"
+            fi
+            if [ -n "${BADGE_NOMINATIONS_ENABLED:-}" ]; then
+              upsert_env "BADGE_NOMINATIONS_ENABLED" "$BADGE_NOMINATIONS_ENABLED"
+            fi
             upsert_env "ROO_MANUAL_TIME_SLACK_WORKSPACE_ID" "${ROO_MANUAL_TIME_SLACK_WORKSPACE_ID:-}"
             upsert_env "ROO_MANUAL_TIME_SLACK_REVIEW_CHANNEL_ID" "${ROO_MANUAL_TIME_SLACK_REVIEW_CHANNEL_ID:-}"
             upsert_env "ROO_MANUAL_TIME_CHAT_ORIGIN" "https://chat.mlai.au"
+            upsert_env "POINTS_SUPER_ADMIN_SLACK_ID" "$POINTS_SUPER_ADMIN_SLACK_ID"
+            upsert_env "POINTS_SUPER_ADMIN_SLACK_TEAM_ID" "$POINTS_SUPER_ADMIN_SLACK_TEAM_ID"
             upsert_env "COWORKING_REPORT_SLACK_TEAM_ID" "$COWORKING_REPORT_SLACK_TEAM_ID"
             upsert_env "COWORKING_REPORT_SLACK_CHANNEL_ID" "$COWORKING_REPORT_SLACK_CHANNEL_ID"
             implicit_actions="respond_in_chat,mlai-points:balance,mlai-points:topup_points"
@@ -500,6 +602,23 @@ jobs:
               -e EXPECTED_LINEAR_MEETING_ASTRA_PROJECTS="$LINEAR_MEETING_ASTRA_PROJECTS" \
               roo python -c 'import os; from roo.config import get_settings; scope = get_settings().LINEAR_MEETING_ASTRA_PROJECTS; assert scope == os.environ["EXPECTED_LINEAR_MEETING_ASTRA_PROJECTS"]; print({"linear_meeting_astra_projects": scope})'
 
+            docker compose --env-file .env -f ../infra/docker-compose.yml exec -T \
+              -e EXPECTED_BADGE_SLACK_ACTIONS_ENABLED="${BADGE_SLACK_ACTIONS_ENABLED:-}" \
+              -e EXPECTED_BADGE_NOMINATIONS_ENABLED="${BADGE_NOMINATIONS_ENABLED:-}" \
+              roo python -c '
+            import os
+            from roo.config import get_settings
+
+            settings = get_settings()
+            assert settings.ROO_SURFACE == "public"
+            for name in ("BADGE_SLACK_ACTIONS_ENABLED", "BADGE_NOMINATIONS_ENABLED"):
+                expected = os.environ["EXPECTED_" + name]
+                if expected:
+                    assert getattr(settings, name) is (expected == "true"), name
+            print({"badge_slack_actions_enabled": settings.BADGE_SLACK_ACTIONS_ENABLED,
+                   "badge_nominations_enabled": settings.BADGE_NOMINATIONS_ENABLED})
+            '
+
             if [ "$FOUNDER_ACCOUNT_LINK_ENABLED" = "true" ]; then
               docker compose --env-file .env -f ../infra/docker-compose.yml exec -T roo python -c '
             import json
@@ -544,6 +663,15 @@ jobs:
                 echo "Private authenticated validation check failed (status $private_status)" >&2
                 false
               fi
+              command_status="$(curl --silent --show-error --max-time 8 \
+                --output /dev/null --write-out '%{http_code}' \
+                --request POST "${ROO_PRIVATE_BASE_URL%/}/api/chat-command" \
+                --header 'Content-Type: application/json' \
+                --data '{}')"
+              if [ "$command_status" != "401" ]; then
+                echo "Private Roo command authentication check failed (status $command_status)" >&2
+                false
+              fi
             fi
 
             # Verify public Roo containment through the deployed public route
@@ -566,6 +694,7 @@ jobs:
             expect_public_status 404 GET /healthz/dependencies
             expect_public_status 404 GET /docs
             expect_public_status 404 POST /api/mention
+            expect_public_status 403 POST /api/chat-command
             expect_public_status 403 POST /api/sim-patient
             expect_public_status 403 POST /api/diagnosis-check
             

@@ -33,7 +33,8 @@ async def test_connect_users_passes_skill_instructions_and_request_to_model(monk
                                     param_overrides={'query': 'Python'})
     assert result.success and result.message == 'Prompt response'
     prompt = model.call_args.args[0][1]['content']
-    assert 'Use only supplied facts.' in prompt
+    assert 'Use only supplied facts.' in model.call_args.args[0][0]['content']
+    assert 'Use only supplied facts.' not in prompt
     assert 'Find a Python mentor' in prompt and 'UMEMBER' in prompt
     model.assert_awaited_once()
 

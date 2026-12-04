@@ -370,8 +370,9 @@ async def test_executor_fails_closed_when_memory_backend_is_unavailable(monkeypa
     assert result.blocks is None
 
 
+@pytest.mark.parametrize("router_failed", [False, True], ids=["no-authorised-route", "router-outage"])
 @pytest.mark.asyncio
-async def test_admin_surface_never_falls_back_to_general_chat(monkeypatch):
+async def test_admin_surface_never_falls_back_to_general_chat(monkeypatch, router_failed):
     configured = _settings()
     agent = object.__new__(RooAgent)
     agent.skills = [Skill("admin-brain", "test", "", Path("."))]
@@ -380,7 +381,9 @@ async def test_admin_surface_never_falls_back_to_general_chat(monkeypatch):
     agent._surface = "admin"
 
     async def no_route(*args, **kwargs):
-        return RouteDecision(skill=None, source="error", reason="router unavailable")
+        if router_failed:
+            return RouteDecision(skill=None, source="error", reason="provider_timeout")
+        return RouteDecision(skill=None, reason="general_chat")
 
     async def forbidden_general_response(*args, **kwargs):
         raise AssertionError("Admin Roo must never invoke general chat")
@@ -388,7 +391,7 @@ async def test_admin_surface_never_falls_back_to_general_chat(monkeypatch):
     monkeypatch.setattr(agent, "_route_v2", no_route)
     monkeypatch.setattr(agent, "_general_response", forbidden_general_response)
     monkeypatch.setattr("roo.agent.get_settings", lambda: configured)
-    monkeypatch.setattr("roo.agent.get_thread_messages", lambda **kwargs: [])
+    monkeypatch.setattr("roo.agent.get_thread_messages", lambda *args, **kwargs: [])
 
     result = await agent.handle_mention(
         text="What is the latest on Pilot?",
@@ -397,8 +400,13 @@ async def test_admin_surface_never_falls_back_to_general_chat(monkeypatch):
         thread_ts="1700000000.123",
     )
 
-    assert result["message"] == ADMIN_BRAIN_UNAVAILABLE_MESSAGE
-    assert result["data"]["reason"] == "no_authorised_memory_route"
+    if router_failed:
+        assert "hasn't been completed" in result["message"]
+        assert result["data"]["outcome"] == "unavailable"
+        assert result["data"]["reason_code"] == "provider_timeout"
+    else:
+        assert result["message"] == ADMIN_BRAIN_UNAVAILABLE_MESSAGE
+        assert result["data"]["reason"] == "no_authorised_memory_route"
 
 
 def test_admin_skill_catalog_has_explicit_positive_and_public_skill_boundaries():

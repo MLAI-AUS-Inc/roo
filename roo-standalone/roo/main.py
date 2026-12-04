@@ -79,6 +79,14 @@ from .coworking_snapshot_mentions import (
     parse_command as parse_coworking_mention,
     handle_mention as handle_coworking_mention,
 )
+from .badge_actions import (
+    BADGE_PROPOSAL_ACTION_IDS,
+    handle_badge_proposal_action,
+)
+from .badge_nominations import (
+    command_for_roo as badge_command_for_roo,
+    handle_mention as handle_badge_nomination,
+)
 from .coworking_booking_intents import (
     coworking_booking_retry_loop,
     get_coworking_intent_store,
@@ -3260,6 +3268,24 @@ async def slack_events(
             and (event_type == "app_mention" or event.get("channel_type") == "im")
         ):
             _start_slack_event_task(request, handle_coworking_mention(event, settings))
+            return _slack_event_response(request, work_pending=True)
+        await _complete_slack_event_receipt(request)
+        return JSONResponse(status_code=200, content={})
+
+    if (
+        event_type in {"app_mention", "message"}
+        and getattr(settings, "BADGE_NOMINATIONS_ENABLED", False)
+        and getattr(settings, "ROO_SURFACE", "public") == "public"
+        and await badge_command_for_roo(str(event.get("text") or "")) is not None
+    ):
+        # Same ownership rule as coworking-today: app_mention owns channels,
+        # message.im owns DMs, so one command never runs twice.
+        if (
+            not event.get("bot_id") and not event.get("subtype")
+            and event.get("user") and event.get("channel")
+            and (event_type == "app_mention" or event.get("channel_type") == "im")
+        ):
+            _start_slack_event_task(request, handle_badge_nomination(event, settings))
             return _slack_event_response(request, work_pending=True)
         await _complete_slack_event_receipt(request)
         return JSONResponse(status_code=200, content={})
@@ -7104,6 +7130,10 @@ async def _handle_slack_action_payload(request: Request, payload: dict):
         return JSONResponse(status_code=200, content={})
         
     action_id = actions[0].get("action_id")
+    if action_id == manual_time.APPROVE_WITH_BADGE and payload_type == "block_actions":
+        reply = await manual_time.approve_with_badge(settings, payload, actions[0])
+        return JSONResponse(content={**reply, "replace_original": False})
+
     # Interactive messages structure is slightly different for TS
     message = payload.get("message", {})
     thread_ts = message.get("thread_ts") or message.get("ts")
@@ -7122,6 +7152,14 @@ async def _handle_slack_action_payload(request: Request, payload: dict):
             action_value=str(actions[0].get("value") or ""),
             verified_user_id=user_id,
             verified_channel_id=channel_id,
+        )
+
+    if action_id in BADGE_PROPOSAL_ACTION_IDS:
+        return await handle_badge_proposal_action(
+            settings=settings,
+            action_id=str(action_id),
+            action_value=str(actions[0].get("value") or ""),
+            verified_user_id=user_id,
         )
 
     if action_id == POINTS_FLEX_DELETE_ACTION_ID:

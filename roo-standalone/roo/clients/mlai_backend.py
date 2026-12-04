@@ -43,6 +43,31 @@ class MLAIBackendUnavailableError(RuntimeError):
         self.reason_code = reason_code
 
 
+class MLAIBackendNativeMirrorPendingError(MLAIBackendUnavailableError):
+    """The backend is still linking a native MLAI Chat boost post to its Slack mirror.
+
+    ``retry_after_seconds`` and ``retry_window_seconds`` come from the 503 body and
+    are ``None`` when the backend did not send a usable value.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        retry_after_seconds: Optional[float] = None,
+        retry_window_seconds: Optional[float] = None,
+    ) -> None:
+        super().__init__(message, reason_code="native_mirror_pending")
+        self.retry_after_seconds = retry_after_seconds
+        self.retry_window_seconds = retry_window_seconds
+
+
+def _positive_seconds(value: Any) -> Optional[float]:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if value > 0 else None
+
+
 class PointsAwardValidationError(ValueError):
     """A local rejection before an award request could have been sent."""
 
@@ -57,6 +82,22 @@ def _valid_coworking_discount(source, points_cost, standard_cost, discount_appli
     if source == "office_manager":
         return points_cost == 0 and discount_applied is False
     return source in (None, "points") and discount_applied is (points_cost < standard_cost)
+
+
+HISTORICAL_BOOKING_CANCEL_REPLY = (
+    "That was a free Office Manager day from the old pilot, so it can't be cancelled."
+)
+
+
+def is_historical_booking_refusal(exc: BaseException) -> bool:
+    """Return True for the backend's 409 refusal to cancel a historical booking."""
+    if not isinstance(exc, httpx.HTTPStatusError) or exc.response.status_code != 409:
+        return False
+    try:
+        body = exc.response.json()
+    except ValueError:
+        return False
+    return isinstance(body, dict) and body.get("code") == "historical_booking"
 
 
 def validate_coworking_booking_result(
@@ -3217,6 +3258,62 @@ class MLAIBackendClient:
         response.raise_for_status()
         return response.json()
 
+    _badge_internal_base = "/api/v1/community-chat/volunteer/internal"
+
+    async def decide_badge_proposal(
+        self,
+        *,
+        proposal_id: str,
+        slack_user_id: str,
+        decision: str,
+        token: str,
+    ) -> httpx.Response:
+        """Ask the backend to approve or skip a badge proposal from a signed button.
+
+        Returns the raw response so the caller can map refusal codes to replies.
+        Never retried: the backend decision is idempotent, but a repeat click is
+        the member's choice, not Roo's.
+        """
+        if not self.roo_api_key:
+            raise ValueError("ROO_API_KEY not configured")
+        cleaned_id = str(UUID(str(proposal_id)))
+        return await self._request(
+            "POST",
+            f"{self._badge_internal_base}/badge-proposals/{cleaned_id}/decision/",
+            json={"slack_user_id": slack_user_id, "decision": decision, "token": token},
+            headers={"X-API-Key": self.roo_api_key},
+            timeout=10.0,
+            redact_logs=True,
+        )
+
+    async def nominate_badge(
+        self,
+        *,
+        nominator_slack_user_id: str,
+        member_slack_user_id: str,
+        badge_id: str,
+        reason: str,
+        idempotency_key: str,
+    ) -> httpx.Response:
+        """Create a Confirm-badge proposal for a member from a committee nomination."""
+        if not self.roo_api_key:
+            raise ValueError("ROO_API_KEY not configured")
+        return await self._request(
+            "POST",
+            f"{self._badge_internal_base}/badge-nominations/",
+            json={
+                "nominator_slack_user_id": nominator_slack_user_id,
+                "member_slack_user_id": member_slack_user_id,
+                "badge_id": badge_id,
+                "reason": reason,
+                "idempotency_key": idempotency_key,
+            },
+            headers={"X-API-Key": self.roo_api_key},
+            timeout=10.0,
+            transport_retries=1,
+            redact_logs=True,
+        )
+
     async def get_rate_card(self) -> List[dict]:
         """Return valid rates; distinguish failed reads from an empty card."""
         try:
@@ -3322,6 +3419,22 @@ class MLAIBackendClient:
             print(f"❌ Failed to fetch admin allowance: {e}")
             return {'error': str(e)}
 
+    def _points_admin_actor_payload(self, requester_slack_id: str) -> dict:
+        """Assert only identity from verified ingress, never model parameters."""
+        actor = self.actor_context
+        if (
+            not actor
+            or actor.acting_slack_user_id != requester_slack_id
+            or not re.fullmatch(r"[UW][A-Z0-9]+", requester_slack_id)
+            or not re.fullmatch(r"T[A-Z0-9]+", actor.slack_team_id)
+            or not self.roo_api_key
+        ):
+            raise BackendIdentityError("Verified Slack identity and a Roo API key are required")
+        return {
+            "requester_slack_id": actor.acting_slack_user_id,
+            "slack_team_id": actor.slack_team_id,
+        }
+
     async def promote_points_admin(
         self,
         requester_slack_id: str,
@@ -3330,7 +3443,7 @@ class MLAIBackendClient:
         """Promote a user to Points Admin using the privileged admin API."""
         cleaned_target = self._clean_slack_id(target_slack_id)
         payload = {
-            "requester_slack_id": requester_slack_id,
+            **self._points_admin_actor_payload(requester_slack_id),
             "target_slack_id": cleaned_target,
         }
 
@@ -3340,7 +3453,7 @@ class MLAIBackendClient:
             json=payload,
             timeout=10.0,
             circuit_breaker=True,
-            use_admin_headers=True,
+            headers={"Content-Type": "application/json", "X-API-Key": self.roo_api_key},
         )
         if response.status_code == 409:
             return response.json()
@@ -3359,7 +3472,7 @@ class MLAIBackendClient:
         """Update a specific Points Admin's weekly allowance."""
         cleaned_target = self._clean_slack_id(target_slack_id)
         payload = {
-            "requester_slack_id": requester_slack_id,
+            **self._points_admin_actor_payload(requester_slack_id),
             "weekly_allowance": weekly_allowance,
         }
 
@@ -3369,7 +3482,7 @@ class MLAIBackendClient:
             json=payload,
             timeout=10.0,
             circuit_breaker=True,
-            use_admin_headers=True,
+            headers={"Content-Type": "application/json", "X-API-Key": self.roo_api_key},
         )
         if response.status_code == 404:
             return response.json()
@@ -3384,7 +3497,7 @@ class MLAIBackendClient:
     ) -> dict:
         """Revoke a user's Points Admin access using the privileged admin API."""
         cleaned_target = self._clean_slack_id(target_slack_id)
-        payload = {"requester_slack_id": requester_slack_id}
+        payload = self._points_admin_actor_payload(requester_slack_id)
 
         response = await self._request(
             "DELETE",
@@ -3392,7 +3505,7 @@ class MLAIBackendClient:
             json=payload,
             timeout=10.0,
             circuit_breaker=True,
-            use_admin_headers=True,
+            headers={"Content-Type": "application/json", "X-API-Key": self.roo_api_key},
         )
         if response.status_code == 404:
             return response.json()
@@ -4032,6 +4145,7 @@ class MLAIBackendClient:
         social_post_url: Optional[str] = None,
         timeout: float = 30.0,
         recheck_insufficient_points: bool = False,
+        retrying_native_mirror: bool = False,
     ) -> dict:
         """Atomically price and debit one boost post in mlai-backend."""
 
@@ -4046,6 +4160,8 @@ class MLAIBackendClient:
             "source": "roo_slack_event",
             "recheck_insufficient_points": bool(recheck_insufficient_points),
         }
+        if retrying_native_mirror:
+            payload["retrying_native_mirror"] = True
         response = await self._request(
             "POST",
             f"{self._points_base}/boost-posts/admissions/",
@@ -4053,6 +4169,17 @@ class MLAIBackendClient:
             timeout=max(1.0, float(timeout)),
             circuit_breaker=True,
         )
+        if response.status_code == 503:
+            try:
+                body = response.json()
+            except ValueError:
+                body = {}
+            if isinstance(body, dict) and str(body.get("code") or "").strip().lower() == "native_mirror_pending":
+                raise MLAIBackendNativeMirrorPendingError(
+                    str(body.get("message") or "Native MLAI Chat mirror is still being linked"),
+                    retry_after_seconds=_positive_seconds(body.get("retry_after_seconds")),
+                    retry_window_seconds=_positive_seconds(body.get("retry_window_seconds")),
+                )
         self._raise_for_status_or_backend_unavailable(response)
         return response.json()
 

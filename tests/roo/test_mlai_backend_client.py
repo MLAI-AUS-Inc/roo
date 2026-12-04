@@ -315,6 +315,7 @@ async def test_admit_boost_post_uses_strict_roo_key_headers(monkeypatch):
         root_text="Boost this",
         social_post_url="https://www.linkedin.com/posts/example-123",
         recheck_insufficient_points=True,
+        retrying_native_mirror=True,
     )
 
     assert result["status"] == "approved"
@@ -322,7 +323,53 @@ async def test_admit_boost_post_uses_strict_roo_key_headers(monkeypatch):
     assert captured["endpoint"] == "/api/v1/points/boost-posts/admissions/"
     assert captured["kwargs"]["json"]["poster_slack_id"] == "UPOSTER1"
     assert captured["kwargs"]["json"]["recheck_insufficient_points"] is True
+    assert captured["kwargs"]["json"]["retrying_native_mirror"] is True
     assert "use_admin_headers" not in captured["kwargs"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("body", "expected_error"),
+    [
+        (
+            {
+                "status": "processing",
+                "code": "native_mirror_pending",
+                "message": "Native MLAI Chat mirror is still being linked",
+                "retry_after_seconds": 15,
+                "retry_window_seconds": 900,
+            },
+            "native",
+        ),
+        ({"detail": "maintenance"}, "plain"),
+    ],
+)
+async def test_admit_boost_post_separates_native_mirror_pending(monkeypatch, body, expected_error):
+    async def fake_request(method, endpoint, **kwargs):
+        request = httpx.Request(method, f"https://backend.test{endpoint}")
+        return httpx.Response(503, request=request, json=body)
+
+    client = MLAIBackendClient(base_url="https://backend.test", api_key="roo-api-key")
+    monkeypatch.setattr(client, "_request", fake_request)
+
+    with pytest.raises(MLAIBackendUnavailableError) as raised:
+        await client.admit_boost_post(
+            submission_key="boost-post:TTEAM123:CBOOST123:1800000000.123456",
+            workspace_id="TTEAM123",
+            channel_id="CBOOST123",
+            root_message_ts="1800000000.123456",
+            poster_slack_id="UPOSTER1",
+            root_text="Boost this",
+        )
+
+    native = isinstance(raised.value, backend_module.MLAIBackendNativeMirrorPendingError)
+    assert native is (expected_error == "native")
+    if native:
+        assert raised.value.reason_code == "native_mirror_pending"
+        assert raised.value.retry_after_seconds == 15.0
+        assert raised.value.retry_window_seconds == 900.0
+    else:
+        assert raised.value.reason_code == "backend_unavailable"
 
 
 @pytest.mark.asyncio
@@ -1488,3 +1535,24 @@ async def test_event_finance_audit_uses_read_only_bounded_endpoint(monkeypatch):
         "until": "2026-08-02",
     }
     assert result["xero_writes"] is False
+
+
+def _cancel_status_error(status_code, *, body=None, text=None):
+    request = httpx.Request('POST', 'https://backend.test/api/v1/points/coworking/cancel/')
+    if text is not None:
+        response = httpx.Response(status_code, text=text, request=request)
+    else:
+        response = httpx.Response(status_code, json=body, request=request)
+    return httpx.HTTPStatusError('refused', request=request, response=response)
+
+
+@pytest.mark.parametrize('exc,expected', [
+    (_cancel_status_error(409, body={'error': 'x', 'code': 'historical_booking'}), True),
+    (_cancel_status_error(409, body={'error': 'x', 'code': 'conflict'}), False),
+    (_cancel_status_error(409, body=['historical_booking']), False),
+    (_cancel_status_error(409, text='not json'), False),
+    (_cancel_status_error(400, body={'code': 'historical_booking'}), False),
+    (RuntimeError('historical_booking'), False),
+])
+def test_historical_booking_refusal_is_only_the_coded_409(exc, expected):
+    assert backend_module.is_historical_booking_refusal(exc) is expected

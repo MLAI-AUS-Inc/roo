@@ -17,6 +17,8 @@ logger = logging.getLogger(__name__)
 CALLBACK_PREFIX = "roo_volunteer_time_"
 REVIEW_STAGE = "time_slack_review"
 METADATA_EVENT = "roo_manual_time_delivery"
+APPROVE_WITH_BADGE = "roo_manual_time_approve_with_badge"
+BADGE_BLOCK_PREFIX = "roo_time_request_"
 
 
 def enabled(settings):
@@ -162,6 +164,56 @@ async def approve_reaction(settings, event):
     return False
 
 
+def badge_approval_block(row):
+    candidates = row.get("badge_candidates") or []
+    if not candidates:
+        return None
+    labels = row.get("badge_candidate_labels") or {}
+    return {
+        "type": "actions", "block_id": f"{BADGE_BLOCK_PREFIX}{row['id']}",
+        "elements": [{
+            "type": "static_select", "action_id": APPROVE_WITH_BADGE,
+            "placeholder": {"type": "plain_text", "text": "Approve time with a badge"},
+            "options": [{"text": {"type": "plain_text", "text": labels.get(badge) or badge}, "value": badge}
+                        for badge in candidates],
+            "confirm": {
+                "title": {"type": "plain_text", "text": "Approve volunteer time?"},
+                "text": {"type": "plain_text", "text": "Approve the Roo points and request the selected badge."},
+                "confirm": {"type": "plain_text", "text": "Approve"},
+                "deny": {"type": "plain_text", "text": "Cancel"},
+            },
+        }],
+    }
+
+
+async def approve_with_badge(settings, payload, action):
+    """Forward a signed selection. The backend checks the reviewer, stored candidates and review message."""
+    actor = (payload.get("user") or {}).get("id")
+    workspace = (payload.get("team") or {}).get("id")
+    channel = (payload.get("channel") or {}).get("id")
+    ts = (payload.get("container") or {}).get("message_ts")
+    block_id = action.get("block_id") or ""
+    request_id = block_id.removeprefix(BADGE_BLOCK_PREFIX)
+    badge = (action.get("selected_option") or {}).get("value")
+    if (not enabled(settings) or workspace != settings.ROO_MANUAL_TIME_SLACK_WORKSPACE_ID
+            or channel != settings.ROO_MANUAL_TIME_SLACK_REVIEW_CHANNEL_ID or not actor or not ts
+            or not block_id.startswith(BADGE_BLOCK_PREFIX) or not request_id.isdecimal()
+            or not isinstance(badge, str) or not badge):
+        return ephemeral("This volunteer time review is unavailable.")
+    try:
+        row = await backend(settings, "approve", actor=actor, request_id=request_id, channel=channel, ts=ts,
+                            badge_id=badge)
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code in {400, 403, 404, 409}:
+            return ephemeral("Roo couldn’t approve that selection. Check the request and your access in MLAI Chat.")
+        return ephemeral("Roo couldn’t confirm the result. Check the request in MLAI Chat.")
+    except httpx.HTTPError:
+        return ephemeral("Roo couldn’t confirm the result. Check the request in MLAI Chat.")
+    if row.get("status") == "approved":
+        return ephemeral("This volunteer time request is approved. You can review the award in MLAI Chat.")
+    return ephemeral("Roo couldn’t confirm the result. Check the request in MLAI Chat.")
+
+
 def deliver(settings, delivery):
     slack = get_slack_client()
     row = delivery["request"]
@@ -180,6 +232,9 @@ def deliver(settings, delivery):
                 "url": f"{origin}/volunteer?rooRequest={row['id']}",
             }
         blocks = [block]
+        badge_block = badge_approval_block(row)
+        if badge_block:
+            blocks.append(badge_block)
     else:
         blocks = []
         channel = slack.conversations_open(users=delivery["target"])["channel"]["id"]

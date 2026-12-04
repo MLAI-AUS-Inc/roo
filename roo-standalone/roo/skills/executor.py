@@ -5,6 +5,8 @@ from .loader import Skill
 from .contracts import SkillRequest, SkillResult
 from .registry import EXECUTORS
 from ..points_awards import ChatAwardRetryableError
+from ..request_context import RequestContext, validate_identity
+from ..backend_identity import get_backend_actor_context
 
 class SkillExecutor:
     def __init__(self, executors=None):
@@ -34,6 +36,7 @@ class SkillExecutor:
         thread_ts: Optional[str] = None,
         thread_history: Optional[List[dict]] = None,
         param_overrides: Optional[dict] = None,
+        request_context: Optional[RequestContext] = None,
         **kwargs
     ) -> SkillResult:
         """
@@ -50,6 +53,9 @@ class SkillExecutor:
         Returns:
             SkillResult with message and optional data
         """
+        validate_identity(requester_id=user_id, workspace_id=kwargs.get("slack_team_id"),
+                          channel_id=channel_id, thread_ts=thread_ts, context=request_context,
+                          actor_context=get_backend_actor_context())
         print(f"🎯 Executing skill: {skill.name}")
         
         try:
@@ -76,6 +82,7 @@ class SkillExecutor:
                 skill=skill, text=text, params=params, user_id=user_id,
                 channel_id=channel_id, thread_ts=thread_ts,
                 thread_history=thread_history, metadata=kwargs,
+                request_context=request_context,
             ))
             
             # Skill executors can return a dict with "message" + "blocks" for rich responses
