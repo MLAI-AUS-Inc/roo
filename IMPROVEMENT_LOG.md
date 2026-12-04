@@ -490,3 +490,7 @@ are labelled as such.
 - 2026-11-29. Preserve pending Chat boost mirror retries through the backend's
   full delivery window and across worker restarts. Approval confirms the earlier
   Chat debit. The boost moderation and backend client suites passed locally.
+
+- Added explicit composer commands to Public Roo with a conversation-free payload,
+  verified award recipients and duplicate suppression. The internal mention and
+  Chat award suites passed with synthetic accounts.

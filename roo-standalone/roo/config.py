@@ -139,6 +139,7 @@ class Settings(BaseSettings):
     ROO_API_KEY: Optional[str] = None
     INTERNAL_API_KEY: Optional[str] = None
     INTERNAL_MENTION_API_KEY: Optional[str] = None
+    ROO_PRIVATE_COMMAND_API_KEY: Optional[str] = None
     RECONCILIATION_DOMAIN: str = "mlai.au"
     RECONCILIATION_AGENT_URL: Optional[str] = None
     RECONCILIATION_AGENT_TIMEOUT_SECONDS: float = 30.0

@@ -91,6 +91,7 @@ jobs:
             ../tests/roo/test_linear_repeat_meetings.py \
             -q
           python -m pytest ../tests/roo/test_bridge_mentions.py -q
+          python -m pytest ../tests/roo/test_internal_mentions.py -q
           python -m pytest ../tests/roo/test_chat_dm_routing.py -q
           python -m pytest ../tests/roo/test_chat_link_love.py ../tests/roo/test_link_love.py -q
           python -m pytest ../tests/roo/test_boost_moderation.py ../tests/roo/test_slack_moderation.py -q
@@ -264,6 +265,7 @@ jobs:
           SIM_PATIENT_SAFETY_SALT: ${{ secrets.SIM_PATIENT_SAFETY_SALT }}
           ROO_API_KEY: ${{ secrets.ROO_API_KEY }}
           ROO_PUBLIC_HOST: ${{ secrets.DO_HOST }}
+          ROO_PRIVATE_COMMAND_API_KEY: ${{ secrets.ROO_PRIVATE_COMMAND_API_KEY }}
           ROO_PRIVATE_BASE_URL: ${{ vars.ROO_PRIVATE_BASE_URL }}
           MEETING_ROOM_BOOKING_ENABLED: ${{ vars.MEETING_ROOM_BOOKING_ENABLED || 'false' }}
           LINEAR_CHANNEL_ISSUE_WRITES_ENABLED: ${{ vars.LINEAR_CHANNEL_ISSUE_WRITES_ENABLED || 'false' }}
@@ -283,7 +285,7 @@ jobs:
           host: ${{ secrets.DO_HOST }}
           username: ${{ secrets.DO_USERNAME }}
           key: ${{ secrets.DO_SSH_KEY }}
-          envs: SIM_PATIENT_API_KEY,SIM_PATIENT_SAFETY_SALT,POINTS_SUPER_ADMIN_SLACK_ID,POINTS_SUPER_ADMIN_SLACK_TEAM_ID,ROO_API_KEY,ROO_PUBLIC_HOST,ROO_PRIVATE_BASE_URL,MEETING_ROOM_BOOKING_ENABLED,LINEAR_CHANNEL_ISSUE_WRITES_ENABLED,LINEAR_MEETING_ASTRA_PROJECTS,FOUNDER_ACCOUNT_LINK_ENABLED,COWORKING_REPORT_SLACK_TEAM_ID,COWORKING_REPORT_SLACK_CHANNEL_ID,COWORKING_INTENTS_V3_MIGRATION_APPROVED,ROO_MANUAL_TIME_SLACK_WORKSPACE_ID,ROO_MANUAL_TIME_SLACK_REVIEW_CHANNEL_ID,BADGE_SLACK_ACTIONS_ENABLED,BADGE_NOMINATIONS_ENABLED,BADGE_ACTION_SIGNING_SECRET,RELEASE_SHA
+          envs: SIM_PATIENT_API_KEY,SIM_PATIENT_SAFETY_SALT,POINTS_SUPER_ADMIN_SLACK_ID,POINTS_SUPER_ADMIN_SLACK_TEAM_ID,ROO_API_KEY,ROO_PUBLIC_HOST,ROO_PRIVATE_BASE_URL,ROO_PRIVATE_COMMAND_API_KEY,MEETING_ROOM_BOOKING_ENABLED,LINEAR_CHANNEL_ISSUE_WRITES_ENABLED,LINEAR_MEETING_ASTRA_PROJECTS,FOUNDER_ACCOUNT_LINK_ENABLED,COWORKING_REPORT_SLACK_TEAM_ID,COWORKING_REPORT_SLACK_CHANNEL_ID,COWORKING_INTENTS_V3_MIGRATION_APPROVED,ROO_MANUAL_TIME_SLACK_WORKSPACE_ID,ROO_MANUAL_TIME_SLACK_REVIEW_CHANNEL_ID,BADGE_SLACK_ACTIONS_ENABLED,BADGE_NOMINATIONS_ENABLED,BADGE_ACTION_SIGNING_SECRET,RELEASE_SHA
           script: |
             # Stop if any command fails
             set -eu
@@ -297,6 +299,20 @@ jobs:
             if [ "$SIM_PATIENT_API_KEY" = "$SIM_PATIENT_SAFETY_SALT" ] || [ "$SIM_PATIENT_API_KEY" = "$ROO_API_KEY" ] || [ "$SIM_PATIENT_SAFETY_SALT" = "$ROO_API_KEY" ]; then
               echo "Roo service credentials must be distinct" >&2
               exit 1
+            fi
+            ROO_PRIVATE_COMMAND_API_KEY="${ROO_PRIVATE_COMMAND_API_KEY:-}"
+            if [ -n "$ROO_PRIVATE_COMMAND_API_KEY" ]; then
+              if ! printf '%s' "$ROO_PRIVATE_COMMAND_API_KEY" | grep -Eq '^[A-Za-z0-9_-]{32,128}$' ||
+                [ "$ROO_PRIVATE_COMMAND_API_KEY" = "$ROO_API_KEY" ] ||
+                [ "$ROO_PRIVATE_COMMAND_API_KEY" = "$SIM_PATIENT_API_KEY" ] ||
+                [ "$ROO_PRIVATE_COMMAND_API_KEY" = "$SIM_PATIENT_SAFETY_SALT" ]; then
+                echo "The Roo command credential must be a distinct URL-safe token" >&2
+                exit 1
+              fi
+              if [ -z "${ROO_PRIVATE_BASE_URL:-}" ]; then
+                echo "The private Roo base URL is required to verify the command route" >&2
+                exit 1
+              fi
             fi
             if ! printf '%s' "$RELEASE_SHA" | grep -Eq '^[0-9a-f]{40}$'; then
               echo "RELEASE_SHA must be a full 40-character Git commit SHA" >&2
@@ -533,6 +549,7 @@ jobs:
             upsert_env "SIM_PATIENT_API_KEY" "$SIM_PATIENT_API_KEY"
             upsert_env "SIM_PATIENT_SAFETY_SALT" "$SIM_PATIENT_SAFETY_SALT"
             upsert_env "ROO_API_KEY" "$ROO_API_KEY"
+            upsert_env "ROO_PRIVATE_COMMAND_API_KEY" "${ROO_PRIVATE_COMMAND_API_KEY:-}"
             upsert_env "ROO_POINTS_TOPUP_ENABLED" "true"
             upsert_env "ROO_POINTS_TOPUP_BUTTONS_ENABLED" "true"
             upsert_env "ROO_POINTS_STRIPE_CHECKOUT_HOSTS" "checkout.stripe.com"
@@ -663,6 +680,27 @@ jobs:
                 false
               fi
             fi
+            if [ -n "$ROO_PRIVATE_COMMAND_API_KEY" ]; then
+              command_status="$(curl --silent --show-error --max-time 8 \
+                --output /dev/null --write-out '%{http_code}' \
+                --request POST "${ROO_PRIVATE_BASE_URL%/}/api/chat-command" \
+                --header 'Content-Type: application/json' \
+                --data '{}')"
+              if [ "$command_status" != "401" ]; then
+                echo "Private Roo command authentication check failed (status $command_status)" >&2
+                false
+              fi
+              command_status="$(curl --silent --show-error --max-time 8 \
+                --output /dev/null --write-out '%{http_code}' \
+                --request POST "${ROO_PRIVATE_BASE_URL%/}/api/chat-command" \
+                --header "Authorization: Bearer $ROO_PRIVATE_COMMAND_API_KEY" \
+                --header 'Content-Type: application/json' \
+                --data '{}')"
+              if [ "$command_status" != "400" ]; then
+                echo "Private Roo authenticated validation failed (status $command_status)" >&2
+                false
+              fi
+            fi
 
             # Verify public Roo containment through the deployed public route
             # while rollback state and the previous image are still retained.
@@ -684,6 +722,7 @@ jobs:
             expect_public_status 404 GET /healthz/dependencies
             expect_public_status 404 GET /docs
             expect_public_status 404 POST /api/mention
+            expect_public_status 403 POST /api/chat-command
             expect_public_status 403 POST /api/sim-patient
             expect_public_status 403 POST /api/diagnosis-check
             
