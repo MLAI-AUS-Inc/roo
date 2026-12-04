@@ -494,3 +494,5 @@ are labelled as such.
 - Added explicit composer commands to Public Roo with a conversation-free payload,
   verified award recipients and duplicate suppression. The internal mention and
   Chat award suites passed with synthetic accounts.
+- Reloaded bind-mounted NGINX configuration when the route files change so the
+  private command and public isolation checks see the exact deployed proxy.
