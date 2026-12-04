@@ -289,6 +289,14 @@ def test_dependency_health_remains_private():
     assert 'expect_public_status 404 GET /healthz/dependencies' in _public_deploy_script()
 
 
+def test_changed_bind_mounted_nginx_routes_are_loaded_before_verification():
+    script = _public_deploy_script()
+    proxy_change = 'diff --quiet "$previous_release_sha" "$RELEASE_SHA" -- infra/nginx'
+    proxy_recreate = '--no-build --no-deps --force-recreate nginx'
+    assert script.index(proxy_change) < script.index(proxy_recreate)
+    assert script.index(proxy_recreate) < script.index('# Bounded readiness check.')
+
+
 def test_runtime_account_link_check_rejects_wrong_release_or_flag(monkeypatch):
     import os
     import shlex

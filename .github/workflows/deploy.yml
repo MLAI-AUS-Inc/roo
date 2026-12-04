@@ -599,6 +599,11 @@ jobs:
 
             # Restart the app only after schema validation succeeds.
             docker compose --env-file .env -f ../infra/docker-compose.yml up -d --no-build --remove-orphans
+            # Git replaces bind-mounted files when the proxy configuration changes.
+            # Recreate the proxy so its mount and running routes both use the new files.
+            if ! git -C "$DEPLOY_DIR" diff --quiet "$previous_release_sha" "$RELEASE_SHA" -- infra/nginx; then
+              docker compose --env-file .env -f ../infra/docker-compose.yml up -d --no-build --no-deps --force-recreate nginx
+            fi
 
             # Bounded readiness check. Never wait forever on a broken release.
             ready_attempt=0
