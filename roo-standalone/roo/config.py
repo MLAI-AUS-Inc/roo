@@ -226,6 +226,10 @@ class Settings(BaseSettings):
     # Reply once when a verified MLAI Chat sender cannot use Roo yet (no Slack
     # link, or AI sharing off) instead of ignoring the message.
     BRIDGE_REFUSAL_REPLIES_ENABLED: bool = True
+    EVENT_PHOTO_SLACK_TEAM_ID: str = ""
+    EVENT_PHOTO_SLACK_CHANNEL_ID: str = ""
+    EVENT_PHOTO_DATA_DIR: str = "data/event_photo_rewards"
+
     BOOST_LINK_LOVE_ENABLED: bool = True
     BOOST_LINK_LOVE_CHANNEL_NAME: str = "boost-my-startup"
     BOOST_LINK_LOVE_CHANNEL_ID: str = ""
@@ -499,6 +503,19 @@ class Settings(BaseSettings):
                 )
 
         boost_channel_id = str(self.BOOST_LINK_LOVE_CHANNEL_ID or "").strip()
+        if self.EVENT_PHOTO_SLACK_TEAM_ID or self.EVENT_PHOTO_SLACK_CHANNEL_ID:
+            if self.ROO_SURFACE != "public":
+                raise ValueError("Event photo rewards require Public Roo")
+            if not re.fullmatch(r"T[A-Z0-9]+", self.EVENT_PHOTO_SLACK_TEAM_ID):
+                raise ValueError("EVENT_PHOTO_SLACK_TEAM_ID must be a Slack workspace ID")
+            if not re.fullmatch(r"C[A-Z0-9]+", self.EVENT_PHOTO_SLACK_CHANNEL_ID):
+                raise ValueError("EVENT_PHOTO_SLACK_CHANNEL_ID must be a public Slack channel ID")
+            if not self.EVENT_PHOTO_DATA_DIR.strip():
+                raise ValueError("Event photo rewards require a persistent data directory")
+            if self.EVENT_PHOTO_SLACK_CHANNEL_ID == boost_channel_id:
+                raise ValueError("Event photo rewards require a separate channel from startup boosts")
+            if not self.MLAI_BACKEND_URL or not self.ROO_API_KEY:
+                raise ValueError("Event photo rewards require MLAI_BACKEND_URL and ROO_API_KEY")
         moderator_user_id = str(self.SLACK_MODERATOR_USER_ID or "").strip()
         moderator_team_id = str(self.SLACK_MODERATOR_TEAM_ID or "").strip()
         cutoff_ts = str(self.BOOST_POST_ENFORCEMENT_CUTOFF_TS or "").strip()
