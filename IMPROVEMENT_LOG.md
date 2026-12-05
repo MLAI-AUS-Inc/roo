@@ -4,6 +4,13 @@ A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
 
+## 2026-12-05
+
+- Verified Chat self-requests phrased as “award me” now enter the pending
+  review flow. Public Roo also sends the requester a private receipt when
+  the backend confirms a Chat-origin approval. Offline tests cover the
+  self-request, checkmark approvals and confirmation recovery.
+
 ## 2026-12-02
 
 - Integrated router failure handling with attributed Slack context. Offline router

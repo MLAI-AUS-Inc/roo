@@ -38,3 +38,9 @@ from the Slack thread and bridge receipt. The user still receives the ordinary
 private approval receipt. Set `ROO_POINTS_SLACK_APPROVAL_RECOVERY_ENABLED=false`
 to stop the worker during a rollback. Keeping the setting enabled lets queued
 messages finish after a restart.
+
+In shared public channels, the backend matches the original signed Chat
+reaction to Roo’s Slack summary and authorizes the device owner. This also
+works when the bridge bot carries the tick. The thread confirmation job can
+include a private receipt for the requester. A verified “give me 6 points for
+helping” from Chat goes through the same pending review as a Slack self-request.
