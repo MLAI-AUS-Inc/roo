@@ -3372,7 +3372,7 @@ class MLAIBackendClient:
         except Exception:
             return False
 
-    async def get_admin_details(self, slack_user_id: str) -> Optional[dict]:
+    async def get_admin_details(self, slack_user_id: str, *, raise_on_error: bool = False) -> Optional[dict]:
         """Get details for a Points Admin."""
         try:
             response = await self._request(
@@ -3385,10 +3385,14 @@ class MLAIBackendClient:
             )
             if response.status_code == 200:
                 return response.json()
+            if raise_on_error and response.status_code != 404:
+                response.raise_for_status()
             return None
         except MLAIBackendUnavailableError:
             raise
         except Exception as e:
+            if raise_on_error:
+                raise
             print(f"Failed to fetch admin details: {e}")
             return None
 

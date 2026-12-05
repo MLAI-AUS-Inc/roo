@@ -98,6 +98,7 @@ from .boost_moderation import (
     handle_boost_root_post,
     mark_boost_root_removed,
 )
+from . import event_photos
 from .link_love import handle_link_love_reply, link_love_retry_loop
 from .logging_safety import redact_log_text, slack_destination_type
 from .bridge_mentions import is_chat_dm_candidate, resolve_chat_dm, resolve_link_love_reply
@@ -219,14 +220,19 @@ def _retry_managed_slack_event_fingerprint(
     request_fingerprint: str,
     settings: Optional[Settings] = None,
 ) -> Optional[str]:
-    """Return a durable identity for messages and delegated bot app mentions."""
+    """Return a durable identity for messages, mentions, and event photo approvals."""
 
     try:
         payload = json.loads(raw_body)
     except (TypeError, ValueError, json.JSONDecodeError):
         return None
     event = payload.get("event") if isinstance(payload, dict) else None
-    if not isinstance(event, dict) or event.get("type") not in {"app_mention", "message"}:
+    if not isinstance(event, dict):
+        return None
+    team_id = str(payload.get("team_id") or payload.get("team") or "").strip()
+    if event.get("type") not in {"app_mention", "message"} and not (
+        settings and event_photos.is_approval_reaction(event, settings, team_id)
+    ):
         return None
     if (event.get("bot_id") and event.get("type") != "app_mention" and not is_chat_dm_candidate(event)
             and not (settings and _is_chat_link_love_candidate(event, settings))):
@@ -234,7 +240,6 @@ def _retry_managed_slack_event_fingerprint(
     event_id = str(payload.get("event_id") or "").strip()
     if not event_id:
         return request_fingerprint
-    team_id = str(payload.get("team_id") or payload.get("team") or "").strip()
     return hashlib.sha256(
         f"slack-event:{team_id}:{event_id}".encode("utf-8")
     ).hexdigest()
@@ -2852,6 +2857,7 @@ async def lifespan(app: FastAPI):
     app.state.startup_complete = False
     coworking_retry_task: Optional[asyncio.Task] = None
     boost_post_retry_task: Optional[asyncio.Task] = None
+    event_photo_task: Optional[asyncio.Task] = None
     link_love_task: Optional[asyncio.Task] = None
     start_here_intro_task: Optional[asyncio.Task] = None
     meeting_room_action_retry_task: Optional[asyncio.Task] = None
@@ -2901,6 +2907,8 @@ async def lifespan(app: FastAPI):
                 )
             )
             app.state.meeting_room_action_retry_task = meeting_room_action_retry_task
+        if getattr(settings, "EVENT_PHOTO_SLACK_CHANNEL_ID", ""):
+            event_photo_task = asyncio.create_task(event_photos.reward_loop(settings))
         if settings.BOOST_LINK_LOVE_ENABLED:
             link_love_task = asyncio.create_task(link_love_retry_loop())
             app.state.link_love_task = link_love_task
@@ -2961,6 +2969,10 @@ async def lifespan(app: FastAPI):
             boost_post_retry_task.cancel()
             with suppress(asyncio.CancelledError):
                 await boost_post_retry_task
+        if event_photo_task:
+            event_photo_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await event_photo_task
         if link_love_task:
             link_love_task.cancel()
             with suppress(asyncio.CancelledError):
@@ -3321,8 +3333,24 @@ async def slack_events(
         )
         return _slack_event_response(request, work_pending=True)
 
+    team = str(payload.get("team_id") or payload.get("team") or "").strip()
     if event_type == "reaction_added":
+        item = event.get("item") or {}
+        if event_photos.is_approval_reaction(event, settings, team):
+            _start_slack_event_task(
+                request, event_photos.handle_approval(event, settings, team, client=_make_mlai_backend_client())
+            )
+            return _slack_event_response(request, work_pending=True)
+        if isinstance(item, dict) and event_photos.in_channel(settings, team, item.get("channel")):
+            return JSONResponse(status_code=200, content={})
         _start_slack_event_task(request, _handle_reaction_added(event))
+        return JSONResponse(status_code=200, content={})
+
+    if event_type == "message" and event_photos.in_channel(settings, team, event.get("channel")):
+        if event_photos.is_member_message(event):
+            _start_slack_event_task(request, event_photos.handle_message(event, settings, team))
+            return _slack_event_response(request, work_pending=True)
+        await _complete_slack_event_receipt(request)
         return JSONResponse(status_code=200, content={})
 
     if event_type == "message" and event.get("subtype") == "message_deleted":

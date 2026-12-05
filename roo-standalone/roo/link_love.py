@@ -152,8 +152,8 @@ def build_link_love_classification_messages(
         {
             "role": "system",
             "content": (
-                "You classify Slack thread replies in #boost-my-startup. "
-                "Founders post social content and other founders reply after engaging off Slack. "
+                "You classify engagement confirmations in Slack boost threads. "
+                "Members share social posts and others reply after engaging off Slack. "
                 "Return only JSON with keys engaged, confidence, and reason. "
                 "Set engaged=true only when the reply clearly claims the user liked, commented, "
                 "shared, reposted, boosted, supported, or otherwise engaged with the original "
@@ -207,7 +207,7 @@ def parse_link_love_classification(raw_content: str) -> LinkLoveClassification:
         payload = _extract_json_object(raw_content)
         confidence = float(payload.get("confidence") or 0.0)
         return LinkLoveClassification(
-            engaged=bool(payload.get("engaged")),
+            engaged=payload.get("engaged") is True,
             confidence=max(0.0, min(1.0, confidence)),
             reason=str(payload.get("reason") or "").strip(),
             raw_response=str(raw_content or ""),
@@ -799,11 +799,24 @@ async def process_link_love_award(
             max_attempts=max_retry_attempts or link_love_max_retry_attempts(),
         )
         return {"status": "pending_admission", "award": updated, "error": error}
+    return await deliver_boost_award(
+        award, store=store, client=client, created_by_slack_id=bot_user_id,
+        points=LINK_LOVE_POINTS, reason=LINK_LOVE_REASON,
+        idempotency_key=link_love_backend_idempotency_key(award),
+        notification_delay_seconds=notification_delay_seconds, max_retry_attempts=max_retry_attempts,
+    )
+
+
+async def deliver_boost_award(
+    award: dict[str, Any], *, store: LinkLoveAwardStore, points: int, reason: str,
+    idempotency_key: str, client: Any = None, created_by_slack_id: Optional[str] = None,
+    notification_delay_seconds: Optional[float] = None, max_retry_attempts: Optional[int] = None,
+) -> dict[str, Any]:
     client = client or _build_backend_client()
-    if bot_user_id is None:
+    if created_by_slack_id is None:
         from .slack_client import get_bot_user_id
 
-        bot_user_id = get_bot_user_id()
+        created_by_slack_id = get_bot_user_id()
 
     if notification_delay_seconds is not None:
         delay = notification_delay_seconds
@@ -822,12 +835,20 @@ async def process_link_love_award(
         if recipient.startswith("profile:"):
             target = {"target_slack_id": "", "target_profile_id": recipient.removeprefix("profile:")}
         backend_result = await client.system_award_points(
-            admin_slack_id=bot_user_id,
+            admin_slack_id=created_by_slack_id,
             **target,
-            points=LINK_LOVE_POINTS,
-            reason=LINK_LOVE_REASON,
-            idempotency_key=link_love_backend_idempotency_key(award),
+            points=points,
+            reason=reason,
+            idempotency_key=idempotency_key,
         )
+        if (
+            not isinstance(backend_result, dict)
+            or backend_result.get("success") is False
+            or backend_result.get("points_awarded") != points
+        ):
+            from .clients.mlai_backend import MLAIBackendUnavailableError
+
+            raise MLAIBackendUnavailableError("Backend did not confirm the requested award amount")
         updated = store.mark_awarded(
             int(award["id"]),
             backend_result=backend_result,
@@ -1047,6 +1068,7 @@ async def handle_link_love_reply(
 
 def post_due_link_love_notifications(
     *,
+    notification_text: Callable = _build_notification_text,
     store: Optional[LinkLoveAwardStore] = None,
 ) -> int:
     store = store or get_link_love_store()
@@ -1065,7 +1087,7 @@ def post_due_link_love_notifications(
         post_message(
             channel=str(group["channel_id"]),
             thread_ts=str(group["root_message_ts"]),
-            text=_build_notification_text(awards),
+            text=notification_text(awards),
         )
         store.mark_notified(award_ids)
         posted_count += 1
@@ -1076,6 +1098,8 @@ async def link_love_retry_loop(
     *,
     store: Optional[LinkLoveAwardStore] = None,
     poll_seconds: Optional[float] = None,
+    process_award: Optional[Callable] = None,
+    notification_text: Callable = _build_notification_text,
 ) -> None:
     settings = get_settings()
     store = store or get_link_love_store()
@@ -1084,6 +1108,7 @@ async def link_love_retry_loop(
         if poll_seconds is not None
         else getattr(settings, "BOOST_LINK_LOVE_RETRY_POLL_SECONDS", DEFAULT_RETRY_POLL_SECONDS)
     )
+    process_award = process_award or process_link_love_award
     owner = f"roo-link-love-worker-{uuid4().hex}"
     print(f"🔗 Link-love worker started owner={owner} poll_seconds={poll_interval}")
 
@@ -1091,8 +1116,8 @@ async def link_love_retry_loop(
         try:
             due = store.claim_due_awards(limit=10, owner=owner)
             for award in due:
-                await process_link_love_award(award, store=store)
-            post_due_link_love_notifications(store=store)
+                await process_award(award, store=store)
+            post_due_link_love_notifications(store=store, notification_text=notification_text)
         except asyncio.CancelledError:
             raise
         except Exception as exc:

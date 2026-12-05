@@ -1,0 +1,429 @@
+"""Offline event-photo claims, queued ledger delivery, and signed Slack routing."""
+
+import asyncio
+import hashlib
+import hmac
+import json
+import time
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+
+from roo import event_photos as photos
+from roo import link_love, main
+from roo.config import Settings, get_settings
+
+TEAM, CHANNEL = "TMLAI", "CSOCIALS"
+ROOT_TS = "1796000000.000001"
+REVIEW_TS = "1796000005.000001"
+CAPTION = "A few photos from last night’s MLAI meetup!"
+URL = "https://www.instagram.com/p/abc123/?igsh=abc"
+
+
+def settings_for(tmp_path, **kwargs):
+    return Settings(
+        _env_file=None,
+        **{
+            "SLACK_BOT_TOKEN": "test",
+            "SLACK_SIGNING_SECRET": "test",
+            "OPENAI_API_KEY": "test",
+            "START_HERE_INTRO_ENABLED": False,
+            "BOOST_LINK_LOVE_ENABLED": False,
+            "EVENT_PHOTO_SLACK_TEAM_ID": TEAM,
+            "EVENT_PHOTO_SLACK_CHANNEL_ID": CHANNEL,
+            "MLAI_BACKEND_URL": "http://127.0.0.1:8001",
+            "ROO_API_KEY": "test",
+            "SLACK_RECEIPTS_DB_PATH": str(tmp_path / "receipts.db"),
+            "EVENT_PHOTO_DATA_DIR": str(tmp_path / "photos"),
+            **kwargs,
+        },
+    )
+
+
+@pytest.fixture
+def flow(tmp_path, monkeypatch):
+    settings = settings_for(tmp_path)
+    root = {"type": "message", "channel": CHANNEL, "user": "UAUTHOR", "ts": ROOT_TS, "text": URL}
+    posted = Mock(
+        side_effect=lambda *args, **kwargs: {
+            "ok": True,
+            "channel": CHANNEL,
+            "ts": REVIEW_TS if kwargs.get("thread_ts") == ROOT_TS else "1796000005.000002",
+        }
+    )
+    monkeypatch.setattr(photos.slack_client, "get_message", lambda *args, **kw: root)
+    monkeypatch.setattr(photos.slack_client, "post_message", posted)
+    monkeypatch.setattr(
+        link_love,
+        "classify_link_love_reply",
+        AsyncMock(
+            side_effect=lambda *, root_text, reply_text: SimpleNamespace(
+                engaged=reply_text == "Liked"
+            )
+        ),
+    )
+    rewards = photos.rewards_for(settings)
+
+    def reply(user, text, ts="1796000010.000002"):
+        return photos.handle_message(
+            {**root, "user": user, "thread_ts": root["ts"], "ts": ts, "text": text}, settings, TEAM
+        )
+
+    backend = SimpleNamespace(
+        get_admin_details=AsyncMock(
+            side_effect=lambda actor, **kwargs: {
+                "slack_user_id": actor,
+                "is_active": actor != "UINACTIVE",
+                "role": "partner"
+                if actor == "UPARTNER"
+                else "committee"
+                if actor in {"UADMIN", "UINACTIVE"}
+                else "member",
+            }
+        )
+    )
+
+    def request():
+        root["text"] = f"{CAPTION} {URL}"
+        return photos.handle_message(root, settings, TEAM)
+
+    def approve(actor="UADMIN", review_ts=REVIEW_TS, reaction="white_check_mark"):
+        return photos.handle_approval(
+            {
+                "type": "reaction_added",
+                "user": actor,
+                "reaction": reaction,
+                "item": {"type": "message", "channel": CHANNEL, "ts": review_ts},
+            },
+            settings,
+            TEAM,
+            client=backend,
+        )
+
+    return SimpleNamespace(
+        root=root,
+        settings=settings,
+        rewards=rewards,
+        reply=reply,
+        posted=posted,
+        request=request,
+        approve=approve,
+        backend=backend,
+    )
+
+
+@pytest.mark.parametrize(
+    ("url", "post"),
+    [
+        (
+            "<https://linkedin.com/posts/jane_big-day-activity-123-ABC?utm_id=1|Photos>",
+            "linkedin:123",
+        ),
+        ("https://www.linkedin.com/feed/update/urn:li:activity:123/", "linkedin:123"),
+        (URL, "instagram:abc123"),
+        ("https://www.instagram.com/jane/p/abc123", "instagram:abc123"),
+        ("https://x.com/jane/status/123/photo/1", "x:123"),
+        ("https://twitter.com/i/web/status/123?s=20", "x:123"),
+        ("https://threads.net/@jane/post/abc", "threads:abc"),
+        ("https://www.threads.com/@jane/post/abc", "threads:abc"),
+        ("https://m.facebook.com/photo/?fbid=123&amp;type=3", "facebook:123"),
+        ("https://www.facebook.com/jane/posts/123", "facebook:123"),
+        ("https://bsky.app/profile/jane.bsky.social/post/abc123", "bsky:jane.bsky.social:abc123"),
+        ("https://www.tiktok.com/@jane/photo/123", "tiktok:123"),
+        ("https://example.com/photo.jpg", None),
+        ("https://instagram.com.example.org/p/abc", None),
+        ("https://jane@instagram.com/p/abc", None),
+        ("https://linkedin.com/in/jane", None),
+        ("<https://example.com|https://instagram.com/p/abc>", None),
+        ("https://instagram.com/p/abc https://instagram.com/p/def", None),
+    ],
+)
+def test_single_direct_social_post(url, post):
+    assert photos._photo_id(url) == post
+
+
+@pytest.mark.parametrize(
+    "caption", ["Photos from an MLAI event", "MLAI Health Hack 2026", "from MLAI"]
+)
+def test_plain_language_claim(caption):
+    assert photos._claimed_post(f"{caption} {URL}") == "instagram:abc123"
+
+
+@pytest.mark.asyncio
+async def test_admin_approval_releases_early_engagement_and_survives_restart(flow):
+    await photos.handle_message(flow.root, flow.settings, TEAM)
+    flow.posted.assert_not_called()
+    await flow.request()
+    flow.posted.assert_called_once_with(
+        channel=CHANNEL, text=photos.REVIEW_PROMPT, thread_ts=ROOT_TS
+    )
+    await flow.reply("UEARLY", "Liked")
+    await flow.reply("UAUTHOR", "Liked")
+    await flow.approve(review_ts=ROOT_TS)
+    await flow.approve(reaction="thumbsup")
+    flow.backend.get_admin_details.assert_not_awaited()
+    for actor in ("UOTHER", "UPARTNER", "UINACTIVE"):
+        await flow.approve(actor)
+    assert not flow.rewards.awards.claim_due_awards(limit=10, owner="before")
+
+    photos._rewards.cache_clear()
+    await asyncio.gather(flow.approve(), flow.reply("ULATER", "Liked"))
+    await flow.approve(reaction="heavy_check_mark")
+    await flow.reply("UEARLY", "Liked", "1796000040.000001")
+    await flow.reply("UPRAISE", "Nice photo")
+    await flow.reply("UEXPIRED", "Liked", "1797000000.000001")
+    await flow.request()
+    flow.posted.assert_called_once()
+
+    saved = photos.rewards_for(flow.settings)
+    awards = saved.awards.claim_due_awards(limit=10, owner="restarted")
+    backend = SimpleNamespace(
+        system_award_points=AsyncMock(
+            side_effect=lambda **k: {"points_awarded": k["points"], "new_balance": 12}
+        )
+    )
+    for award in awards:
+        result = await saved.deliver(
+            award, store=saved.awards, client=backend, notification_delay_seconds=0
+        )
+        assert result["status"] == "awarded"
+    credits = [
+        (call.kwargs["target_slack_id"], call.kwargs["points"], call.kwargs["admin_slack_id"])
+        for call in backend.system_award_points.await_args_list
+    ]
+    assert sorted(credits) == [
+        ("UAUTHOR", 6, "UADMIN"),
+        ("UEARLY", 2, "UADMIN"),
+        ("ULATER", 2, "UADMIN"),
+    ]
+    assert (
+        link_love.post_due_link_love_notifications(
+            store=saved.awards, notification_text=photos.notification_text
+        )
+        == 1
+    )
+    notice = flow.posted.call_args.kwargs
+    assert notice["channel"] == CHANNEL and notice["thread_ts"] == ROOT_TS
+    assert "<@UAUTHOR> earned 6" in notice["text"] and "<@UEARLY> earned 2" in notice["text"]
+
+
+@pytest.mark.asyncio
+async def test_duplicate_canonical_url_and_concurrent_approvals(flow, monkeypatch):
+    await asyncio.gather(flow.request(), flow.request())
+    flow.posted.assert_called_once()
+    other = {
+        **flow.root,
+        "user": "UOTHER",
+        "ts": "1796000002.000001",
+        "text": "MLAI event photo https://instagram.com/p/abc123",
+    }
+    await photos.handle_message(other, flow.settings, TEAM)
+    monkeypatch.setattr(
+        photos.slack_client,
+        "get_message",
+        lambda _, ts, **kw: flow.root if ts == ROOT_TS else other,
+    )
+    await asyncio.gather(flow.approve(), flow.approve(review_ts="1796000005.000002"))
+    assert len(flow.rewards.awards.claim_due_awards(limit=10, owner="once")) == 1
+
+
+@pytest.mark.asyncio
+async def test_bare_unsupported_or_replaced_link_does_not_earn(flow):
+    for text in [
+        URL,
+        f"Love this post {URL}",
+        "Photos from MLAI event https://linkedin.com/in/jane",
+        "<https://www.instagram.com/p/abc123|MLAI event photo>",
+    ]:
+        flow.root["text"] = text
+        await photos.handle_message(flow.root, flow.settings, TEAM)
+    flow.posted.assert_not_called()
+    await flow.request()
+    flow.root.update(edited={"user": "UAUTHOR"}, text=f"{CAPTION} https://x.com/jane/status/123")
+    await flow.approve()
+    await flow.reply("USUPPORT", "Liked")
+    await flow.request()
+    flow.posted.assert_called_once()
+    await flow.approve()
+    (award,) = flow.rewards.awards.claim_due_awards(limit=10, owner="once")
+    assert award["slack_user_id"] == "UAUTHOR"
+
+
+@pytest.mark.asyncio
+async def test_retry_repairs_review_binding_without_posting_again(flow, monkeypatch):
+    reviews = flow.rewards.reviews
+    write = reviews.write
+    monkeypatch.setattr(reviews, "write", Mock(side_effect=OSError("temporarily unavailable")))
+    with pytest.raises(OSError):
+        await flow.request()
+    await flow.approve()
+    assert not flow.rewards.awards.claim_due_awards(limit=10, owner="before")
+
+    monkeypatch.setattr(reviews, "write", write)
+    await flow.request()
+    await flow.approve()
+    flow.posted.assert_called_once()
+    assert len(flow.rewards.awards.claim_due_awards(limit=10, owner="after")) == 1
+
+
+@pytest.mark.asyncio
+async def test_admin_lookup_outage_preserves_pending_approval(flow):
+    await flow.request()
+    flow.backend.get_admin_details.side_effect = [
+        httpx.ReadTimeout("unavailable"),
+        {"slack_user_id": "UADMIN", "is_active": True, "role": "admin"},
+    ]
+    with pytest.raises(httpx.ReadTimeout):
+        await flow.approve()
+    assert not flow.rewards.awards.claim_due_awards(limit=10, owner="before")
+    await flow.approve()
+    assert len(flow.rewards.awards.claim_due_awards(limit=10, owner="after")) == 1
+
+
+@pytest.mark.asyncio
+async def test_transient_ledger_failure_reuses_post_key(flow, monkeypatch):
+    await flow.request()
+    await flow.approve()
+    (award,) = flow.rewards.awards.claim_due_awards(limit=10, owner="first")
+    client = SimpleNamespace(
+        system_award_points=AsyncMock(
+            side_effect=[httpx.ReadTimeout("uncertain"), {"points_awarded": 6, "new_balance": 12}]
+        )
+    )
+
+    async def deliver(row):
+        return await flow.rewards.deliver(
+            row,
+            store=flow.rewards.awards,
+            client=client,
+            notification_delay_seconds=0,
+        )
+
+    first = await deliver(award)
+    assert first["status"] == "pending_retry"
+    assert not flow.rewards.awards.get_due_notification_groups()
+    monkeypatch.setattr(link_love, "_now", lambda: first["award"]["next_attempt_at"] + 1)
+    (retry,) = flow.rewards.awards.claim_due_awards(limit=10, owner="next")
+    assert (await deliver(retry))["status"] == "awarded"
+    calls = client.system_award_points.await_args_list
+    assert calls[0] == calls[1] and calls[0].kwargs["idempotency_key"].endswith(":poster")
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"EVENT_PHOTO_SLACK_TEAM_ID": ""},
+        {"EVENT_PHOTO_SLACK_CHANNEL_ID": "D123"},
+        {"BOOST_LINK_LOVE_CHANNEL_ID": CHANNEL},
+        {"ROO_SURFACE": "admin"},
+        {"ROO_API_KEY": ""},
+    ],
+)
+def test_invalid_reward_scope_fails_configuration(tmp_path, overrides):
+    with pytest.raises(ValidationError):
+        settings_for(tmp_path, **overrides)
+
+
+def test_signed_ingress_routes_only_configured_human_messages(flow, monkeypatch):
+    settings = flow.settings
+    # Inject the validated synthetic deployment at both the HTTP and handler boundaries.
+    main.app.dependency_overrides[get_settings] = lambda: settings
+    monkeypatch.setattr(main, "get_settings", lambda: settings)
+    queued = []
+    monkeypatch.setattr(main, "start_slack_action", queued.append)
+    handler = AsyncMock()
+    monkeypatch.setattr(photos, "handle_message", handler)
+    client = TestClient(main.app)
+    approval = AsyncMock()
+    monkeypatch.setattr(photos, "handle_approval", approval)
+    monkeypatch.setattr(main, "_make_mlai_backend_client", lambda: flow.backend)
+
+    def send(event, *, team=TEAM, event_id="Ev1", valid=True):
+        body = json.dumps(
+            {"type": "event_callback", "team_id": team, "event_id": event_id, "event": event}
+        ).encode()
+        stamp = str(int(time.time()))
+        sig = (
+            "v0="
+            + hmac.new(b"test", b"v0:" + stamp.encode() + b":" + body, hashlib.sha256).hexdigest()
+        )
+        return client.post(
+            "/slack/events",
+            content=body,
+            headers={
+                "X-Slack-Request-Timestamp": stamp,
+                "X-Slack-Signature": sig if valid else "invalid",
+                "Content-Type": "application/json",
+            },
+        )
+
+    try:
+        assert send(flow.root, valid=False).status_code in {401, 403}
+        assert send(flow.root, team="TOTHER", event_id="EvTeam").status_code == 200
+        assert send({**flow.root, "channel": "COTHER"}, event_id="EvChannel").status_code == 200
+        for i, extra in enumerate(
+            [
+                {"bot_id": "BBOT"},
+                {"app_id": "ABOT"},
+                {"subtype": "message_changed"},
+                {"subtype": "message_deleted"},
+            ]
+        ):
+            assert send({**flow.root, **extra}, event_id=f"EvIgnore{i}").status_code == 200
+        assert not queued
+        assert send(flow.root).status_code == 503
+        asyncio.run(queued.pop())
+        handler.assert_awaited_once_with(flow.root, settings, TEAM)
+        assert send(flow.root).status_code == 200 and not queued
+        reaction = {
+            "type": "reaction_added",
+            "reaction": "white_check_mark",
+            "user": "UADMIN",
+            "item": {"type": "message", "channel": CHANNEL, "ts": REVIEW_TS},
+        }
+        assert send(reaction, valid=False).status_code == 403
+        approval.side_effect = httpx.ReadTimeout("unavailable")
+        assert send(reaction, event_id="EvApprove").status_code == 503
+        with pytest.raises(httpx.ReadTimeout):
+            asyncio.run(queued.pop())
+        approval.side_effect = None
+        assert send(reaction, event_id="EvApprove").status_code == 503
+        asyncio.run(queued.pop())
+        assert approval.await_count == 2
+        approval.assert_awaited_with(reaction, settings, TEAM, client=flow.backend)
+        assert send(reaction, event_id="EvApprove").status_code == 200 and not queued
+    finally:
+        main.app.dependency_overrides.pop(get_settings)
+        for coro in queued:
+            coro.close()
+
+
+@pytest.mark.asyncio
+async def test_worker_delivers_and_reports_confirmed_amount_only(flow, monkeypatch):
+    await flow.request()
+    await flow.approve()
+    await flow.reply("UHELPER", "done")
+    client = SimpleNamespace(
+        system_award_points=AsyncMock(
+            side_effect=[{"points_awarded": 6, "new_balance": 20}, {"success": False}]
+        )
+    )
+    flow.settings.BOOST_LINK_LOVE_NOTIFICATION_DELAY_SECONDS = 0
+    monkeypatch.setattr(link_love, "get_settings", lambda: flow.settings)
+    monkeypatch.setattr(link_love, "_build_backend_client", lambda: client)
+    monkeypatch.setattr(link_love.asyncio, "sleep", AsyncMock(side_effect=asyncio.CancelledError()))
+    with pytest.raises(asyncio.CancelledError):
+        await photos.reward_loop(flow.settings)
+    assert client.system_award_points.await_count == 2
+    notice = flow.posted.call_args.kwargs["text"]
+    assert "<@UAUTHOR> earned 6" in notice and "UHELPER" not in notice
+
+
+def test_engagement_classifier_requires_json_true():
+    assert not link_love.parse_link_love_classification(
+        '{"engaged":"false","confidence":1}'
+    ).engaged

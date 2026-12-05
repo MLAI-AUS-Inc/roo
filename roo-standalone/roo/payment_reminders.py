@@ -148,13 +148,13 @@ class ReceiptStore:
         self.directory = directory
 
     @contextmanager
-    def locked(self, key: str):
+    def locked(self, key: str, *, blocking: bool = False):
         if not re.fullmatch(r"[A-Za-z0-9_-]+", key):
             raise ValueError("Invalid receipt key")
         self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         with (self.directory / f"{key}.lock").open("a") as lock:
             try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(lock, fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 yield False
                 return
