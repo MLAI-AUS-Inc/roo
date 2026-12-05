@@ -407,11 +407,14 @@ The engagement window uses `BOOST_LINK_LOVE_MAX_ROOT_AGE_DAYS` (7 days by
 default). Roo announces awards in the thread after the points service confirms
 them.
 
-To enable this on Public Roo, invite Roo to the public channel and set both
-`EVENT_PHOTO_SLACK_TEAM_ID` and `EVENT_PHOTO_SLACK_CHANNEL_ID` in its environment,
-then restart it. Both settings default to empty. Keep `EVENT_PHOTO_DATA_DIR`
-on the persistent Roo data volume so thread claims and queued awards survive
-restarts. The worker uses the existing points service and boost retry settings.
+The channel can also host the existing startup boost program. Roo sends event
+photo claims to admin review and uses the existing boost flow for regular posts.
+
+To enable this on Public Roo, invite Roo to the public channel and set
+`EVENT_PHOTO_SLACK_TEAM_ID` and `EVENT_PHOTO_SLACK_CHANNEL_ID` together. In
+production, set them as repository variables and deploy Public Roo. Both
+settings default to empty. Keep `EVENT_PHOTO_DATA_DIR` on the persistent Roo data
+volume so reviews and queued awards survive restarts.
 
 ## Scheduled jobs
 

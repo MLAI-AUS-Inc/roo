@@ -271,6 +271,8 @@ jobs:
           LINEAR_CHANNEL_ISSUE_WRITES_ENABLED: ${{ vars.LINEAR_CHANNEL_ISSUE_WRITES_ENABLED || 'false' }}
           LINEAR_MEETING_ASTRA_PROJECTS: ${{ vars.LINEAR_MEETING_ASTRA_PROJECTS }}
           FOUNDER_ACCOUNT_LINK_ENABLED: ${{ vars.FOUNDER_ACCOUNT_LINK_ENABLED || 'false' }}
+          EVENT_PHOTO_SLACK_TEAM_ID: ${{ vars.EVENT_PHOTO_SLACK_TEAM_ID }}
+          EVENT_PHOTO_SLACK_CHANNEL_ID: ${{ vars.EVENT_PHOTO_SLACK_CHANNEL_ID }}
           BADGE_SLACK_ACTIONS_ENABLED: ${{ vars.BADGE_SLACK_ACTIONS_ENABLED }}
           BADGE_NOMINATIONS_ENABLED: ${{ vars.BADGE_NOMINATIONS_ENABLED }}
           BADGE_ACTION_SIGNING_SECRET: ${{ secrets.BADGE_ACTION_SIGNING_SECRET }}
@@ -285,7 +287,7 @@ jobs:
           host: ${{ secrets.DO_HOST }}
           username: ${{ secrets.DO_USERNAME }}
           key: ${{ secrets.DO_SSH_KEY }}
-          envs: SIM_PATIENT_API_KEY,SIM_PATIENT_SAFETY_SALT,POINTS_SUPER_ADMIN_SLACK_ID,POINTS_SUPER_ADMIN_SLACK_TEAM_ID,ROO_API_KEY,ROO_PUBLIC_HOST,ROO_PRIVATE_BASE_URL,ROO_PRIVATE_COMMAND_API_KEY,MEETING_ROOM_BOOKING_ENABLED,LINEAR_CHANNEL_ISSUE_WRITES_ENABLED,LINEAR_MEETING_ASTRA_PROJECTS,FOUNDER_ACCOUNT_LINK_ENABLED,COWORKING_REPORT_SLACK_TEAM_ID,COWORKING_REPORT_SLACK_CHANNEL_ID,COWORKING_INTENTS_V3_MIGRATION_APPROVED,ROO_MANUAL_TIME_SLACK_WORKSPACE_ID,ROO_MANUAL_TIME_SLACK_REVIEW_CHANNEL_ID,BADGE_SLACK_ACTIONS_ENABLED,BADGE_NOMINATIONS_ENABLED,BADGE_ACTION_SIGNING_SECRET,RELEASE_SHA
+          envs: SIM_PATIENT_API_KEY,SIM_PATIENT_SAFETY_SALT,POINTS_SUPER_ADMIN_SLACK_ID,POINTS_SUPER_ADMIN_SLACK_TEAM_ID,ROO_API_KEY,ROO_PUBLIC_HOST,ROO_PRIVATE_BASE_URL,ROO_PRIVATE_COMMAND_API_KEY,MEETING_ROOM_BOOKING_ENABLED,LINEAR_CHANNEL_ISSUE_WRITES_ENABLED,LINEAR_MEETING_ASTRA_PROJECTS,FOUNDER_ACCOUNT_LINK_ENABLED,COWORKING_REPORT_SLACK_TEAM_ID,COWORKING_REPORT_SLACK_CHANNEL_ID,COWORKING_INTENTS_V3_MIGRATION_APPROVED,ROO_MANUAL_TIME_SLACK_WORKSPACE_ID,ROO_MANUAL_TIME_SLACK_REVIEW_CHANNEL_ID,BADGE_SLACK_ACTIONS_ENABLED,BADGE_NOMINATIONS_ENABLED,BADGE_ACTION_SIGNING_SECRET,EVENT_PHOTO_SLACK_TEAM_ID,EVENT_PHOTO_SLACK_CHANNEL_ID,RELEASE_SHA
           script: |
             # Stop if any command fails
             set -eu
@@ -396,6 +398,11 @@ jobs:
                 if not re.fullmatch(pattern, os.environ.get(name, "")):
                     raise SystemExit(f"Configure a valid {name} before deployment")
             PYPOINTS
+
+            if [ -n "${EVENT_PHOTO_SLACK_TEAM_ID:-}" ] || [ -n "${EVENT_PHOTO_SLACK_CHANNEL_ID:-}" ]; then
+              printf '%s' "${EVENT_PHOTO_SLACK_TEAM_ID:-}" | grep -Eq '^T[A-Z0-9]+$'
+              printf '%s' "${EVENT_PHOTO_SLACK_CHANNEL_ID:-}" | grep -Eq '^C[A-Z0-9]+$'
+            fi
 
             # Define deployment directory
             DEPLOY_DIR="/root/roo"
@@ -541,6 +548,8 @@ jobs:
                 exit 1
               fi
             fi
+            upsert_env "EVENT_PHOTO_SLACK_TEAM_ID" "${EVENT_PHOTO_SLACK_TEAM_ID:-}"
+            upsert_env "EVENT_PHOTO_SLACK_CHANNEL_ID" "${EVENT_PHOTO_SLACK_CHANNEL_ID:-}"
             upsert_env "ROO_ENVIRONMENT" "production"
             upsert_env "ROO_RELEASE_SHA" "$RELEASE_SHA"
             # Retired features no longer consume these keys. Preserve the shared
@@ -638,6 +647,22 @@ jobs:
                     assert getattr(settings, name) is (expected == "true"), name
             print({"badge_slack_actions_enabled": settings.BADGE_SLACK_ACTIONS_ENABLED,
                    "badge_nominations_enabled": settings.BADGE_NOMINATIONS_ENABLED})
+            '
+
+            docker compose --env-file .env -f ../infra/docker-compose.yml exec -T \
+              -e EXPECTED_EVENT_PHOTO_SLACK_TEAM_ID="${EVENT_PHOTO_SLACK_TEAM_ID:-}" \
+              -e EXPECTED_EVENT_PHOTO_SLACK_CHANNEL_ID="${EVENT_PHOTO_SLACK_CHANNEL_ID:-}" \
+              roo python -c '
+            import os
+            from roo.config import get_settings
+
+            settings = get_settings()
+            assert settings.ROO_SURFACE == "public"
+            for name in ("EVENT_PHOTO_SLACK_TEAM_ID", "EVENT_PHOTO_SLACK_CHANNEL_ID"):
+                assert getattr(settings, name) == os.environ["EXPECTED_" + name], name
+            print({"event_photo_slack_team_id": settings.EVENT_PHOTO_SLACK_TEAM_ID,
+                   "event_photo_slack_channel_id": settings.EVENT_PHOTO_SLACK_CHANNEL_ID,
+                   "startup_boost_slack_channel_id": settings.BOOST_LINK_LOVE_CHANNEL_ID})
             '
 
             if [ "$FOUNDER_ACCOUNT_LINK_ENABLED" = "true" ]; then

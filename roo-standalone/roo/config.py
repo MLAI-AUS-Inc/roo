@@ -512,8 +512,6 @@ class Settings(BaseSettings):
                 raise ValueError("EVENT_PHOTO_SLACK_CHANNEL_ID must be a public Slack channel ID")
             if not self.EVENT_PHOTO_DATA_DIR.strip():
                 raise ValueError("Event photo rewards require a persistent data directory")
-            if self.EVENT_PHOTO_SLACK_CHANNEL_ID == boost_channel_id:
-                raise ValueError("Event photo rewards require a separate channel from startup boosts")
             if not self.MLAI_BACKEND_URL or not self.ROO_API_KEY:
                 raise ValueError("Event photo rewards require MLAI_BACKEND_URL and ROO_API_KEY")
         moderator_user_id = str(self.SLACK_MODERATOR_USER_ID or "").strip()
