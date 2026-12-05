@@ -4731,7 +4731,24 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
                     skill=skill,
                 )
 
-            if verified_bridge_context is None and self._is_self_directed_points_award(text, params, user_id, bot_id=bot_id):
+            from ...bridge_mentions import VerifiedBridgeContext
+
+            # A verified Chat self-request is still pending admin review. Only
+            # source prose can redirect this branch; extracted targets may drift.
+            if verified_bridge_context is None:
+                self_request = self._is_self_directed_points_award(text, params, user_id, bot_id=bot_id)
+            else:
+                self_request = (
+                    isinstance(verified_bridge_context, VerifiedBridgeContext)
+                    and not verified_bridge_context.recipient_targets
+                    and not verified_bridge_context.source_labels
+                    and re.match(
+                        r"^\s*(?:(?:@Roo|<@[UW][A-Z0-9]+>)[,:]?\s+)?(?:please\s+)?"
+                        r"(?:give|award|reward)\s+(?:me|myself)\s+\d+\s+(?:roo\s+)?points?\b",
+                        text, re.IGNORECASE,
+                    )
+                )
+            if self_request:
                 return await self._handle_points_action(
                     client=client,
                     action="request_points",
@@ -4744,7 +4761,6 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
                 )
 
             if verified_bridge_context is not None:
-                from ...bridge_mentions import VerifiedBridgeContext
                 from ...points_awards import award_bridge_points, bridge_award_details
 
                 explicit_slack_recipients = re.findall(r"<@([UW][A-Z0-9]+)>", text)

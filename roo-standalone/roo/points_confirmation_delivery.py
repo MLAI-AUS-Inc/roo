@@ -4,7 +4,7 @@ import asyncio
 import logging
 from uuid import NAMESPACE_URL, uuid5
 
-from .slack_client import get_thread_messages, post_message
+from .slack_client import get_thread_messages, post_message, send_dm
 
 logger = logging.getLogger(__name__)
 EVENT_TYPE = "roo_points_approval"
@@ -49,6 +49,14 @@ async def deliver_next_confirmation(client):
         return False
     message_id = job["existing_message_id"] or await asyncio.to_thread(_post_confirmation, job)
     await client.record_points_confirmation(job["request_id"], job["channel_id"], message_id)
+    dm = job.get("recipient_dm")
+    if dm:
+        # The Slack webhook sends this best-effort DM itself for direct Slack
+        # approvals. Only the signed Chat approval path includes it in the job.
+        try:
+            await asyncio.to_thread(send_dm, dm["user"], dm["text"], raise_on_error=True)
+        except Exception as exc:
+            logger.warning("Points approval recipient DM failed: %s", type(exc).__name__)
     return True
 
 

@@ -73,3 +73,16 @@ async def test_incomplete_history_leaves_the_approval_queued(monkeypatch, job):
         await delivery.deliver_next_confirmation(client)
     post.assert_not_called()
     client.record_points_confirmation.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_chat_approval_confirms_thread_then_notifies_original_requester(monkeypatch, job):
+    job.update(existing_message_id="101.2", recipient_dm={"user": "UMEMBER", "text": "Received 6 points."})
+    dm = Mock()
+    monkeypatch.setattr(delivery, "send_dm", dm)
+    client = SimpleNamespace(claim_points_confirmation=AsyncMock(return_value=job),
+                             record_points_confirmation=AsyncMock())
+
+    assert await delivery.deliver_next_confirmation(client)
+    client.record_points_confirmation.assert_awaited_once_with(42, "CLOCAL", "101.2")
+    dm.assert_called_once_with("UMEMBER", "Received 6 points.", raise_on_error=True)

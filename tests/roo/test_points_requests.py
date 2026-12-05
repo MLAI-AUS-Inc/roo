@@ -554,7 +554,11 @@ async def test_request_points_attach_failure_keeps_slack_approval_active(monkeyp
 
 
 @pytest.mark.asyncio
-async def test_award_me_phrase_is_converted_into_points_request(monkeypatch):
+@pytest.mark.parametrize("from_chat", [False, True])
+async def test_award_me_phrase_is_converted_into_points_request(monkeypatch, from_chat):
+    from roo.bridge_mentions import VerifiedBridgeContext
+
+    context = VerifiedBridgeContext("a" * 64, "member", "bot", (), ()) if from_chat else None
     executor = SkillExecutor()
     client = FakePointsClient()
     posted_messages = []
@@ -567,6 +571,7 @@ async def test_award_me_phrase_is_converted_into_points_request(monkeypatch):
         action="award_points",
         params={"action": "award_points", "points": 6, "reason": ""},
         text="please award me 6 roo points for volunteering at medhack",
+        verified_bridge_context=context,
         user_id="U123",
         channel_id="C123",
         thread_ts="111.222",

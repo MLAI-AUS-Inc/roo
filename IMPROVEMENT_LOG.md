@@ -6,6 +6,11 @@ are labelled as such.
 
 ## 2026-12-05
 
+- Verified Chat self-requests phrased as “award me” now enter the pending
+  review flow. Public Roo also sends the requester a private receipt when
+  the backend confirms a Chat-origin approval. Offline tests cover the
+  self-request, checkmark approvals and confirmation recovery.
+
 - Public Roo queues 6 points for an MLAI event photo after an active Points
   Admin checks Roo’s review message. Other members can earn 2 points for
   confirming social engagement in the thread. Offline tests cover signed Slack
