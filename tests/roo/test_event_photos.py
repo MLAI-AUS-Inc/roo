@@ -147,7 +147,7 @@ def test_single_direct_social_post(url, post):
 
 
 @pytest.mark.parametrize(
-    "caption", ["Photos from an MLAI event", "MLAI Health Hack 2026", "from MLAI"]
+    "caption", ["Photos from an MLAI event", "Recap from MLAI Health Hack 2026", "from MLAI"]
 )
 def test_plain_language_claim(caption):
     assert photos._claimed_post(f"{caption} {URL}") == "instagram:abc123"
@@ -318,7 +318,6 @@ async def test_transient_ledger_failure_reuses_post_key(flow, monkeypatch):
     [
         {"EVENT_PHOTO_SLACK_TEAM_ID": ""},
         {"EVENT_PHOTO_SLACK_CHANNEL_ID": "D123"},
-        {"BOOST_LINK_LOVE_CHANNEL_ID": CHANNEL},
         {"ROO_SURFACE": "admin"},
         {"ROO_API_KEY": ""},
     ],
@@ -335,10 +334,10 @@ def test_signed_ingress_routes_only_configured_human_messages(flow, monkeypatch)
     monkeypatch.setattr(main, "get_settings", lambda: settings)
     queued = []
     monkeypatch.setattr(main, "start_slack_action", queued.append)
-    handler = AsyncMock()
+    handler = AsyncMock(return_value=True)
     monkeypatch.setattr(photos, "handle_message", handler)
     client = TestClient(main.app)
-    approval = AsyncMock()
+    approval = AsyncMock(return_value=True)
     monkeypatch.setattr(photos, "handle_approval", approval)
     monkeypatch.setattr(main, "_make_mlai_backend_client", lambda: flow.backend)
 
@@ -400,6 +399,68 @@ def test_signed_ingress_routes_only_configured_human_messages(flow, monkeypatch)
         main.app.dependency_overrides.pop(get_settings)
         for coro in queued:
             coro.close()
+
+
+@pytest.mark.asyncio
+async def test_shared_channel_keeps_startup_posts_and_reactions_on_existing_routes(
+    flow, monkeypatch
+):
+    flow.settings.BOOST_LINK_LOVE_ENABLED = True
+    flow.settings.BOOST_LINK_LOVE_CHANNEL_ID = CHANNEL
+    startup_post = AsyncMock()
+    startup_engagement = AsyncMock()
+    startup_reaction = AsyncMock()
+    monkeypatch.setattr(main, "handle_boost_root_post", startup_post)
+    monkeypatch.setattr(main, "handle_link_love_reply", startup_engagement)
+    monkeypatch.setattr(main, "_handle_reaction_added", startup_reaction)
+    monkeypatch.setattr(main, "_make_mlai_backend_client", lambda: flow.backend)
+
+    flow.root["text"] = f"MLAI is hosting a meetup next week. Please boost the announcement. {URL}"
+    await main._handle_shared_boost_message(flow.root, flow.settings, TEAM)
+    startup_post.assert_awaited_once_with(flow.root, workspace_id=TEAM)
+    await main._handle_shared_boost_message(
+        {
+            **flow.root,
+            "user": "UOTHER",
+            "text": "Liked",
+            "ts": "1796000010.000002",
+            "thread_ts": ROOT_TS,
+        },
+        flow.settings,
+        TEAM,
+    )
+    startup_engagement.assert_awaited_once()
+    flow.posted.assert_not_called()
+
+    flow.root["text"] = f"{CAPTION} {URL}"
+    await main._handle_shared_boost_message(flow.root, flow.settings, TEAM)
+    flow.posted.assert_called_once()
+    await main._handle_shared_boost_message(
+        {
+            **flow.root,
+            "user": "UOTHER",
+            "text": "Liked",
+            "ts": "1796000010.000002",
+            "thread_ts": ROOT_TS,
+        },
+        flow.settings,
+        TEAM,
+    )
+    startup_post.assert_awaited_once()
+    startup_engagement.assert_awaited_once()
+
+    check = {
+        "type": "reaction_added",
+        "reaction": "white_check_mark",
+        "user": "UADMIN",
+        "item": {"type": "message", "channel": CHANNEL, "ts": ROOT_TS},
+    }
+    await main._handle_event_photo_reaction(check, flow.settings, TEAM)
+    startup_reaction.assert_awaited_once_with(check)
+    check["item"]["ts"] = REVIEW_TS
+    await main._handle_event_photo_reaction(check, flow.settings, TEAM)
+    assert startup_reaction.await_count == 1
+    assert len(flow.rewards.awards.claim_due_awards(limit=10, owner="both")) == 2
 
 
 @pytest.mark.asyncio

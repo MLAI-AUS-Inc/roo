@@ -24,10 +24,14 @@ REVIEW_PROMPT = (
 _MLAI = re.compile(r"\bMLAI\b", re.IGNORECASE)
 _EVENT_CONTEXT = re.compile(
     r"\b(?:events?|meetups?|workshops?|conferences?|hackathons?|health hack|healthhack|"
-    r"demo(?: day| night)?|showcase|panel|talk|launch|social|session|photos?|pics|shots)\b"
-    r"|\b(?:at|from) (?:the )?MLAI\b",
+    r"demo(?: day| night)?|showcase|panel|talk|launch|social|session)\b",
     re.IGNORECASE,
 )
+_PHOTO_OR_ATTENDANCE = re.compile(
+    r"\b(?:photos?|pics?|shots|snapshots?|recap|highlights|from|attended|went to|was at)\b",
+    re.IGNORECASE,
+)
+_FROM_MLAI = re.compile(r"\b(?:at|from) (?:the )?MLAI\b", re.IGNORECASE)
 # Match the actual destination of Slack links, skipping any user-supplied display label.
 _LINK = re.compile(r"<([^<>|\s]+)(?:\|[^<>]*)?>|(?<![\w/])https?://[^\s<>|]+", re.IGNORECASE)
 _SLACK_USER = re.compile(r"[UW][A-Z0-9]+")
@@ -97,7 +101,10 @@ def _photo_id(text: str) -> str | None:
 
 def _claimed_post(text: str) -> str | None:
     caption = _LINK.sub("", text)
-    if _MLAI.search(caption) and _EVENT_CONTEXT.search(caption):
+    if _MLAI.search(caption) and (
+        _FROM_MLAI.search(caption)
+        or (_EVENT_CONTEXT.search(caption) and _PHOTO_OR_ATTENDANCE.search(caption))
+    ):
         return _photo_id(text)
     return None
 
@@ -154,6 +161,7 @@ class EventPhotoRewards:
                     self._bind_review(review_ts, root_ts)
                 return
             if self.posts.read(digest):
+                self.threads.write(key, {"post": digest, "author": root["user"], "pending": {}})
                 return
             response = slack_client.post_message(
                 channel=channel, text=REVIEW_PROMPT, thread_ts=root_ts
@@ -293,53 +301,64 @@ async def reward_loop(settings):
     )
 
 
-async def handle_message(event: dict, settings, team: str) -> None:
+async def owns_thread(settings, team: str, channel: str, root_ts: str) -> bool:
+    if not in_channel(settings, team, channel) or not _SLACK_TS.fullmatch(root_ts):
+        return False
+    receipt = await asyncio.to_thread(rewards_for(settings).threads.read, root_ts.replace(".", "_"))
+    return receipt is not None
+
+
+async def handle_message(event: dict, settings, team: str) -> bool:
+    """Return whether the event belongs to the photo flow in a shared boost channel."""
     channel = event.get("channel")
     if not in_channel(settings, team, channel) or not is_member_message(event):
-        return
+        return False
     ts = str(event.get("ts") or "")
     root_ts = str(event.get("thread_ts") or ts)
     if not _SLACK_TS.fullmatch(ts) or not _SLACK_TS.fullmatch(root_ts):
-        return
+        return False
     rewards = rewards_for(settings)
     text = str(event.get("text") or "")
     if ts == root_ts:
-        if post := _claimed_post(text):
-            await asyncio.to_thread(rewards.request_review, channel, event, post)
-        return
+        if not (post := _claimed_post(text)):
+            return await owns_thread(settings, team, channel, root_ts)
+        await asyncio.to_thread(rewards.request_review, channel, event, post)
+        return True
 
-    # Use the signed reply time so delayed delivery preserves the original window.
-    if link_love.is_link_love_root_expired(root_ts, now=float(ts)):
-        return
+    owned = await owns_thread(settings, team, channel, root_ts)
     root = await asyncio.to_thread(slack_client.get_message, channel, root_ts, raise_on_error=True)
     if not root or root.get("ts") != root_ts or not is_member_message(root):
-        return
+        return owned
     root_text = str(root.get("text") or "")
     post = _claimed_post(root_text)
-    if not post or root["user"] == event["user"]:
-        return
-    # A reply can be delivered before Slack delivers the root event.
-    await asyncio.to_thread(rewards.request_review, channel, root, post)
+    if not post:
+        return owned
+    if not owned or root["user"] == event["user"]:
+        return True
+    # Use the signed reply time so delayed delivery preserves the original window.
+    if link_love.is_link_love_root_expired(root_ts, now=float(ts)):
+        return True
     shorthand = text.strip().casefold().rstrip(".!")
     if not shorthand:
-        return
+        return True
     if shorthand not in {"liked", "commented", "shared", "reposted", "done"}:
         classification = await link_love.classify_link_love_reply(
             root_text=root_text, reply_text=text
         )
         if not classification.engaged:
-            return
+            return True
     await asyncio.to_thread(rewards.record_support, channel, root, post, event["user"], ts)
+    return True
 
 
-async def handle_approval(event: dict, settings, team: str, *, client) -> None:
+async def handle_approval(event: dict, settings, team: str, *, client) -> bool:
     if not is_approval_reaction(event, settings, team):
-        return
+        return False
     channel, review_ts = event["item"]["channel"], event["item"]["ts"]
     rewards = rewards_for(settings)
     review = await asyncio.to_thread(rewards.reviews.read, review_ts.replace(".", "_"))
     if not review:
-        return
+        return False
     reviewer = event["user"]
     # Fetch the current role rather than using the client's cached admin decision.
     admin = await client.get_admin_details(reviewer, raise_on_error=True)
@@ -349,10 +368,11 @@ async def handle_approval(event: dict, settings, team: str, *, client) -> None:
         or admin.get("is_active") is not True
         or admin.get("role") not in FULL_POINTS_ADMIN_ROLES
     ):
-        return
+        return True
     root_ts = review["root_ts"]
     root = await asyncio.to_thread(slack_client.get_message, channel, root_ts, raise_on_error=True)
     if not root or root.get("ts") != root_ts or not is_member_message(root):
-        return
+        return True
     if post := _claimed_post(str(root.get("text") or "")):
         await asyncio.to_thread(rewards.approve, channel, root, post, review_ts, reviewer)
+    return True

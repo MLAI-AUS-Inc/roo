@@ -3335,23 +3335,18 @@ async def slack_events(
 
     team = str(payload.get("team_id") or payload.get("team") or "").strip()
     if event_type == "reaction_added":
-        item = event.get("item") or {}
         if event_photos.is_approval_reaction(event, settings, team):
             _start_slack_event_task(
-                request, event_photos.handle_approval(event, settings, team, client=_make_mlai_backend_client())
+                request, _handle_event_photo_reaction(event, settings, team)
             )
             return _slack_event_response(request, work_pending=True)
-        if isinstance(item, dict) and event_photos.in_channel(settings, team, item.get("channel")):
-            return JSONResponse(status_code=200, content={})
         _start_slack_event_task(request, _handle_reaction_added(event))
         return JSONResponse(status_code=200, content={})
 
     if event_type == "message" and event_photos.in_channel(settings, team, event.get("channel")):
         if event_photos.is_member_message(event):
-            _start_slack_event_task(request, event_photos.handle_message(event, settings, team))
+            _start_slack_event_task(request, _handle_shared_boost_message(event, settings, team))
             return _slack_event_response(request, work_pending=True)
-        await _complete_slack_event_receipt(request)
-        return JSONResponse(status_code=200, content={})
 
     if event_type == "message" and event.get("subtype") == "message_deleted":
         boost_channel_id = str(
@@ -3530,7 +3525,34 @@ async def _handle_chat_link_love(event: dict):
         channel_type=resolved.get("channel_type"),
     ):
         return None
+    if await event_photos.owns_thread(
+        settings, str(event.get("_slack_team_id") or ""), resolved["channel"], str(resolved.get("thread_ts") or "")
+    ):
+        return None
     return await handle_link_love_reply(resolved)
+
+
+async def _handle_shared_boost_message(event: dict, settings: Settings, team: str) -> None:
+    if await event_photos.handle_message(event, settings, team):
+        return
+    if not getattr(settings, "BOOST_LINK_LOVE_ENABLED", False):
+        return
+    channel = getattr(settings, "BOOST_LINK_LOVE_CHANNEL_ID", "")
+    if not channel:
+        from .slack_client import get_channel_id
+
+        channel = await asyncio.to_thread(get_channel_id, settings.BOOST_LINK_LOVE_CHANNEL_NAME)
+    if event["channel"] != channel or not event.get("ts"):
+        return
+    if event.get("thread_ts") and event["thread_ts"] != event["ts"]:
+        await handle_link_love_reply(event)
+    else:
+        await handle_boost_root_post(event, workspace_id=team)
+
+
+async def _handle_event_photo_reaction(event: dict, settings: Settings, team: str) -> None:
+    if not await event_photos.handle_approval(event, settings, team, client=_make_mlai_backend_client()):
+        await _handle_reaction_added(event)
 
 
 async def _handle_start_here_intro(event: dict):

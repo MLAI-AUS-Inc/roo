@@ -6,6 +6,10 @@ are labelled as such.
 
 ## 2026-12-05
 
+- Event photo reviews and startup boosts can run in the same Slack channel.
+  Tests cover routing each kind of post and keeping existing reaction approval
+  paths available. Public Roo deployment sets and verifies the channel IDs.
+
 - Verified Chat self-requests phrased as “award me” now enter the pending
   review flow. Public Roo also sends the requester a private receipt when
   the backend confirms a Chat-origin approval. Offline tests cover the
