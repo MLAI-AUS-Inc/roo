@@ -3347,6 +3347,9 @@ async def slack_events(
         if event_photos.is_member_message(event):
             _start_slack_event_task(request, _handle_shared_boost_message(event, settings, team))
             return _slack_event_response(request, work_pending=True)
+        if event_photos.is_app_photo_post(event):
+            await _complete_slack_event_receipt(request)
+            return JSONResponse(status_code=200, content={})
 
     if event_type == "message" and event.get("subtype") == "message_deleted":
         boost_channel_id = str(

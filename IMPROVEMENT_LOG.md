@@ -6,6 +6,9 @@ are labelled as such.
 
 ## 2026-12-05
 
+- App-attributed event photo claims in the shared boost channel exit before
+  the startup charge path. The signed Slack routing test covers this case.
+
 - Event photo reviews and startup boosts can run in the same Slack channel.
   Tests cover routing each kind of post and keeping existing reaction approval
   paths available. Public Roo deployment sets and verifies the channel IDs.

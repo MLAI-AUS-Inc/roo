@@ -373,6 +373,14 @@ def test_signed_ingress_routes_only_configured_human_messages(flow, monkeypatch)
             ]
         ):
             assert send({**flow.root, **extra}, event_id=f"EvIgnore{i}").status_code == 200
+        settings.BOOST_LINK_LOVE_ENABLED = True
+        settings.BOOST_LINK_LOVE_CHANNEL_ID = CHANNEL
+        app_claim = {
+            **flow.root,
+            "app_id": "ACHATGPT",
+            "text": f"{CAPTION} {URL}",
+        }
+        assert send(app_claim, event_id="EvAppClaim").status_code == 200
         assert not queued
         assert send(flow.root).status_code == 503
         asyncio.run(queued.pop())
