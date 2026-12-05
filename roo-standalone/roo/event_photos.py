@@ -118,6 +118,16 @@ def is_member_message(message: dict) -> bool:
     )
 
 
+def is_app_photo_post(message: dict) -> bool:
+    """Keep app-attributed photo claims out of the paid startup boost path."""
+    return bool(
+        message.get("app_id")
+        and message.get("subtype") in (None, "", "file_share")
+        and not link_love.is_thread_reply_event(message)
+        and _claimed_post(str(message.get("text") or ""))
+    )
+
+
 def in_channel(settings, team: str, channel: str) -> bool:
     return bool(
         team
