@@ -122,7 +122,7 @@ class Settings(BaseSettings):
     ROO_CONTEXTUAL_MODEL: Optional[str] = None
     ROO_IMPLICIT_ACTION_ALLOWLIST: str = (
         "respond_in_chat,mlai-points:balance,mlai-points:topup_points,"
-        "mlai-points:link_founder_account"
+        "mlai-points:link_founder_account,mlai-points:book_coworking"
     )
     
     # LLM Providers (at least one required)
@@ -149,6 +149,8 @@ class Settings(BaseSettings):
     # Additional report-only access in one exact public Roo Slack context.
     COWORKING_REPORT_SLACK_TEAM_ID: str = ""
     COWORKING_REPORT_SLACK_CHANNEL_ID: str = ""
+    # Local hour the space closes; a dateless self-booking after it books tomorrow.
+    COWORKING_CLOSING_HOUR: int = 17
 
     # Public/Admin trust boundary. Admin starts with no skills and no private
     # memory access until an explicit allowlist and scoped credential exist.

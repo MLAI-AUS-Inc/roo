@@ -2,7 +2,7 @@ from tests.roo.skill_test_support import patch_skill_dependency
 import asyncio
 import importlib
 import sys
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -2698,7 +2698,8 @@ async def test_book_coworking_still_succeeds_when_balance_refresh_times_out(tmp_
 
 
 @pytest.mark.asyncio
-async def test_book_coworking_defaults_missing_date_to_today(tmp_path, monkeypatch):
+@pytest.mark.parametrize("hour, expected", [(10, "2026-05-04"), (17, "2026-05-05")])
+async def test_book_coworking_defaults_missing_date_to_today(tmp_path, monkeypatch, hour, expected):
     store = coworking_intent_store(tmp_path / "intents.db")
 
     class FakeCoworkingClient:
@@ -2720,6 +2721,8 @@ async def test_book_coworking_defaults_missing_date_to_today(tmp_path, monkeypat
     client = FakeCoworkingClient()
     executor = SkillExecutor()
     monkeypatch.setattr("roo.utils.get_current_date", lambda: date(2026, 5, 4))
+    # Before 5 pm a dateless booking is today; from 5 pm it rolls to tomorrow.
+    monkeypatch.setattr("roo.utils.get_current_datetime", lambda: datetime(2026, 5, 4, hour, 0))
     patch_skill_dependency(monkeypatch, 'get_coworking_intent_store', lambda: store)
     patch_skill_dependency(monkeypatch, 'send_dm', lambda *args, **kwargs: {"ok": True})
 
@@ -2734,9 +2737,9 @@ async def test_book_coworking_defaults_missing_date_to_today(tmp_path, monkeypat
         skill=SimpleNamespace(name="mlai-points"),
     )
 
-    intent = store.get_by_key("coworking:U123:2026-05-04")
-    assert "Booked you in for **2026-05-04**" in result["message"]
-    assert client.book_args == ("U123", "2026-05-04", "C123")
+    intent = store.get_by_key(f"coworking:U123:{expected}")
+    assert f"Booked you in for **{expected}**" in result["message"]
+    assert client.book_args == ("U123", expected, "C123")
     assert client.balance_args == "U123"
     assert intent["requested_by_slack_id"] == "U123"
 
@@ -4494,6 +4497,7 @@ async def test_coworking_bridged_self_booking_ignores_model_extracted_names(tmp_
     client = FakeProfileCheckinCoworkingClient()
     executor = SkillExecutor()
     monkeypatch.setattr("roo.utils.get_current_date", lambda: date(2026, 11, 17))
+    monkeypatch.setattr("roo.utils.get_current_datetime", lambda: datetime(2026, 11, 17, 10, 0))
     patch_skill_dependency(monkeypatch, 'get_coworking_intent_store', lambda: store)
     monkeypatch.setattr(slack_client_module, "get_bot_user_id", lambda: "UROO")
 

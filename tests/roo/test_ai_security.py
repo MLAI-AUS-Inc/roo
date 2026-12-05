@@ -460,7 +460,7 @@ def test_deploy_workflow_requires_and_secretly_upserts_security_values():
     ) in workflow
     assert (
         'implicit_actions="respond_in_chat,mlai-points:balance,'
-        'mlai-points:topup_points"'
+        'mlai-points:topup_points,mlai-points:book_coworking"'
     ) in workflow
     assert 'if [ "$FOUNDER_ACCOUNT_LINK_ENABLED" = "true" ]; then' in workflow
     assert 'upsert_env "FOUNDER_ACCOUNT_LINK_ENABLED"' in workflow
