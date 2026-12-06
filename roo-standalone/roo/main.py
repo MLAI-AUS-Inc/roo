@@ -3347,7 +3347,7 @@ async def slack_events(
         if event_photos.is_member_message(event):
             _start_slack_event_task(request, _handle_shared_boost_message(event, settings, team))
             return _slack_event_response(request, work_pending=True)
-        if event_photos.is_app_photo_post(event):
+        if event.get("app_id") and event.get("subtype") in (None, "", "file_share") and not event.get("thread_ts"):
             await _complete_slack_event_receipt(request)
             return JSONResponse(status_code=200, content={})
 
@@ -3455,6 +3455,10 @@ async def slack_events(
                     return JSONResponse(status_code=200, content={})
                 if thread_ts and thread_ts != message_ts:
                     _start_slack_event_task(request, handle_link_love_reply(event))
+                elif boost_channel_id == getattr(settings, "EVENT_PHOTO_SLACK_CHANNEL_ID", ""):
+                    # Only the shared, workspace-bound member classifier can admit a paid root here.
+                    await _complete_slack_event_receipt(request)
+                    return JSONResponse(status_code=200, content={})
                 else:
                     _start_slack_event_task(
                         request,

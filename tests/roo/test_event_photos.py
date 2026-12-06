@@ -66,6 +66,11 @@ def flow(tmp_path, monkeypatch):
             )
         ),
     )
+    classifier = AsyncMock(side_effect=lambda caption, ts: (
+        "promotion" if "Please boost" in caption else
+        "mlai_recap" if "MLAI" in caption else "unclear"
+    ))
+    monkeypatch.setattr(photos.boost_intent, "classify", classifier)
     rewards = photos.rewards_for(settings)
 
     def reply(user, text, ts="1796000010.000002"):
@@ -112,6 +117,7 @@ def flow(tmp_path, monkeypatch):
         posted=posted,
         request=request,
         approve=approve,
+        classifier=classifier,
         backend=backend,
     )
 
@@ -142,20 +148,106 @@ def flow(tmp_path, monkeypatch):
         ("https://instagram.com/p/abc https://instagram.com/p/def", None),
     ],
 )
-def test_single_direct_social_post(url, post):
-    assert photos._photo_id(url) == post
+@pytest.mark.asyncio
+async def test_single_direct_social_post(url, post):
+    assert await photos._photo_id(url) == post
 
 
 @pytest.mark.parametrize(
     "caption", ["Photos from an MLAI event", "Recap from MLAI Health Hack 2026", "from MLAI"]
 )
 def test_plain_language_claim(caption):
-    assert photos._claimed_post(f"{caption} {URL}") == "instagram:abc123"
+    assert photos.is_recap_caption(f"{caption} {URL}")
+
+
+RECAP = (
+    "Hi team, new update, if you post a post-event recap for an MLAI event in this channel "
+    "it doesn’t cost points, and in fact you’ll get some more points instead. "
+    "Hacks of Kindness event yesterday went awesome, thanks to everybody that attended and hacked!"
+)
+SHORT_URL = "https://lnkd.in/p/example-code"
+LONG_URL = "https://www.linkedin.com/posts/member_community-update-1234567890123456789-Ab1c/"
+
+
+@pytest.fixture
+def linkedin_redirect(monkeypatch):
+    client_class = httpx.AsyncClient
+
+    def install(status, target):
+        def respond(request):
+            assert request.method == "HEAD"
+            assert str(request.url) == SHORT_URL
+            return httpx.Response(status, headers={"Location": target})
+
+        transport = httpx.MockTransport(respond)
+        monkeypatch.setattr(
+            photos.httpx, "AsyncClient", lambda **kwargs: client_class(transport=transport, **kwargs)
+        )
+
+    return install
+
+
+@pytest.mark.asyncio
+async def test_hacks_of_kindness_short_link_uses_one_reviewed_linkedin_identity(
+    flow, monkeypatch, linkedin_redirect
+):
+    linkedin_redirect(301, LONG_URL + "?utm_source=share")
+    flow.settings.BOOST_LINK_LOVE_ENABLED = True
+    flow.settings.BOOST_LINK_LOVE_CHANNEL_ID = CHANNEL
+    paid = AsyncMock()
+    monkeypatch.setattr(main, "handle_boost_root_post", paid)
+    flow.root["text"] = f"{RECAP} <{SHORT_URL}|lnkd.in/p/example-code>"
+    await main._handle_shared_boost_message(flow.root, flow.settings, TEAM)
+    flow.posted.assert_called_once_with(channel=CHANNEL, text=photos.REVIEW_PROMPT, thread_ts=ROOT_TS)
+    paid.assert_not_awaited()
+    assert not flow.rewards.awards.claim_due_awards(limit=10, owner="before")
+    await flow.reply("UOTHER", "liked")
+    await flow.approve()
+    awards = flow.rewards.awards.claim_due_awards(limit=10, owner="after")
+    assert {row["slack_user_id"] for row in awards} == {"UAUTHOR", "UOTHER"}
+    duplicate = {**flow.root, "ts": "1796000040.000001", "text": f"{RECAP} {LONG_URL}"}
+    await main._handle_shared_boost_message(duplicate, flow.settings, TEAM)
+    flow.posted.assert_called_once()
+    paid.assert_not_awaited()
+    assert await photos._photo_id(f"{LONG_URL} {SHORT_URL}") == "linkedin:1234567890123456789"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target", ["https://example.com/post", "https://linkedin.com/in/member"])
+async def test_unrecognised_recap_destination_never_falls_through_to_paid_boost(
+    flow, monkeypatch, linkedin_redirect, target
+):
+    linkedin_redirect(302, target)
+    flow.settings.BOOST_LINK_LOVE_ENABLED = True
+    flow.settings.BOOST_LINK_LOVE_CHANNEL_ID = CHANNEL
+    paid = AsyncMock()
+    monkeypatch.setattr(main, "handle_boost_root_post", paid)
+    for url in (SHORT_URL, target, f"{URL} https://x.com/example/status/123"):
+        flow.root["text"] = f"{RECAP} {url}"
+        await main._handle_shared_boost_message(flow.root, flow.settings, TEAM)
+    paid.assert_not_awaited()
+    flow.posted.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_linkedin_short_link_outage_retries_without_admitting_a_paid_post(
+    flow, monkeypatch, linkedin_redirect
+):
+    linkedin_redirect(503, "")
+    flow.settings.BOOST_LINK_LOVE_ENABLED = True
+    flow.settings.BOOST_LINK_LOVE_CHANNEL_ID = CHANNEL
+    paid = AsyncMock()
+    monkeypatch.setattr(main, "handle_boost_root_post", paid)
+    flow.root["text"] = f"{RECAP} {SHORT_URL}"
+    with pytest.raises(httpx.HTTPStatusError):
+        await main._handle_shared_boost_message(flow.root, flow.settings, TEAM)
+    paid.assert_not_awaited()
+    flow.posted.assert_not_called()
 
 
 @pytest.mark.asyncio
 async def test_admin_approval_releases_early_engagement_and_survives_restart(flow):
-    await photos.handle_message(flow.root, flow.settings, TEAM)
+    await photos.handle_message({**flow.root, "ts": "1795900000.000001"}, flow.settings, TEAM)
     flow.posted.assert_not_called()
     await flow.request()
     flow.posted.assert_called_once_with(
@@ -233,14 +325,13 @@ async def test_duplicate_canonical_url_and_concurrent_approvals(flow, monkeypatc
 
 @pytest.mark.asyncio
 async def test_bare_unsupported_or_replaced_link_does_not_earn(flow):
-    for text in [
+    for index, text in enumerate([
         URL,
         f"Love this post {URL}",
         "Photos from MLAI event https://linkedin.com/in/jane",
         "<https://www.instagram.com/p/abc123|MLAI event photo>",
-    ]:
-        flow.root["text"] = text
-        await photos.handle_message(flow.root, flow.settings, TEAM)
+    ]):
+        await photos.handle_message({**flow.root, "text": text, "ts": f"179590000{index}.000001"}, flow.settings, TEAM)
     flow.posted.assert_not_called()
     await flow.request()
     flow.root.update(edited={"user": "UAUTHOR"}, text=f"{CAPTION} https://x.com/jane/status/123")
@@ -423,16 +514,16 @@ async def test_shared_channel_keeps_startup_posts_and_reactions_on_existing_rout
     monkeypatch.setattr(main, "_handle_reaction_added", startup_reaction)
     monkeypatch.setattr(main, "_make_mlai_backend_client", lambda: flow.backend)
 
-    flow.root["text"] = f"MLAI is hosting a meetup next week. Please boost the announcement. {URL}"
-    await main._handle_shared_boost_message(flow.root, flow.settings, TEAM)
-    startup_post.assert_awaited_once_with(flow.root, workspace_id=TEAM)
+    promo = {**flow.root, "ts": "1795900000.000001", "text": f"MLAI is hosting a meetup next week. Please boost the announcement. {URL}"}
+    await main._handle_shared_boost_message(promo, flow.settings, TEAM)
+    startup_post.assert_awaited_once_with(promo, workspace_id=TEAM)
     await main._handle_shared_boost_message(
         {
             **flow.root,
             "user": "UOTHER",
             "text": "Liked",
             "ts": "1796000010.000002",
-            "thread_ts": ROOT_TS,
+            "thread_ts": promo["ts"],
         },
         flow.settings,
         TEAM,
@@ -496,3 +587,46 @@ def test_engagement_classifier_requires_json_true():
     assert not link_love.parse_link_love_classification(
         '{"engaged":"false","confidence":1}'
     ).engaged
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("decision", "caption", "reviews", "charges"), [
+    ("mlai_recap", "Hacks of Kindness yesterday was great", 1, 0),
+    ("other_event", "Some pictures from another community's expo", 0, 0),
+    ("unclear", "What do you reckon?", 0, 0),
+    ("promotion", "Please share our new startup launch", 0, 1),
+    ("promotion", RECAP, 0, 0),
+])
+async def test_shared_channel_only_admits_a_clear_promotion(flow, monkeypatch, decision, caption, reviews, charges):
+    flow.settings.BOOST_LINK_LOVE_ENABLED = True
+    flow.settings.BOOST_LINK_LOVE_CHANNEL_ID = CHANNEL
+    paid = AsyncMock()
+    monkeypatch.setattr(main, "handle_boost_root_post", paid)
+    flow.classifier.side_effect = None
+    flow.classifier.return_value = decision
+    flow.root["text"] = f"{caption} {URL}"
+    await main._handle_shared_boost_message(flow.root, flow.settings, TEAM)
+    assert flow.posted.call_count == reviews
+    assert paid.await_count == charges
+    await flow.reply("UOTHER", "Liked")
+    await flow.approve()
+    flow.classifier.assert_awaited_once()
+    if reviews:
+        assert len(flow.rewards.awards.claim_due_awards(limit=4, owner="reviewed")) == 2
+
+
+@pytest.mark.asyncio
+async def test_model_failure_and_bare_links_cannot_authorize_a_debit(flow, monkeypatch):
+    flow.settings.BOOST_LINK_LOVE_ENABLED = True
+    flow.settings.BOOST_LINK_LOVE_CHANNEL_ID = CHANNEL
+    paid = AsyncMock()
+    monkeypatch.setattr(main, "handle_boost_root_post", paid)
+    await main._handle_shared_boost_message(flow.root, flow.settings, TEAM)
+    flow.classifier.assert_not_awaited()
+    flow.classifier.side_effect = TimeoutError()
+    with pytest.raises(TimeoutError):
+        await main._handle_shared_boost_message(
+            {**flow.root, "ts": "1796000020.000001", "text": f"Please promote my app {URL}"},
+            flow.settings, TEAM
+        )
+    paid.assert_not_awaited()

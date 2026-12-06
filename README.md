@@ -407,14 +407,30 @@ The engagement window uses `BOOST_LINK_LOVE_MAX_ROOT_AGE_DAYS` (7 days by
 default). Roo announces awards in the thread after the points service confirms
 them.
 
-The channel can also host the existing startup boost program. Roo sends event
-photo claims to admin review and uses the existing boost flow for regular posts.
+Roo classifies a member’s top-level post using GPT-6 Luna, their Slack caption,
+and event titles and dates from [MLAI’s public Luma calendar](https://luma.com/mlai_au).
+It reads up to 40 events that ended in the past 60 days and caches the calendar for
+10 minutes. An explicit claim about an MLAI event or a match to an MLAI-hosted or
+branded event can go to admin review. Posts seeking promotion for the member's
+startup or social content enter the paid boost flow. Other event recaps, bare
+links, unclear intent and failed lookups cannot authorize a charge. A saved
+decision keeps Slack retries, admin approvals and thread replies on the same route.
+
+LinkedIn’s `lnkd.in/p/…` share links and full post links identify the same post
+for the reward. Roo reads only the short link’s redirect. It does not fetch the
+contents of social posts or request access to private accounts.
 
 To enable this on Public Roo, invite Roo to the public channel and set
 `EVENT_PHOTO_SLACK_TEAM_ID` and `EVENT_PHOTO_SLACK_CHANNEL_ID` together. In
 production, set them as repository variables and deploy Public Roo. Both
 settings default to empty. Keep `EVENT_PHOTO_DATA_DIR` on the persistent Roo data
-volume so reviews and queued awards survive restarts.
+volume so reviews, routing decisions and queued awards survive restarts.
+
+The **Check boost routing** workflow inspects a specific member's root post on
+the deployed classifier and checks three comparison cases. Its separate
+`request-review` mode can submit that post to the normal admin review after
+an operator verifies that any previous charge has been reversed. A Points
+Admin must still approve the review in Slack.
 
 ## Scheduled jobs
 
