@@ -26,8 +26,23 @@ async def check(root_ts: str, submit: bool):
         if not receipt or not receipt.get("review_ts"):
             raise RuntimeError("No event-recap review was created")
         print("Confirmed event-recap review", receipt["review_ts"])
+        print("Pending engagement confirmations:", len(receipt["pending"]))
     else:
-        print("Observed post:", await event_photos.classify_root(root["text"], root_ts))
+        saved = event_photos.rewards_for(settings).routes.read(root_ts.replace(".", "_"))
+        print("Stored route:", saved.get("kind") if saved else "none")
+        verdict = await event_photos.classify_root(root["text"], root_ts)
+        print("Caption:", verdict)
+        if verdict in event_photos.PREVIEW_ELIGIBLE_ROUTES:
+            preview = await event_photos.linked_preview(root)
+            if preview:
+                _, excerpt = preview
+                preview_verdict = await event_photos.boost_intent.classify(
+                    event_photos.caption_text(root["text"]), root_ts, preview=excerpt
+                )
+                if preview_verdict == "mlai_recap":
+                    verdict = preview_verdict
+                print("Matched Slack preview: yes")
+        print("Observed post:", verdict)
         cases = [
             ("Please promote my startup's new product launch! https://example.org/post", "promotion"),
             ("Here's my recap of an unrelated local tennis club match. https://example.org/post", "other_event"),

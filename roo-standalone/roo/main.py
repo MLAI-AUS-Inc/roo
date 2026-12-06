@@ -3372,6 +3372,10 @@ async def slack_events(
         boost_channel_id = str(
             getattr(settings, "BOOST_LINK_LOVE_CHANNEL_ID", "") or ""
         )
+        if (event_photos.in_channel(settings, team, event.get("channel"))
+                and isinstance(event.get("message"), dict) and event["message"].get("attachments")):
+            _start_slack_event_task(request, _handle_shared_boost_edit(event, settings, team))
+            return _slack_event_response(request, work_pending=True)
         if (
             getattr(settings, "BOOST_POST_MODERATION_ENABLED", False)
             and boost_channel_id
@@ -3555,6 +3559,13 @@ async def _handle_shared_boost_message(event: dict, settings: Settings, team: st
         await handle_link_love_reply(event)
     else:
         await handle_boost_root_post(event, workspace_id=team)
+
+
+async def _handle_shared_boost_edit(event: dict, settings: Settings, team: str) -> None:
+    if (getattr(settings, "BOOST_POST_MODERATION_ENABLED", False)
+            and event["channel"] == getattr(settings, "BOOST_LINK_LOVE_CHANNEL_ID", "")):
+        await handle_boost_root_edit(event)
+    await event_photos.handle_preview_change(event, settings, team)
 
 
 async def _handle_event_photo_reaction(event: dict, settings: Settings, team: str) -> None:

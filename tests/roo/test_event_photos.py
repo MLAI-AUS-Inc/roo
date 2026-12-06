@@ -46,6 +46,7 @@ def settings_for(tmp_path, **kwargs):
 
 @pytest.fixture
 def flow(tmp_path, monkeypatch):
+    monkeypatch.setattr(photos, "PREVIEW_GRACE_SECONDS", 0)
     settings = settings_for(tmp_path)
     root = {"type": "message", "channel": CHANNEL, "user": "UAUTHOR", "ts": ROOT_TS, "text": URL}
     posted = Mock(
@@ -425,6 +426,8 @@ def test_signed_ingress_routes_only_configured_human_messages(flow, monkeypatch)
     monkeypatch.setattr(main, "get_settings", lambda: settings)
     queued = []
     monkeypatch.setattr(main, "start_slack_action", queued.append)
+    changed = AsyncMock()
+    monkeypatch.setattr(photos, "handle_preview_change", changed)
     handler = AsyncMock(return_value=True)
     monkeypatch.setattr(photos, "handle_message", handler)
     client = TestClient(main.app)
@@ -473,6 +476,13 @@ def test_signed_ingress_routes_only_configured_human_messages(flow, monkeypatch)
         }
         assert send(app_claim, event_id="EvAppClaim").status_code == 200
         assert not queued
+        change = {"type": "message", "subtype": "message_changed", "channel": CHANNEL,
+                  "message": {**flow.root, "attachments": [{"text": "social preview"}]}}
+        assert send(change, event_id="EvPreview", valid=False).status_code == 403
+        assert send(change, event_id="EvPreview").status_code == 503
+        asyncio.run(queued.pop())
+        changed.assert_awaited_once_with(change, settings, TEAM)
+        assert send(change, event_id="EvPreview").status_code == 200 and not queued
         assert send(flow.root).status_code == 503
         asyncio.run(queued.pop())
         handler.assert_awaited_once_with(flow.root, settings, TEAM)
@@ -630,3 +640,111 @@ async def test_model_failure_and_bare_links_cannot_authorize_a_debit(flow, monke
             flow.settings, TEAM
         )
     paid.assert_not_awaited()
+
+
+PREVIEW_TEXT = "Yesterday we took part in our first hackathon in Sydney, organized by MLAI."
+PREVIEW_CAPTION = "Hi! So happy for that experience"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("arrival", ["initial", "readback", "changed", "legacy"])
+async def test_short_caption_and_bound_preview_request_one_review(flow, monkeypatch, linkedin_redirect, arrival):
+    linkedin_redirect(301, LONG_URL)
+    flow.settings.BOOST_LINK_LOVE_ENABLED = True
+    flow.settings.BOOST_LINK_LOVE_CHANNEL_ID = CHANNEL
+    paid = AsyncMock()
+    monkeypatch.setattr(main, "handle_boost_root_post", paid)
+    flow.classifier.side_effect = lambda caption, ts, *, preview="": (
+        "mlai_recap" if PREVIEW_TEXT in preview else "unclear"
+    )
+    flow.root["text"] = f"Hi! <{SHORT_URL}|{SHORT_URL}> So happy for that experience"
+    card = {"title": "Member | LinkedIn", "original_url": SHORT_URL,
+            "from_url": SHORT_URL, "title_link": SHORT_URL, "text": PREVIEW_TEXT}
+    current = {**flow.root, "attachments": [card]}
+    root_key = ROOT_TS.replace(".", "_")
+    early = {"user": "USAM", "thread_ts": ROOT_TS, "ts": "1796000002.000001",
+             "text": "liked, commented and reposted"}
+    history = photos.slack_client.ThreadMessages([flow.root, early, early,
+        {**early, "user": "UBOT", "app_id": "AAPP"}, {**early, "user": "UAUTHOR"}])
+    read_history = Mock(return_value=history)
+    monkeypatch.setattr(photos.slack_client, "get_thread_messages", read_history)
+    if arrival == "legacy":
+        # Prior releases stored only the caption hash for an unclear post.
+        flow.rewards.save_route(root_key, {"kind": "unclear", "caption": photos._caption_digest(flow.root["text"])})
+    if arrival == "readback":
+        monkeypatch.setattr(photos.slack_client, "get_message", lambda *a, **k: current)
+    if arrival == "changed":
+        await main._handle_shared_boost_message(flow.root, flow.settings, TEAM)
+        assert flow.rewards.routes.read(root_key)["kind"] == "unclear"
+        flow.posted.assert_not_called()
+        change = {"subtype": "message_changed", "channel": CHANNEL, "message": current}
+        await asyncio.gather(*(photos.handle_preview_change(change, flow.settings, TEAM) for _ in range(2)))
+    else:
+        await main._handle_shared_boost_message(
+            flow.root if arrival == "readback" else current, flow.settings, TEAM
+        )
+    await main._handle_shared_boost_message(current, flow.settings, TEAM)
+    paid.assert_not_awaited()
+    flow.posted.assert_called_once_with(channel=CHANNEL, text=photos.REVIEW_PROMPT, thread_ts=ROOT_TS)
+    thread = flow.rewards.threads.read(root_key)
+    assert thread["early_replies_checked"] and thread["pending"] == {"USAM": early["ts"]}
+    assert not flow.rewards.awards.claim_due_awards(limit=4, owner="before")
+    await flow.approve()
+    await flow.approve()
+    assert {a["slack_user_id"] for a in flow.rewards.awards.claim_due_awards(limit=4, owner="after")} == {"UAUTHOR", "USAM"}
+
+
+@pytest.mark.asyncio
+async def test_preview_source_must_match_one_social_post():
+    for url in ("https://example.net/blog", "https://instagram.com/p/different", ""):
+        root = {"text": f"{URL} https://example.net/blog", "attachments": [
+            {"original_url": url, "text": PREVIEW_TEXT}
+        ]}
+        assert not await photos.linked_preview(root)
+    matched = {"original_url": URL, "text": PREVIEW_TEXT}
+    assert not await photos.linked_preview({"text": f"{URL} https://x.com/member/status/22", "attachments": [matched]})
+    assert not await photos.linked_preview({"text": URL, "attachments": [{**matched, "is_msg_unfurl": True}]})
+
+
+@pytest.mark.asyncio
+async def test_updated_link_cannot_take_over_an_unclear_root(flow, monkeypatch):
+    flow.root["text"] = f"{PREVIEW_CAPTION} {URL}"
+    await photos.handle_message(flow.root, flow.settings, TEAM)
+    verified = "https://x.com/member/status/1234"
+    altered = {**flow.root, "text": f"{PREVIEW_CAPTION} {verified}",
+               "attachments": [{"from_url": verified, "text": PREVIEW_TEXT}]}
+    await photos.handle_preview_change({"message": altered, "channel": CHANNEL}, flow.settings, TEAM)
+    flow.classifier.assert_awaited_once()
+    flow.posted.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_preview_can_never_start_a_paid_admission(flow, monkeypatch):
+    flow.settings.BOOST_LINK_LOVE_ENABLED = True
+    flow.settings.BOOST_LINK_LOVE_CHANNEL_ID = CHANNEL
+    paid = AsyncMock()
+    monkeypatch.setattr(main, "handle_boost_root_post", paid)
+    root = {**flow.root, "text": URL, "attachments": [{"original_url": URL, "text": "Promote my app."}]}
+    # A link-only root skips the paid classifier. Even an invalid preview verdict stays free.
+    flow.classifier.side_effect = ["promotion"]
+    await main._handle_shared_boost_message(root, flow.settings, TEAM)
+    await main._handle_shared_boost_message(root, flow.settings, TEAM)
+    assert flow.classifier.await_count == 1
+    paid.assert_not_awaited()
+    flow.posted.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_incomplete_early_history_retries_existing_review(flow, monkeypatch):
+    flow.root.update(text=f"Our hackathon photos {URL}",
+                     attachments=[{"title_link": URL, "text": PREVIEW_TEXT}])
+    flow.classifier.side_effect = ["other_event", "mlai_recap"]
+    history = Mock(side_effect=[photos.slack_client.ThreadMessages(complete=False),
+                                photos.slack_client.ThreadMessages()])
+    monkeypatch.setattr(photos.slack_client, "get_thread_messages", history)
+    with pytest.raises(RuntimeError, match="pre-review thread history"):
+        await photos.handle_message(flow.root, flow.settings, TEAM)
+    await photos.handle_preview_change({"message": flow.root, "channel": CHANNEL}, flow.settings, TEAM)
+    assert flow.rewards.threads.read(ROOT_TS.replace(".", "_"))["early_replies_checked"]
+    flow.posted.assert_called_once()
+    assert flow.classifier.await_count == 2

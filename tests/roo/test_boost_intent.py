@@ -58,3 +58,20 @@ async def test_validate_model_decisions_against_caption_and_calendar(monkeypatch
     assert await intent.classify(caption, "1796526565.850339") == expected
     assert chat.await_args.kwargs["model"] == "gpt-6-luna"
     assert chat.await_args.kwargs["max_retries"] == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("kind", "preview", "quote", "expected"), [
+    ("mlai_recap", "Our first hackathon, organized by MLAI.", "organized by MLAI", "mlai_recap"),
+    ("mlai_recap", "Loved Hacks of Kindness!", "Loved Hacks of Kindness", "mlai_recap"),
+    ("mlai_recap", "Loved yesterday’s hackathon!", "yesterday’s hackathon", "unclear"),
+    ("mlai_recap", "Please buy our app", "MLAI hosted it", "unclear"),
+    ("promotion", "Please promote our app", "Please promote our app", "unclear"),
+])
+async def test_preview_is_evidence_only_for_a_grounded_recap(monkeypatch, kind, preview, quote, expected):
+    import json
+    monkeypatch.setattr(intent, "recent_events", AsyncMock(return_value=[{"title":"Hacks of Kindness","mlai_host":True}]))
+    chat = AsyncMock(return_value=SimpleNamespace(content=json.dumps({"kind":kind,"event":0,"quote":quote})))
+    monkeypatch.setattr(intent, "_client", lambda: SimpleNamespace(chat=chat))
+    assert await intent.classify("Hi! So happy for that experience", "1796537621.882199", preview=preview) == expected
+    assert json.loads(chat.await_args.args[0][1]["content"])["linked_post_preview"] == preview
