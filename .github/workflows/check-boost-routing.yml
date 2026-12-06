@@ -1,0 +1,46 @@
+name: Check boost routing
+
+on:
+  workflow_dispatch:
+    inputs:
+      root_ts:
+        description: Member's root message timestamp in the configured event-photo channel
+        required: true
+        type: string
+      mode:
+        description: Request review only after verifying any earlier charge has been reversed
+        type: choice
+        options:
+          - inspect
+          - request-review
+
+permissions: {}
+
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate requested operation
+        env:
+          ROOT_TS: ${{ inputs.root_ts }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          [[ "$ROOT_TS" =~ ^[0-9]{10}\.[0-9]{6}$ ]]
+          [[ "$MODE" == inspect || "$MODE" == request-review ]]
+      - name: Run on deployed Public Roo
+        uses: appleboy/ssh-action@v1.0.3
+        env:
+          ROOT_TS: ${{ inputs.root_ts }}
+          MODE: ${{ inputs.mode }}
+        with:
+          host: ${{ secrets.DO_HOST }}
+          username: ${{ secrets.DO_USERNAME }}
+          key: ${{ secrets.DO_SSH_KEY }}
+          envs: ROOT_TS,MODE
+          script: |
+            set -eu
+            cd /root/roo/roo-standalone
+            set -- "$ROOT_TS"
+            if [ "$MODE" = request-review ]; then set -- "$@" --request-review; fi
+            docker compose --env-file .env -f ../infra/docker-compose.yml exec -T roo python -m ops.check_boost_routing "$@"

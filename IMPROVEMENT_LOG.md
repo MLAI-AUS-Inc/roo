@@ -4,6 +4,14 @@ A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
 
+## 2026-12-06
+
+- Routed shared-channel posts through GPT-6 Luna with recent public MLAI Luma
+  listings. Stored the classification per Slack root, resolved LinkedIn share
+  URLs to one reward identity, and kept ambiguous decisions outside billing.
+  Offline regressions cover named MLAI recaps, third-party events, promotions,
+  model and calendar responses, duplicates, and the Hacks of Kindness short link.
+
 ## 2026-12-05
 
 - App-attributed event photo claims in the shared boost channel exit before

@@ -10,7 +10,9 @@ from html import unescape
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import link_love, slack_client
+import httpx
+
+from . import boost_intent, link_love, slack_client
 from .clients.mlai_backend import FULL_POINTS_ADMIN_ROLES
 from .payment_reminders import ReceiptStore
 from .points_request_approval import APPROVAL_REACTION_NAMES
@@ -34,6 +36,9 @@ _PHOTO_OR_ATTENDANCE = re.compile(
 _FROM_MLAI = re.compile(r"\b(?:at|from) (?:the )?MLAI\b", re.IGNORECASE)
 # Match the actual destination of Slack links, skipping any user-supplied display label.
 _LINK = re.compile(r"<([^<>|\s]+)(?:\|[^<>]*)?>|(?<![\w/])https?://[^\s<>|]+", re.IGNORECASE)
+_LINKEDIN_SHORT_POST = re.compile(
+    r"https?://lnkd\.in/p/([a-zA-Z0-9_-]{1,80})/?(?:[?#][^\s]*)?", re.IGNORECASE | re.ASCII
+)
 _SLACK_USER = re.compile(r"[UW][A-Z0-9]+")
 _SLACK_TS = re.compile(r"[0-9]{10,}\.[0-9]+")
 
@@ -54,8 +59,10 @@ def social_post_id(url: str) -> str | None:
         return None
     path = parts.path.rstrip("/")
     if host == "linkedin.com":
-        match = re.fullmatch(r"/feed/update/urn:li:activity:([0-9]+)", path) or re.fullmatch(
-            r"/posts/[^/]*activity-([0-9]+)(?:-[\w-]+)?", path
+        match = (
+            re.fullmatch(r"/feed/update/urn:li:activity:([0-9]+)", path)
+            or re.fullmatch(r"/posts/[^/]*activity-([0-9]+)(?:-[\w-]+)?", path)
+            or re.fullmatch(r"/posts/[^/]+-([0-9]{18,19})-[\w]+", path)
         )
         return f"linkedin:{match[1]}" if match else None
     if host == "instagram.com":
@@ -92,21 +99,45 @@ def social_post_id(url: str) -> str | None:
     return None
 
 
-def _photo_id(text: str) -> str | None:
-    posts = {
-        post for match in _LINK.finditer(text) if (post := social_post_id(match[1] or match[0]))
-    }
+async def _resolve_linkedin_post(code: str) -> str | None:
+    # Ask only LinkedIn's fixed short-link host. Inspect the redirect without visiting it.
+    async with httpx.AsyncClient(timeout=4, follow_redirects=False) as client:
+        response = await client.head(f"https://lnkd.in/p/{code}")
+    if response.status_code == 429 or response.is_server_error:
+        response.raise_for_status()
+    if response.status_code not in {301, 302, 303, 307, 308}:
+        return None
+    post = social_post_id(response.headers.get("location", ""))
+    return post if post and post.startswith("linkedin:") else None
+
+
+async def _photo_id(text: str) -> str | None:
+    posts: set[str] = set()
+    short_codes: set[str] = set()
+    for match in _LINK.finditer(text):
+        url = (match[1] or match[0]).rstrip(".,!?)")
+        if short := _LINKEDIN_SHORT_POST.fullmatch(url):
+            short_codes.add(short[1])
+        elif post := social_post_id(url):
+            posts.add(post)
+    if len(short_codes) > 1 or len(posts) > 1:
+        return None
+    if short_codes:
+        linked_post = await _resolve_linkedin_post(short_codes.pop())
+        if not linked_post:
+            return None
+        posts.add(linked_post)
     return posts.pop() if len(posts) == 1 else None
 
 
-def _claimed_post(text: str) -> str | None:
+def is_recap_caption(text: str) -> bool:
     caption = _LINK.sub("", text)
-    if _MLAI.search(caption) and (
-        _FROM_MLAI.search(caption)
-        or (_EVENT_CONTEXT.search(caption) and _PHOTO_OR_ATTENDANCE.search(caption))
-    ):
-        return _photo_id(text)
-    return None
+    return bool(
+        _MLAI.search(caption) and (
+            _FROM_MLAI.search(caption)
+            or (_EVENT_CONTEXT.search(caption) and _PHOTO_OR_ATTENDANCE.search(caption))
+        )
+    )
 
 
 def is_member_message(message: dict) -> bool:
@@ -115,16 +146,6 @@ def is_member_message(message: dict) -> bool:
         and not message.get("bot_id")
         and not message.get("app_id")
         and message.get("subtype") in (None, "", "file_share")
-    )
-
-
-def is_app_photo_post(message: dict) -> bool:
-    """Keep app-attributed photo claims out of the paid startup boost path."""
-    return bool(
-        message.get("app_id")
-        and message.get("subtype") in (None, "", "file_share")
-        and not link_love.is_thread_reply_event(message)
-        and _claimed_post(str(message.get("text") or ""))
     )
 
 
@@ -155,10 +176,19 @@ class EventPhotoRewards:
     """Persist review bindings and release eligible credits after a verified tick."""
 
     def __init__(self, directory: Path):
+        self.routes = ReceiptStore(directory / "routes")
         self.threads = ReceiptStore(directory / "threads")
         self.posts = ReceiptStore(directory / "posts")
         self.reviews = ReceiptStore(directory / "reviews")
         self.awards = link_love.LinkLoveAwardStore(directory / "awards.db")
+
+    def save_route(self, key: str, route: dict) -> dict:
+        # Concurrent Slack deliveries must agree before either can touch the points service.
+        with self.routes.locked(key, blocking=True):
+            if existing := self.routes.read(key):
+                return existing
+            self.routes.write(key, route)
+            return route
 
     def request_review(self, channel: str, root: dict, post: str) -> None:
         root_ts = root["ts"]
@@ -314,8 +344,41 @@ async def reward_loop(settings):
 async def owns_thread(settings, team: str, channel: str, root_ts: str) -> bool:
     if not in_channel(settings, team, channel) or not _SLACK_TS.fullmatch(root_ts):
         return False
-    receipt = await asyncio.to_thread(rewards_for(settings).threads.read, root_ts.replace(".", "_"))
-    return receipt is not None
+    rewards = rewards_for(settings)
+    key = root_ts.replace(".", "_")
+    route = await asyncio.to_thread(rewards.routes.read, key)
+    if route:
+        return route["kind"] != "promotion"
+    return await asyncio.to_thread(rewards.threads.read, key) is not None
+
+
+def _caption(text: str) -> str:
+    return _LINK.sub("", text).strip()
+
+
+def _caption_digest(text: str) -> str:
+    return hashlib.sha256(_caption(text).encode()).hexdigest()
+
+
+async def classify_root(text: str, root_ts: str) -> str:
+    caption = _caption(text)
+    if not caption or not any(
+        (match[1] or match[0]).lower().startswith(("http://", "https://"))
+        for match in _LINK.finditer(text)
+    ):
+        return "unclear"
+    kind = await boost_intent.classify(caption, root_ts)
+    # A probable event claim can be held, but never send it to automatic billing.
+    if kind == "promotion" and is_recap_caption(text):
+        return "unclear"
+    return kind
+
+
+def _reviewed_caption(route: dict | None, text: str) -> bool:
+    if route is None:
+        # Pre-classifier reviews used a caption rule and still revalidate their linked post.
+        return is_recap_caption(text)
+    return route["kind"] == "mlai_recap" and route["caption"] == _caption_digest(text)
 
 
 async def handle_message(event: dict, settings, team: str) -> bool:
@@ -329,24 +392,40 @@ async def handle_message(event: dict, settings, team: str) -> bool:
         return False
     rewards = rewards_for(settings)
     text = str(event.get("text") or "")
+    key = root_ts.replace(".", "_")
+    route = await asyncio.to_thread(rewards.routes.read, key)
+    thread = await asyncio.to_thread(rewards.threads.read, key)
     if ts == root_ts:
-        if not (post := _claimed_post(text)):
-            return await owns_thread(settings, team, channel, root_ts)
-        await asyncio.to_thread(rewards.request_review, channel, event, post)
+        if thread:
+            # Also repairs the review binding after a partial Slack delivery.
+            if _reviewed_caption(route, text) and (post := await _photo_id(text)):
+                await asyncio.to_thread(rewards.request_review, channel, event, post)
+            return True
+        if not route:
+            kind = await classify_root(text, root_ts)
+            route = await asyncio.to_thread(rewards.save_route, key, {
+                "kind": kind, "caption": _caption_digest(text),
+            })
+        if route["caption"] != _caption_digest(text):
+            return True
+        if route["kind"] == "promotion":
+            return False
+        if route["kind"] == "mlai_recap" and (post := await _photo_id(text)):
+            await asyncio.to_thread(rewards.request_review, channel, event, post)
         return True
 
-    owned = await owns_thread(settings, team, channel, root_ts)
+    if not thread:
+        return bool(route and route["kind"] != "promotion")
     root = await asyncio.to_thread(slack_client.get_message, channel, root_ts, raise_on_error=True)
     if not root or root.get("ts") != root_ts or not is_member_message(root):
-        return owned
+        return True
     root_text = str(root.get("text") or "")
-    post = _claimed_post(root_text)
-    if not post:
-        return owned
-    if not owned or root["user"] == event["user"]:
+    if not _reviewed_caption(route, root_text) or root["user"] == event["user"]:
         return True
     # Use the signed reply time so delayed delivery preserves the original window.
     if link_love.is_link_love_root_expired(root_ts, now=float(ts)):
+        return True
+    if not (post := await _photo_id(root_text)):
         return True
     shorthand = text.strip().casefold().rstrip(".!")
     if not shorthand:
@@ -383,6 +462,8 @@ async def handle_approval(event: dict, settings, team: str, *, client) -> bool:
     root = await asyncio.to_thread(slack_client.get_message, channel, root_ts, raise_on_error=True)
     if not root or root.get("ts") != root_ts or not is_member_message(root):
         return True
-    if post := _claimed_post(str(root.get("text") or "")):
+    text = str(root.get("text") or "")
+    route = await asyncio.to_thread(rewards.routes.read, root_ts.replace(".", "_"))
+    if _reviewed_caption(route, text) and (post := await _photo_id(text)):
         await asyncio.to_thread(rewards.approve, channel, root, post, review_ts, reviewer)
     return True
