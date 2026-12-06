@@ -18,6 +18,8 @@ from .payment_reminders import ReceiptStore
 from .points_request_approval import APPROVAL_REACTION_NAMES
 
 PHOTO_POINTS = 6
+PREVIEW_GRACE_SECONDS = 3
+PREVIEW_ELIGIBLE_ROUTES = {"unclear", "other_event"}
 REVIEW_PROMPT = (
     "Pending Points Admin approval for an MLAI event photo. "
     "A Points Admin can react :white_check_mark: to this message to approve "
@@ -38,6 +40,10 @@ _FROM_MLAI = re.compile(r"\b(?:at|from) (?:the )?MLAI\b", re.IGNORECASE)
 _LINK = re.compile(r"<([^<>|\s]+)(?:\|[^<>]*)?>|(?<![\w/])https?://[^\s<>|]+", re.IGNORECASE)
 _LINKEDIN_SHORT_POST = re.compile(
     r"https?://lnkd\.in/p/([a-zA-Z0-9_-]{1,80})/?(?:[?#][^\s]*)?", re.IGNORECASE | re.ASCII
+)
+_ENGAGEMENT_ACTION = r"(?:liked|commented|shared|reposted)"
+_ENGAGEMENT_CONFIRMATION = re.compile(
+    rf"{_ENGAGEMENT_ACTION}(?:(?:,\s*(?:and\s+)?|\s+and\s+){_ENGAGEMENT_ACTION})*"
 )
 _SLACK_USER = re.compile(r"[UW][A-Z0-9]+")
 _SLACK_TS = re.compile(r"[0-9]{10,}\.[0-9]+")
@@ -111,11 +117,14 @@ async def _resolve_linkedin_post(code: str) -> str | None:
     return post if post and post.startswith("linkedin:") else None
 
 
+def _links(text: str) -> list[str]:
+    return [(match[1] or match[0]).rstrip(".,!?)") for match in _LINK.finditer(text)]
+
+
 async def _photo_id(text: str) -> str | None:
     posts: set[str] = set()
     short_codes: set[str] = set()
-    for match in _LINK.finditer(text):
-        url = (match[1] or match[0]).rstrip(".,!?)")
+    for url in _links(text):
         if short := _LINKEDIN_SHORT_POST.fullmatch(url):
             short_codes.add(short[1])
         elif post := social_post_id(url):
@@ -190,6 +199,18 @@ class EventPhotoRewards:
             self.routes.write(key, route)
             return route
 
+    def save_preview_decision(
+        self, key: str, prior: dict, evidence: str, reviewed_post: str | None, root_digest: str
+    ) -> dict:
+        with self.routes.locked(key, blocking=True):
+            route = self.routes.read(key)
+            if route["kind"] in PREVIEW_ELIGIBLE_ROUTES and route["caption"] == prior["caption"]:
+                route["preview"] = evidence
+                if reviewed_post:
+                    route.update(kind="mlai_recap", preview_post=reviewed_post, root_digest=root_digest)
+                self.routes.write(key, route)
+            return route
+
     def request_review(self, channel: str, root: dict, post: str) -> None:
         root_ts = root["ts"]
         key = root_ts.replace(".", "_")
@@ -223,6 +244,12 @@ class EventPhotoRewards:
                 },
             )
             self._bind_review(review_ts, root_ts)
+
+    def mark_early_replies_checked(self, key: str) -> None:
+        with self.threads.locked(key, blocking=True):
+            thread = self.threads.read(key)
+            thread["early_replies_checked"] = True
+            self.threads.write(key, thread)
 
     def _bind_review(self, review_ts: str, root_ts: str) -> None:
         key = review_ts.replace(".", "_")
@@ -352,16 +379,16 @@ async def owns_thread(settings, team: str, channel: str, root_ts: str) -> bool:
     return await asyncio.to_thread(rewards.threads.read, key) is not None
 
 
-def _caption(text: str) -> str:
+def caption_text(text: str) -> str:
     return _LINK.sub("", text).strip()
 
 
 def _caption_digest(text: str) -> str:
-    return hashlib.sha256(_caption(text).encode()).hexdigest()
+    return hashlib.sha256(caption_text(text).encode()).hexdigest()
 
 
 async def classify_root(text: str, root_ts: str) -> str:
-    caption = _caption(text)
+    caption = caption_text(text)
     if not caption or not any(
         (match[1] or match[0]).lower().startswith(("http://", "https://"))
         for match in _LINK.finditer(text)
@@ -374,6 +401,71 @@ async def classify_root(text: str, root_ts: str) -> str:
     return kind
 
 
+def _root_digest(root: dict) -> str:
+    return hashlib.sha256(f"{root['user']}\n{root.get('text', '')}".encode()).hexdigest()
+
+
+async def linked_preview(root: dict) -> tuple[str, str] | None:
+    """Return bounded text from a Slack card bound to the same identifiable social post."""
+    cards = root.get("attachments")
+    if not isinstance(cards, list) or not cards:
+        return None
+    text = str(root.get("text") or "")
+    post = await _photo_id(text)
+    if not post:
+        return None
+    short_codes = {m[1] for url in _links(text) if (m := _LINKEDIN_SHORT_POST.fullmatch(url))}
+    for card in cards:
+        if not isinstance(card, dict) or card.get("is_msg_unfurl") or card.get("is_share"):
+            continue
+        source = card.get("original_url") or card.get("from_url") or card.get("title_link")
+        if not isinstance(source, str):
+            continue
+        short = _LINKEDIN_SHORT_POST.fullmatch(source)
+        if social_post_id(source) != post and not (short and short[1] in short_codes):
+            continue
+        excerpt = "\n".join(
+            value.strip()[:limit] for field, limit in (("title", 240), ("text", 2100))
+            if isinstance(value := card.get(field), str) and value.strip()
+        )
+        if excerpt:
+            return post, excerpt
+    return None
+
+
+async def _reconsider_preview(root: dict, route: dict, rewards: EventPhotoRewards, *, fetch: bool) -> dict:
+    text, ts = str(root.get("text") or ""), root["ts"]
+    if route.get("root_digest"):
+        if route["root_digest"] != _root_digest(root):
+            return route
+    elif root.get("edited") or route["caption"] != _caption_digest(text):
+        # Legacy routes saved only the caption. Use the unedited original root.
+        return route
+    if fetch and not root.get("attachments") and not route.get("preview") and any(
+        social_post_id(url) or _LINKEDIN_SHORT_POST.fullmatch(url) for url in _links(text)
+    ):
+        await asyncio.sleep(PREVIEW_GRACE_SECONDS)
+        latest = await asyncio.to_thread(
+            slack_client.get_message, root["channel"], ts, raise_on_error=True
+        )
+        if (not latest or latest.get("ts") != ts or not is_member_message(latest)
+                or _root_digest(latest) != _root_digest(root)):
+            return route
+        root = latest
+    preview = await linked_preview(root)
+    if not preview:
+        return route
+    post, excerpt = preview
+    evidence = hashlib.sha256(f"{post}\n{excerpt}".encode()).hexdigest()
+    if route.get("preview") == evidence:
+        return route
+    verdict = await boost_intent.classify(caption_text(text), ts, preview=excerpt)
+    return await asyncio.to_thread(
+        rewards.save_preview_decision, ts.replace(".", "_"), route, evidence,
+        post if verdict == "mlai_recap" else None, _root_digest(root)
+    )
+
+
 def _reviewed_caption(route: dict | None, text: str) -> bool:
     if route is None:
         # Pre-classifier reviews used a caption rule and still revalidate their linked post.
@@ -381,7 +473,44 @@ def _reviewed_caption(route: dict | None, text: str) -> bool:
     return route["kind"] == "mlai_recap" and route["caption"] == _caption_digest(text)
 
 
-async def handle_message(event: dict, settings, team: str) -> bool:
+async def _record_reply(rewards: EventPhotoRewards, channel: str, root: dict, post: str, reply: dict) -> None:
+    ts = str(reply.get("ts") or "")
+    if (not is_member_message(reply) or reply.get("thread_ts") != root["ts"]
+            or reply["user"] == root["user"] or not _SLACK_TS.fullmatch(ts)
+            or float(ts) <= float(root["ts"])
+            or link_love.is_link_love_root_expired(root["ts"], now=float(ts))):
+        return
+    text = str(reply.get("text") or "")
+    shorthand = text.strip().casefold().rstrip(".!")
+    if not shorthand:
+        return
+    if shorthand != "done" and not _ENGAGEMENT_CONFIRMATION.fullmatch(shorthand):
+        classification = await link_love.classify_link_love_reply(root_text=root["text"], reply_text=text)
+        if not classification.engaged:
+            return
+    await asyncio.to_thread(rewards.record_support, channel, root, post, reply["user"], ts)
+
+
+async def _request_review(rewards: EventPhotoRewards, root: dict, route: dict | None, post: str) -> None:
+    channel, ts = root["channel"], root["ts"]
+    await asyncio.to_thread(rewards.request_review, channel, root, post)
+    if not route or not route.get("preview_post"):
+        return
+    key = ts.replace(".", "_")
+    thread = await asyncio.to_thread(rewards.threads.read, key)
+    if not thread.get("review_ts") or thread.get("early_replies_checked"):
+        return
+    history = await asyncio.to_thread(
+        slack_client.get_thread_messages, channel, ts, include_metadata=True, before_ts=thread["review_ts"]
+    )
+    if not history.complete:
+        raise RuntimeError("Slack did not return complete pre-review thread history")
+    for reply in history:
+        await _record_reply(rewards, channel, root, post, reply)
+    await asyncio.to_thread(rewards.mark_early_replies_checked, key)
+
+
+async def handle_message(event: dict, settings, team: str, *, preview_update: bool = False) -> bool:
     """Return whether the event belongs to the photo flow in a shared boost channel."""
     channel = event.get("channel")
     if not in_channel(settings, team, channel) or not is_member_message(event):
@@ -396,22 +525,30 @@ async def handle_message(event: dict, settings, team: str) -> bool:
     route = await asyncio.to_thread(rewards.routes.read, key)
     thread = await asyncio.to_thread(rewards.threads.read, key)
     if ts == root_ts:
+        if preview_update and (not route or route["kind"] == "promotion"):
+            return True
         if thread:
             # Also repairs the review binding after a partial Slack delivery.
             if _reviewed_caption(route, text) and (post := await _photo_id(text)):
-                await asyncio.to_thread(rewards.request_review, channel, event, post)
+                await _request_review(rewards, event, route, post)
             return True
         if not route:
             kind = await classify_root(text, root_ts)
             route = await asyncio.to_thread(rewards.save_route, key, {
-                "kind": kind, "caption": _caption_digest(text),
+                "kind": kind, "caption": _caption_digest(text), "root_digest": _root_digest(event),
             })
         if route["caption"] != _caption_digest(text):
             return True
+        if route["kind"] in PREVIEW_ELIGIBLE_ROUTES:
+            route = await _reconsider_preview(event, route, rewards, fetch=not preview_update)
         if route["kind"] == "promotion":
             return False
-        if route["kind"] == "mlai_recap" and (post := await _photo_id(text)):
-            await asyncio.to_thread(rewards.request_review, channel, event, post)
+        if route["kind"] == "mlai_recap":
+            if route.get("preview_post") and route["root_digest"] != _root_digest(event):
+                return True
+            post = route.get("preview_post") or await _photo_id(text)
+            if post:
+                await _request_review(rewards, event, route, post)
         return True
 
     if not thread:
@@ -422,22 +559,17 @@ async def handle_message(event: dict, settings, team: str) -> bool:
     root_text = str(root.get("text") or "")
     if not _reviewed_caption(route, root_text) or root["user"] == event["user"]:
         return True
-    # Use the signed reply time so delayed delivery preserves the original window.
-    if link_love.is_link_love_root_expired(root_ts, now=float(ts)):
-        return True
-    if not (post := await _photo_id(root_text)):
-        return True
-    shorthand = text.strip().casefold().rstrip(".!")
-    if not shorthand:
-        return True
-    if shorthand not in {"liked", "commented", "shared", "reposted", "done"}:
-        classification = await link_love.classify_link_love_reply(
-            root_text=root_text, reply_text=text
-        )
-        if not classification.engaged:
-            return True
-    await asyncio.to_thread(rewards.record_support, channel, root, post, event["user"], ts)
+    if post := await _photo_id(root_text):
+        await _record_reply(rewards, channel, root, post, event)
     return True
+
+
+async def handle_preview_change(event: dict, settings, team: str) -> None:
+    root = event.get("message")
+    if (not isinstance(root, dict) or not root.get("attachments") or not is_member_message(root)
+            or root.get("thread_ts") not in (None, "", root.get("ts"))):
+        return
+    await handle_message({**root, "channel": event["channel"]}, settings, team, preview_update=True)
 
 
 async def handle_approval(event: dict, settings, team: str, *, client) -> bool:

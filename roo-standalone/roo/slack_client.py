@@ -311,6 +311,7 @@ def get_thread_messages(
     *,
     max_pages: int = 10,
     include_metadata: bool = False,
+    before_ts: Optional[str] = None,
 ) -> list[dict]:
     """
     Retrieve all messages in a Slack thread for context.
@@ -334,6 +335,8 @@ def get_thread_messages(
                 "ts": thread_ts,
                 "limit": 50,
             }
+            if before_ts:
+                request["latest"] = before_ts
             if include_metadata:
                 request["include_all_metadata"] = True
             if cursor:
@@ -364,6 +367,7 @@ def get_thread_messages(
                     "is_bot": bool(msg.get("bot_id")),
                     "files": msg.get("files", []),
                     **({
+                        "app_id": msg.get("app_id"),
                         "client_msg_id": msg.get("client_msg_id"),
                         "metadata": msg.get("metadata"),
                     } if include_metadata else {}),

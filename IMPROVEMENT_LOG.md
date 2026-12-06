@@ -6,6 +6,11 @@ are labelled as such.
 
 ## 2026-12-06
 
+- Roo revisits unclear posts when Slack supplies a matching social preview.
+  Preview evidence can open one admin review and recover early engagement
+  confirmations. Tested immediate and delayed previews, old receipts, duplicate
+  events, source identity and the boundary around paid promotions.
+
 - Routed shared-channel posts through GPT-6 Luna with recent public MLAI Luma
   listings. Stored the classification per Slack root, resolved LinkedIn share
   URLs to one reward identity, and kept ambiguous decisions outside billing.

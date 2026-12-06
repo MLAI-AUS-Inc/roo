@@ -417,8 +417,11 @@ links, unclear intent and failed lookups cannot authorize a charge. A saved
 decision keeps Slack retries, admin approvals and thread replies on the same route.
 
 LinkedIn’s `lnkd.in/p/…` share links and full post links identify the same post
-for the reward. Roo reads only the short link’s redirect. It does not fetch the
-contents of social posts or request access to private accounts.
+for the reward. If the caption is unclear, Roo also checks the title and excerpt
+Slack displays for that same social post. If the preview arrives later, Roo can
+open a recap review and include earlier engagement confirmations in the thread.
+A preview can only open an admin review. Paid boosts require promotional intent
+in the member’s own caption.
 
 To enable this on Public Roo, invite Roo to the public channel and set
 `EVENT_PHOTO_SLACK_TEAM_ID` and `EVENT_PHOTO_SLACK_CHANNEL_ID` together. In
