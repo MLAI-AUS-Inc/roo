@@ -4539,3 +4539,38 @@ def configured_points_manager(monkeypatch):
         "TDEV", skill_points_super_admin_slack_id, "C123", "111.222", "Ev-test",
     )):
         yield
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("text, expected_claim", [
+    ("@Roo points for helping at the Codex event", True),
+    ("please award me 6 roo points for volunteering at medhack", True),
+    ("request 5 points for <@U999> helping at the event", False),
+])
+async def test_request_points_uses_the_claim_flow_when_switched_on(monkeypatch, text, expected_claim):
+    claims_module = importlib.import_module("roo.points_claims")
+    started = []
+
+    async def start_claim(_settings, **kwargs):
+        started.append(kwargs)
+        return {"message": "", "suppress_post": True, "data": {"action": "points_claim"}}
+
+    monkeypatch.setattr(claims_module, "claims_enabled", lambda _settings: True)
+    monkeypatch.setattr(claims_module, "start_claim", start_claim)
+    monkeypatch.setattr(slack_client_module, "get_bot_user_id", lambda: "UBOT")
+    patch_skill_dependency(monkeypatch, "get_bot_user_id", lambda: "UBOT")
+    patch_skill_dependency(monkeypatch, "post_message", lambda **kwargs: {"ts": "222.333"})
+    client = FakePointsClient()
+
+    result = await SkillExecutor()._handle_points_action(
+        client=client, action="request_points", params={"points": None, "reason": ""}, text=text,
+        user_id="U123", channel_id="C123", thread_ts="111.222", skill=None,
+    )
+
+    if expected_claim:
+        assert result["data"]["action"] == "points_claim"
+        assert started == [{"text": text, "user_id": "U123", "channel_id": "C123", "thread_ts": "111.222"}]
+        assert getattr(client, "created", None) is None
+    else:
+        assert started == []
+        assert "only for yourself" in result

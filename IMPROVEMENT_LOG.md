@@ -4,6 +4,17 @@ A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
 
+## 2026-12-07
+
+- Added tagged volunteer-time claims behind `ROO_POINTS_CLAIMS_ENABLED`
+  (default off). One bounded model read decides whether the activity and time
+  are clear; Roo asks only for what is missing, with buttons that MLAI Chat can
+  tap, and files into the manual-time review queue with the event name.
+  Refunds and non-volunteering keep the older flow. A back test of 349 past
+  requests shaped the defaults. Offline tests cover filing, partial questions,
+  taps, typed replies, duplicate events, corrections, cancellation, model
+  failure and owner checks. See `docs/points-claims.md`.
+
 ## 2026-12-06
 
 - Roo revisits unclear posts when Slack supplies a matching social preview.
