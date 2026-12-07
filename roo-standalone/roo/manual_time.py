@@ -222,7 +222,9 @@ def deliver(settings, delivery):
         info = slack.conversations_info(channel=channel)["channel"]
         if not info.get("is_private") or info.get("is_shared") or info.get("is_ext_shared"):
             raise ValueError("Review requires a private workspace channel")
-        text = f"{row['display_name']} requested {row['roo']} Roo for {row['volunteer_minutes']} minutes.\n{row['activity']}\nPoints Admins can approve with ✅."
+        event = f" at {row['event']}" if row.get("event") else ""
+        via = " (asked @Roo)" if row.get("source") == "mention" else ""
+        text = f"{row['display_name']} requested {row['roo']} Roo for {row['volunteer_minutes']} minutes{via}.\n{row['activity']}{event}\nPoints Admins can approve with ✅."
         block = {"type": "section", "text": {"type": "plain_text", "text": text}}
         origin = settings.ROO_MANUAL_TIME_CHAT_ORIGIN.rstrip("/")
         if origin:
@@ -238,7 +240,8 @@ def deliver(settings, delivery):
     else:
         blocks = []
         channel = slack.conversations_open(users=delivery["target"])["channel"]["id"]
-        text = f"You earned {row['roo']} Roo for {row['volunteer_minutes']} minutes.\n{row['activity']}"
+        event = f" at {row['event']}" if row.get("event") else ""
+        text = f"You earned {row['roo']} Roo for {row['volunteer_minutes']} minutes.\n{row['activity']}{event}"
     metadata = {"event_type": METADATA_EVENT, "event_payload": {
         "delivery_id": delivery["id"], "stage": delivery["stage"], "request_id": row["id"],
     }}

@@ -134,7 +134,7 @@ actions:
   - name: topup_points
     description: Buy a Roo points top-up pack.
   - name: request_points
-    description: Ask admins to grant points.
+    description: Ask admins to grant points, including claiming volunteer time with or without an amount.
     params:
       points: {type: integer}
       reason: {type: string}
@@ -263,7 +263,7 @@ Parse user messages to identify the action and parameters:
 | `link`, `link my Founder Tools account` | link_founder_account | "@Roo link" |
 | `points`, `balance` | balance | "What's my points balance?", "@Roo points" |
 | `topup`, `top up Roo Points`, `buy <n> Roo Points`, `purchase <n> Roo Points`, `pay for Roo Points`, `add Roo Points`, `I need more points` | topup_points | "@Roo buy 10 Roo Points" |
-| `request <n> points for <reason>` | request_points | "Request 5 points for helping at the event" |
+| `request <n> points for <reason>`, `points for <what I did>`, `I volunteered at <event>` | request_points | "Request 5 points for helping at the event", "@Roo points for helping at the Codex event" |
 | `points earn` | list_tasks | "How do I earn points?", "@Roo points earn" |
 | `tasks`, `tasks open` | list_tasks | "What can I claim right now?" |
 | `tasks mine` | list_tasks | "Show me my tasks" |

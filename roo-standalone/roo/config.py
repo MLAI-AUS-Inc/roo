@@ -83,6 +83,11 @@ class Settings(BaseSettings):
     ROO_MANUAL_TIME_SLACK_WORKSPACE_ID: str = ""
     ROO_MANUAL_TIME_SLACK_REVIEW_CHANNEL_ID: str = ""
     ROO_MANUAL_TIME_CHAT_ORIGIN: str = ""
+    # Tagged "@Roo points for ..." claims that ask only for what is missing.
+    # Needs the manual-time settings above. Off until the Slack pilot.
+    ROO_POINTS_CLAIMS_ENABLED: bool = False
+    ROO_POINTS_CLAIM_MODEL: str = ""  # Empty uses ROUTER_MODEL.
+    ROO_POINTS_CLAIM_TIMEOUT_SECONDS: float = 4.0
     SLACK_REQUEST_MAX_AGE_SECONDS: int = 300
     SLACK_RECEIPT_TTL_SECONDS: int = 10 * 60
     SLACK_EVENT_PROCESSING_LEASE_SECONDS: int = 45

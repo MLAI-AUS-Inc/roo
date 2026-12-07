@@ -104,6 +104,7 @@ jobs:
           python -m pytest ../tests/roo/test_points_requests.py -k coworking -q
           python -m pytest ../tests/roo/test_points_requests.py -k 'promote_points_admin or revoke_points_admin or set_points_admin_allowance' -q
           python -m pytest ../tests/roo/test_points_confirmation_delivery.py -q
+          python -m pytest ../tests/roo/test_points_requests.py -k 'claim_flow or award_me_phrase' -q
           # Meeting-room schema tests need the real skill parser, so keep them
           # isolated from legacy suites that stub the frontmatter module.
           python -m pytest \
@@ -114,6 +115,7 @@ jobs:
           python -m pytest \
             ../tests/roo/test_slack_security.py \
             ../tests/roo/test_manual_time.py \
+            ../tests/roo/test_points_claims.py \
             ../tests/roo/test_internal_mentions.py \
             ../tests/roo/test_coworking_dates.py \
             ../tests/roo/test_backend_identity.py \
@@ -274,6 +276,7 @@ jobs:
           EVENT_PHOTO_SLACK_TEAM_ID: ${{ vars.EVENT_PHOTO_SLACK_TEAM_ID }}
           EVENT_PHOTO_SLACK_CHANNEL_ID: ${{ vars.EVENT_PHOTO_SLACK_CHANNEL_ID }}
           BADGE_SLACK_ACTIONS_ENABLED: ${{ vars.BADGE_SLACK_ACTIONS_ENABLED }}
+          ROO_POINTS_CLAIMS_ENABLED: ${{ vars.ROO_POINTS_CLAIMS_ENABLED }}
           BADGE_NOMINATIONS_ENABLED: ${{ vars.BADGE_NOMINATIONS_ENABLED }}
           BADGE_ACTION_SIGNING_SECRET: ${{ secrets.BADGE_ACTION_SIGNING_SECRET }}
           ROO_MANUAL_TIME_SLACK_WORKSPACE_ID: ${{ vars.ROO_MANUAL_TIME_SLACK_WORKSPACE_ID }}
@@ -287,7 +290,7 @@ jobs:
           host: ${{ secrets.DO_HOST }}
           username: ${{ secrets.DO_USERNAME }}
           key: ${{ secrets.DO_SSH_KEY }}
-          envs: SIM_PATIENT_API_KEY,SIM_PATIENT_SAFETY_SALT,POINTS_SUPER_ADMIN_SLACK_ID,POINTS_SUPER_ADMIN_SLACK_TEAM_ID,ROO_API_KEY,ROO_PUBLIC_HOST,ROO_PRIVATE_BASE_URL,ROO_PRIVATE_COMMAND_API_KEY,MEETING_ROOM_BOOKING_ENABLED,LINEAR_CHANNEL_ISSUE_WRITES_ENABLED,LINEAR_MEETING_ASTRA_PROJECTS,FOUNDER_ACCOUNT_LINK_ENABLED,COWORKING_REPORT_SLACK_TEAM_ID,COWORKING_REPORT_SLACK_CHANNEL_ID,COWORKING_INTENTS_V3_MIGRATION_APPROVED,ROO_MANUAL_TIME_SLACK_WORKSPACE_ID,ROO_MANUAL_TIME_SLACK_REVIEW_CHANNEL_ID,BADGE_SLACK_ACTIONS_ENABLED,BADGE_NOMINATIONS_ENABLED,BADGE_ACTION_SIGNING_SECRET,EVENT_PHOTO_SLACK_TEAM_ID,EVENT_PHOTO_SLACK_CHANNEL_ID,RELEASE_SHA
+          envs: SIM_PATIENT_API_KEY,SIM_PATIENT_SAFETY_SALT,POINTS_SUPER_ADMIN_SLACK_ID,POINTS_SUPER_ADMIN_SLACK_TEAM_ID,ROO_API_KEY,ROO_PUBLIC_HOST,ROO_PRIVATE_BASE_URL,ROO_PRIVATE_COMMAND_API_KEY,MEETING_ROOM_BOOKING_ENABLED,LINEAR_CHANNEL_ISSUE_WRITES_ENABLED,LINEAR_MEETING_ASTRA_PROJECTS,FOUNDER_ACCOUNT_LINK_ENABLED,COWORKING_REPORT_SLACK_TEAM_ID,COWORKING_REPORT_SLACK_CHANNEL_ID,COWORKING_INTENTS_V3_MIGRATION_APPROVED,ROO_MANUAL_TIME_SLACK_WORKSPACE_ID,ROO_MANUAL_TIME_SLACK_REVIEW_CHANNEL_ID,BADGE_SLACK_ACTIONS_ENABLED,ROO_POINTS_CLAIMS_ENABLED,BADGE_NOMINATIONS_ENABLED,BADGE_ACTION_SIGNING_SECRET,EVENT_PHOTO_SLACK_TEAM_ID,EVENT_PHOTO_SLACK_CHANNEL_ID,RELEASE_SHA
           script: |
             # Stop if any command fails
             set -eu
@@ -350,6 +353,10 @@ jobs:
             case "${BADGE_SLACK_ACTIONS_ENABLED:-}" in
               true|false|'') ;;
               *) echo "BADGE_SLACK_ACTIONS_ENABLED must be true or false" >&2; exit 1 ;;
+            esac
+            case "${ROO_POINTS_CLAIMS_ENABLED:-}" in
+              true|false|'') ;;
+              *) echo "ROO_POINTS_CLAIMS_ENABLED must be true or false" >&2; exit 1 ;;
             esac
             case "${BADGE_NOMINATIONS_ENABLED:-}" in
               true|false|'') ;;
@@ -573,6 +580,9 @@ jobs:
             fi
             if [ -n "${BADGE_NOMINATIONS_ENABLED:-}" ]; then
               upsert_env "BADGE_NOMINATIONS_ENABLED" "$BADGE_NOMINATIONS_ENABLED"
+            fi
+            if [ -n "${ROO_POINTS_CLAIMS_ENABLED:-}" ]; then
+              upsert_env "ROO_POINTS_CLAIMS_ENABLED" "$ROO_POINTS_CLAIMS_ENABLED"
             fi
             upsert_env "ROO_MANUAL_TIME_SLACK_WORKSPACE_ID" "${ROO_MANUAL_TIME_SLACK_WORKSPACE_ID:-}"
             upsert_env "ROO_MANUAL_TIME_SLACK_REVIEW_CHANNEL_ID" "${ROO_MANUAL_TIME_SLACK_REVIEW_CHANNEL_ID:-}"

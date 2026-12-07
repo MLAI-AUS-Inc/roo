@@ -1033,6 +1033,17 @@ async def _explain_bridge_refusal(event: dict[str, Any], code: str, settings: Se
     return bool(response and response.get("ok"))
 
 
+async def _handle_points_claim_reply(event: dict[str, Any], *, slack_team_id: str, source: str) -> bool:
+    """Give an open points claim the first look at its owner's thread reply."""
+    from .points_claims import handle_thread_reply
+
+    try:
+        return await handle_thread_reply(get_settings(), event, team_id=slack_team_id)
+    except Exception as exc:
+        print(f"POINTS_CLAIM_REPLY_FAILED reason={exc.__class__.__name__} source={source}")
+        return False
+
+
 async def _handle_app_mention_with_room_choice(
     event: dict[str, Any],
     *,
@@ -1056,6 +1067,8 @@ async def _handle_app_mention_with_room_choice(
             channel_type=event.get("channel_type"),
         ):
             return None
+    if await _handle_points_claim_reply(event, slack_team_id=slack_team_id, source="app_mention"):
+        return None
     try:
         handled = await _handle_meeting_room_text_choice(
             event,
@@ -1084,6 +1097,8 @@ async def _handle_public_message_with_room_choice(
     *,
     slack_team_id: str,
 ) -> Optional[dict[str, Any]]:
+    if await _handle_points_claim_reply(event, slack_team_id=slack_team_id, source="channel_message"):
+        return None
     try:
         handled = await _handle_meeting_room_text_choice(
             event,
@@ -3494,7 +3509,10 @@ async def slack_events(
         if not event.get("subtype") and (
             _is_contextual_channel_enabled(settings, event.get("channel"))
             or (
-                bool(getattr(settings, "MEETING_ROOM_BOOKING_ENABLED", False))
+                (
+                    bool(getattr(settings, "MEETING_ROOM_BOOKING_ENABLED", False))
+                    or bool(getattr(settings, "ROO_POINTS_CLAIMS_ENABLED", False))
+                )
                 and bool(event.get("thread_ts"))
             )
         ):
@@ -7199,6 +7217,10 @@ async def _handle_slack_action_payload(request: Request, payload: dict):
         return JSONResponse(status_code=200, content={})
         
     action_id = actions[0].get("action_id")
+    from .points_claims import ACTION_ID_PATTERN, handle_action as handle_points_claim_action
+
+    if payload_type == "block_actions" and ACTION_ID_PATTERN.fullmatch(str(action_id or "")):
+        return JSONResponse(content=await handle_points_claim_action(settings, payload))
     if action_id == manual_time.APPROVE_WITH_BADGE and payload_type == "block_actions":
         reply = await manual_time.approve_with_badge(settings, payload, actions[0])
         return JSONResponse(content={**reply, "replace_original": False})

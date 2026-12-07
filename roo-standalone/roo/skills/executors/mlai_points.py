@@ -3996,6 +3996,26 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
                     "Pop this request into a channel and I'll queue it there."
                 )
 
+            from ...points_claims import claims_enabled, start_claim
+
+            settings = get_settings()
+            try:
+                claim_bot_id = get_bot_user_id()
+            except Exception:
+                claim_bot_id = None
+            other_people = [
+                mentioned for mentioned in re.findall(r"<@([A-Z0-9]+)>", text)
+                if mentioned not in {user_id, claim_bot_id}
+            ]
+            if claims_enabled(settings) and not other_people:
+                # Volunteer time is read from the message; Roo asks only for what is missing.
+                claim = await start_claim(
+                    settings, text=text, user_id=user_id, channel_id=channel_id,
+                    thread_ts=thread_ts or "",
+                )
+                if claim is not None:
+                    return claim
+
             points = self._extract_points_request_amount(text, params.get("points"))
             reason = self._extract_points_request_reason(text, params.get("reason", ""))
 
