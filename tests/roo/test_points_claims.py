@@ -94,7 +94,8 @@ def requests(env):
 @pytest.mark.asyncio
 async def test_clear_message_is_filed_in_the_first_reply(env):
     result = await start(env, "<@UROO> I staffed the door at Codex Dev Day for 90 minutes",
-                         reading(event="Codex Dev Day", action_ids=["event.door"], minutes=90))
+                         reading(event="Codex Dev Day", action_ids=["event.door"], minutes=90,
+                                 activity_quote="staffed the door", time_quote="90 minutes"))
     assert result["suppress_post"] is True
     [sent] = requests(env)
     assert sent["action_ids"] == ["event.door"] and sent["volunteer_minutes"] == 90
@@ -125,7 +126,7 @@ async def test_event_without_role_asks_both_with_crew_first_then_files_after_two
 
 @pytest.mark.asyncio
 async def test_only_the_missing_time_is_asked(env):
-    await start(env, "I judged the hackathon", reading(action_ids=["event.judge"]))
+    await start(env, "I judged the hackathon", reading(action_ids=["event.judge"], activity_quote="judged"))
     post = env.posts[-1]
     assert "Judged entries. How long were you on it?" in post["text"]
     assert buttons(post["blocks"], "points_claim_activity") == []
@@ -167,7 +168,7 @@ def reply(env, text, ts, user="UMEMBER"):
 
 @pytest.mark.asyncio
 async def test_other_time_takes_a_typed_duration_without_the_model(env):
-    await start(env, "I staffed the door", reading(action_ids=["event.door"]))
+    await start(env, "I staffed the door", reading(action_ids=["event.door"], activity_quote="staffed the door"))
     await tap(env, env.posts[-1], "points_claim_time", "Other")
     assert "Reply here with @Roo and the time" in env.posts[-1]["text"]
     read = AsyncMock()
@@ -181,7 +182,8 @@ async def test_other_time_takes_a_typed_duration_without_the_model(env):
 
 @pytest.mark.asyncio
 async def test_something_else_takes_a_description(env):
-    await start(env, "points for the Codex event", reading(event="Codex event", minutes=60))
+    await start(env, "points for the Codex event, 1 hour",
+                reading(event="Codex event", minutes=60, time_quote="1 hour"))
     await tap(env, env.posts[-1], "points_claim_activity", "Something else")
     assert await reply(env, "<@UROO> fixed the projector", "2.2") is True
     [sent] = requests(env)
@@ -190,9 +192,11 @@ async def test_something_else_takes_a_description(env):
 
 @pytest.mark.asyncio
 async def test_correction_after_filing_withdraws_and_refiles(env):
-    await start(env, "door at Codex for 90 minutes", reading(event="Codex", action_ids=["event.door"], minutes=90))
+    await start(env, "door at Codex for 90 minutes", reading(event="Codex", action_ids=["event.door"], minutes=90,
+                                                 activity_quote="door", time_quote="90 minutes"))
     with patch.object(points_claims, "read_claim",
-                      AsyncMock(return_value=reading(event="Codex", action_ids=["event.door"], minutes=120))):
+                      AsyncMock(return_value=reading(event="Codex", action_ids=["event.door"], minutes=120,
+                                                     time_quote="2 hours"))):
         assert await reply(env, "<@UROO> actually it was 2 hours", "3.1") is True
     assert [op for op, _ in env.calls if op in {"request", "withdraw"}] == ["request", "withdraw", "request"]
     assert requests(env)[-1]["volunteer_minutes"] == 120
@@ -202,7 +206,8 @@ async def test_correction_after_filing_withdraws_and_refiles(env):
 
 @pytest.mark.asyncio
 async def test_unrelated_reply_after_filing_goes_to_normal_routing(env):
-    await start(env, "door at Codex for 90 minutes", reading(event="Codex", action_ids=["event.door"], minutes=90))
+    await start(env, "door at Codex for 90 minutes", reading(event="Codex", action_ids=["event.door"], minutes=90,
+                                                 activity_quote="door", time_quote="90 minutes"))
     with patch.object(points_claims, "read_claim",
                       AsyncMock(return_value=reading(event="Codex", action_ids=["event.door"], minutes=90))):
         assert await reply(env, "<@UROO> thanks!", "3.2") is False
@@ -211,7 +216,8 @@ async def test_unrelated_reply_after_filing_goes_to_normal_routing(env):
 
 @pytest.mark.asyncio
 async def test_cancel_withdraws_a_filed_request(env):
-    await start(env, "door at Codex for 90 minutes", reading(event="Codex", action_ids=["event.door"], minutes=90))
+    await start(env, "door at Codex for 90 minutes", reading(event="Codex", action_ids=["event.door"], minutes=90,
+                                                 activity_quote="door", time_quote="90 minutes"))
     assert await reply(env, "<@UROO> cancel that", "4.1") is True
     assert env.calls[-1] == ("withdraw", {"actor": "UMEMBER", "request_id": 42})
     assert env.posts[-1]["text"].startswith("No worries")
@@ -226,7 +232,8 @@ async def test_backend_refusal_is_shown_and_can_be_retried(env):
                                     response=httpx.Response(403, json={"error": "Link an active MLAI account to Slack first."}))
 
     with patch.object(points_claims.manual_time, "backend", side_effect=refuse):
-        await start(env, "door for 90 minutes", reading(action_ids=["event.door"], minutes=90))
+        await start(env, "door for 90 minutes", reading(action_ids=["event.door"], minutes=90,
+                                                         activity_quote="door", time_quote="90 minutes"))
     assert env.posts[-1]["text"] == "I couldn't send that: Link an active MLAI account to Slack first."
 
 
@@ -283,3 +290,71 @@ async def test_read_claim_uses_one_bounded_structured_call(env):
     env.settings.ROO_POINTS_CLAIM_TIMEOUT_SECONDS = 0.01
     with patch("roo.llm.get_llm_client", return_value=SimpleNamespace(responses_parse=slow)):
         assert await points_claims.read_claim(env.settings, "points", CATALOGUE) is None
+
+
+@pytest.mark.asyncio
+async def test_guessed_activity_and_time_are_asked_not_filed(env):
+    # Live pilot, 7 Dec: "helping out at an event" was filed as venue setup, 4 hours.
+    await start(env, "<@UROO> points for helping out at an event", reading(
+        action_ids=["event.setup"], minutes=240, activity_quote="helping out at an event", time_quote="4 hours",
+    ))
+    assert requests(env) == []
+    assert env.posts[-1]["text"].startswith("Thanks! What did you do, and for how long?")
+
+
+def test_merge_drops_values_the_member_did_not_say():
+    text = "i did the door at codex"
+    said = points_claims.merge({}, reading(action_ids=["event.door"], minutes=90, activity_quote="did the door",
+                                           time_quote="90 minutes"), CATALOGUE, text=text)
+    assert said == {"action_ids": ["event.door"]}
+    assert points_claims.merge({}, reading(action_ids=["event.crew"], activity_quote="helped out"), CATALOGUE,
+                               text="i helped out") == {}
+
+
+async def filed(env):
+    await start(env, "door at Codex for 90 minutes", reading(
+        event="Codex", action_ids=["event.door"], minutes=90, activity_quote="door", time_quote="90 minutes"))
+    assert "approve it with a ✅" in env.posts[-1]["text"]
+    return env.posts[-1]
+
+
+def tick(env, ts, user="UADMIN"):
+    return points_claims.approve_reaction(env.settings, {
+        "user": user, "reaction": "white_check_mark", "item": {"type": "message", "channel": "CGEN", "ts": ts},
+    })
+
+
+@pytest.mark.asyncio
+async def test_points_admin_tick_on_the_done_message_approves_and_says_who(env):
+    await filed(env)
+    sent = []
+
+    async def backend(_settings, operation="", **data):
+        env.calls.append((operation, data))
+        return {"id": data["request_id"], "status": "approved", "roo": "9"}
+
+    slack = SimpleNamespace(chat_postMessage=lambda **kwargs: sent.append(kwargs) or {"ts": "5.1"})
+    with patch.object(points_claims.manual_time, "backend", side_effect=backend), \
+            patch("roo.slack_client.get_slack_client", return_value=slack):
+        assert await tick(env, "9.1") is True
+        assert await tick(env, "9.1") is True  # A second tick does nothing more.
+    assert env.calls[-1] == ("approve", {"actor": "UADMIN", "request_id": 42, "claim_message": True})
+    assert [c for c, _ in env.calls].count("approve") == 1
+    [message] = sent
+    assert message["thread_ts"] == "1.1"
+    assert message["text"].startswith("Approved by <@UADMIN> ✅ *9 Roo* is in your balance, <@UMEMBER>.")
+
+
+@pytest.mark.asyncio
+async def test_tick_from_a_non_admin_or_on_another_message_stays_quiet(env):
+    await filed(env)
+
+    async def refuse(_settings, operation="", **data):
+        raise httpx.HTTPStatusError("x", request=httpx.Request("POST", "http://b"), response=httpx.Response(403))
+
+    slack = SimpleNamespace(chat_postMessage=AsyncMock())
+    with patch.object(points_claims.manual_time, "backend", side_effect=refuse), \
+            patch("roo.slack_client.get_slack_client", return_value=slack):
+        assert await tick(env, "9.1", user="UMEMBER") is True
+        assert await tick(env, "7.7") is False
+    slack.chat_postMessage.assert_not_called()

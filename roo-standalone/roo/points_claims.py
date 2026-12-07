@@ -37,6 +37,7 @@ logger = logging.getLogger(__name__)
 ACTIVITY_ACTION = "points_claim_activity_"
 TIME_ACTION = "points_claim_time_"
 ACTION_ID_PATTERN = re.compile(r"points_claim_(?:activity|time)_\d")
+KEEP_SUBMITTED_SECONDS = 30 * 24 * 3600
 CLAIM_TTL_SECONDS = 30 * 60
 CATALOGUE_TTL_SECONDS = 10 * 60
 MAX_ACTIVITY_CHOICES = 4
@@ -116,6 +117,8 @@ class ClaimReading(BaseModel):
     likely_action_ids: list[str] = Field(default_factory=list, description="Up to four likely ids when unsure.")
     minutes: Optional[int] = Field(default=None, description="Time spent, only if stated.")
     note: str = Field(default="", description="Short description when the work fits no listed activity.")
+    activity_quote: str = Field(default="", description="The member's exact words that name the role, else empty.")
+    time_quote: str = Field(default="", description="The member's exact words that state the time, else empty.")
 
 
 SYSTEM_PROMPT = """You read a volunteer's message to Roo, the MLAI community bot, asking for Roo points.
@@ -137,6 +140,10 @@ likely_action_ids: when action_ids is empty, up to four ids most likely for this
 
 minutes: total time spent, only when stated as a duration or a time range ("3 hours", "2-5pm",
 "1.5 hrs"). A points number is not a time: ignore it. Leave empty when no time is stated.
+
+activity_quote and time_quote: copy the member's own words that name the role and state the time,
+exactly as written. Leave them empty when the message does not say. Roo drops any activity or time
+whose quote is missing from the message.
 
 When an earlier exchange is given, return the whole claim as it stands after the latest reply.
 
@@ -188,13 +195,30 @@ def _summary(state: dict, labels: dict) -> dict:
     }
 
 
-def merge(state: dict, reading: Optional[ClaimReading], catalogue: dict) -> dict:
-    """Keep only values that fit the catalogue; the backend checks them again."""
+GENERIC_HELP = re.compile(
+    r"^(?:(?:i\s+)?(?:was\s+)?(?:help(?:ed|ing)?|volunteer(?:ed|ing)?|work(?:ed|ing)?)"
+    r"(?:\s+(?:out|at|with|on|for))*(?:\s+(?:an?|the))?(?:\s+(?:event|meetup|hackathon))?)$"
+)
+
+
+def _quoted(quote: str, text: Optional[str]) -> bool:
+    """True when the model's quote is really in the member's words (always true without text)."""
+    if text is None:
+        return True
+    quote = " ".join(str(quote or "").lower().split()).strip(" .,!?\"'")
+    return bool(quote) and quote in " ".join(text.lower().split())
+
+
+def merge(state: dict, reading: Optional[ClaimReading], catalogue: dict, *, text: Optional[str] = None) -> dict:
+    """Keep only values that fit the catalogue and that the member actually said."""
     state = dict(state)
     if reading is None:
         return state
     labels = activity_labels(catalogue)
     actions = sorted({a for a in reading.action_ids if a in labels})
+    activity_quote = " ".join(reading.activity_quote.lower().split())
+    if actions and (not _quoted(activity_quote, text) or (text is not None and GENERIC_HELP.match(activity_quote))):
+        actions = []
     note = " ".join(reading.note.split())[:500]
     if actions == ["other"] and not note and not state.get("note"):
         actions = []
@@ -205,7 +229,7 @@ def merge(state: dict, reading: Optional[ClaimReading], catalogue: dict) -> dict
     event = " ".join(reading.event.split())[:120]
     if event:
         state["event"] = event
-    if reading.minutes and 0 < reading.minutes <= MAX_MINUTES:
+    if reading.minutes and 0 < reading.minutes <= MAX_MINUTES and _quoted(reading.time_quote, text):
         state["minutes"] = int(reading.minutes)
     likely = [a for a in dict.fromkeys(reading.likely_action_ids) if a in labels and a != "other"]
     if likely:
@@ -282,7 +306,11 @@ class PointsClaimStore:
         self._init()
         now = time.time()
         with self._lock, self._connect() as db:
-            db.execute("DELETE FROM points_claims WHERE expires_at < ?", (now - 24 * 3600,))
+            # Filed claims stay findable so a Points Admin can approve the message later.
+            db.execute(
+                "DELETE FROM points_claims WHERE (status != 'submitted' AND expires_at < ?) OR expires_at < ?",
+                (now - 24 * 3600, now - KEEP_SUBMITTED_SECONDS),
+            )
             db.execute("DELETE FROM points_claim_replies WHERE created_at < ?", (now - 24 * 3600,))
             db.execute(
                 """INSERT INTO points_claims
@@ -311,6 +339,16 @@ class PointsClaimStore:
                 """SELECT * FROM points_claims WHERE team_id=? AND channel_id=? AND thread_ts=?
                    AND owner_user_id=? AND expires_at >= ? AND status IN ('asking', 'submitted')""",
                 (team_id, channel_id, thread_ts, owner_user_id, time.time()),
+            ).fetchone())
+
+    def find_submitted_message(self, *, channel_id: str, message_ts: str) -> Optional[dict]:
+        """The filed (or approved) claim whose 'Done!' message this is, however old."""
+        self._init()
+        with self._connect() as db:
+            return self._row(db.execute(
+                """SELECT * FROM points_claims WHERE channel_id=? AND prompt_ts=?
+                   AND status IN ('submitted', 'approved') AND request_id IS NOT NULL""",
+                (channel_id, message_ts),
             ).fetchone())
 
     def save(self, claim: dict, **changes) -> Optional[dict]:
@@ -412,8 +450,8 @@ def render_done(state: dict, catalogue: dict, row: dict, *, corrected: bool = Fa
     lead = "Updated" if corrected else "Done"
     return (
         f"{lead}! I've asked for *{row.get('roo') or roo_text(state['minutes'])} Roo* for "
-        f"{what}{at}, {duration_text(state['minutes'])}. A Points Admin will check it, and I'll DM you "
-        "when it's approved. Got something wrong? Reply here with @Roo and tell me what to change."
+        f"{what}{at}, {duration_text(state['minutes'])}. A Points Admin can approve it with a ✅. "
+        "Got something wrong? Reply here with @Roo and tell me what to change."
     )
 
 
@@ -506,7 +544,7 @@ async def start_claim(settings, *, text: str, user_id: str, channel_id: str, thr
     store = _store(settings)
     claim = store.start(
         team_id=settings.ROO_MANUAL_TIME_SLACK_WORKSPACE_ID, channel_id=channel_id, thread_ts=thread_ts,
-        owner_user_id=user_id, state=merge({}, reading, catalogue),
+        owner_user_id=user_id, state=merge({}, reading, catalogue, text=_plain(text)),
     )
     claim = await advance(settings, claim, catalogue)
     logger.info(
@@ -555,7 +593,7 @@ async def handle_thread_reply(settings, event: dict, *, team_id: str) -> bool:
     elif awaiting == "time" and parse_duration(text):
         state["minutes"] = parse_duration(text)
     else:
-        updated = merge(state, await read_claim(settings, text, catalogue, pending=state), catalogue)
+        updated = merge(state, await read_claim(settings, text, catalogue, pending=state), catalogue, text=text)
         if awaiting == "time" and not updated.get("minutes"):
             updated["awaiting"] = "time"
         if claim["status"] == "submitted" and _same(updated, claim["state"]):
@@ -644,3 +682,44 @@ async def handle_action(settings, payload: dict) -> dict:
         return _ephemeral("Roo is already handling another answer. Give it a second.")
     await advance(settings, saved, catalogue)
     return {}
+
+
+# ---------------------------------------------------------------- approval
+
+async def approve_reaction(settings, event: dict) -> bool:
+    """A ✅ on Roo's 'Done!' message. True when the message is a filed claim, whatever the outcome."""
+    item = event.get("item") or {}
+    channel, message_ts, admin = item.get("channel"), item.get("ts"), event.get("user")
+    if not claims_enabled(settings) or not channel or not message_ts or not admin:
+        return False
+    store = _store(settings)
+    claim = await asyncio.to_thread(store.find_submitted_message, channel_id=channel, message_ts=message_ts)
+    if claim is None:
+        return False
+    if claim["status"] == "approved":
+        return True
+    try:
+        row = await manual_time.backend(
+            settings, "approve", actor=admin, request_id=int(claim["request_id"]), claim_message=True,
+        )
+    except httpx.HTTPStatusError as exc:
+        # 403: not a Points Admin. 404/409: withdrawn or already reviewed. A stray tick stays quiet.
+        logger.info("POINTS_CLAIM_APPROVE_REFUSED status=%s", exc.response.status_code)
+        return True
+    except httpx.HTTPError as exc:
+        logger.warning("POINTS_CLAIM_APPROVE_FAILED error_type=%s", exc.__class__.__name__)
+        return True
+    if row.get("status") != "approved":
+        return True
+    if store.save(claim, status="approved") is None:
+        return True  # Another tick got there first.
+    roo = row.get("roo")
+    amount = f"*{roo} Roo* " if roo else ""
+    text = f"Approved by <@{admin}> ✅ {amount}is in your balance, <@{claim['owner_user_id']}>. Thanks for helping out!"
+    from .slack_client import get_slack_client
+
+    await asyncio.to_thread(
+        get_slack_client().chat_postMessage, channel=channel, thread_ts=claim["thread_ts"], text=text,
+    )
+    logger.info("POINTS_CLAIM_APPROVED request_id=%s", claim["request_id"])
+    return True
