@@ -4544,6 +4544,7 @@ def configured_points_manager(monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("text, expected_claim", [
     ("@Roo points for helping at the Codex event", True),
+    ("<@UBOT> points for helping at an event", True),
     ("please award me 6 roo points for volunteering at medhack", True),
     ("request 5 points for <@U999> helping at the event", False),
 ])
@@ -4574,3 +4575,18 @@ async def test_request_points_uses_the_claim_flow_when_switched_on(monkeypatch, 
     else:
         assert started == []
         assert "only for yourself" in result
+
+
+@pytest.mark.parametrize("routed, text, enabled, expected", [
+    ("estimate_points", "<@UBOT> points for helping at an event", True, "request_points"),
+    ("view_rate_card", "can I get points for running the door last night", True, "request_points"),
+    ("estimate_points", "<@UBOT> points for helping at an event", False, "estimate_points"),
+    ("estimate_points", "estimate how many roo points for adding MFA after signup", True, "estimate_points"),
+    ("view_rate_card", "show the rate card", True, "view_rate_card"),
+])
+def test_claim_wording_is_routed_to_the_claim_flow(monkeypatch, routed, text, enabled, expected):
+    claims_module = importlib.import_module("roo.points_claims")
+    monkeypatch.setattr(claims_module, "claims_enabled", lambda _settings: enabled)
+    params = {"action": routed}
+
+    assert SkillExecutor()._resolve_routed_points_action(params, text) == expected
