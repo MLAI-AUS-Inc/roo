@@ -20,6 +20,10 @@ are labelled as such.
 
 ## 2026-12-07
 
+- Shared batch attendee key handling across Roo's API client and retry store.
+  The backend resolves attendees before booking and reuses the same key format
+  for receipts. Passed 471 Roo checks and 50 backend booking API tests.
+
 - Roo sends mixed Slack and MLAI Chat groups through one backend transaction.
   Retries preserve every attendee and the operation ID. Roo sends private
   receipts for Slack attendees and confirms recovered profile groups to the

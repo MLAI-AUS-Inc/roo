@@ -14,6 +14,7 @@ import httpx
 
 from .config import get_settings
 from .coworking_messages import COMMITTEE_BOOKING_REQUIRED, COMMITTEE_BOOKING_REQUIRED_MESSAGE
+from .coworking_targets import profile_target_key, split_target_keys
 from .points_shortfall import shortfall_failure_code, shortfall_from_failure_code
 from .coworking_booking_schema_v3 import (
     REQUIRED_COLUMNS,
@@ -53,12 +54,6 @@ def build_coworking_batch_intent_key(
         sort_keys=True,
     )
     return f"coworking-batch:{hashlib.sha256(canonical.encode('utf-8')).hexdigest()}"
-
-
-def _split_batch_targets(targets: list[str]) -> tuple[list[str], tuple[str, ...]]:
-    slack_ids = [target for target in targets if not target.startswith("profile:")]
-    profile_ids = tuple(target.removeprefix("profile:") for target in targets if target.startswith("profile:"))
-    return slack_ids, profile_ids
 
 
 def _now() -> float:
@@ -308,7 +303,7 @@ class CoworkingBookingIntentStore:
         admin_id = str(admin_slack_user_id).strip()
         targets = sorted({
             *(str(value).strip() for value in target_slack_user_ids),
-            *(f"profile:{value}" for value in target_profile_ids),
+            *map(profile_target_key, target_profile_ids),
         })
         if not admin_id or not targets or any(not value for value in targets):
             raise ValueError("A batch intent requires an admin and at least one target")
@@ -943,7 +938,7 @@ class CoworkingBookingIntentStore:
                 booking_date = str(batch_row["booking_date"])
                 from .clients.mlai_backend import validate_coworking_booking_batch_result
 
-                slack_ids, profile_ids = _split_batch_targets(self.batch_target_user_ids(dict(batch_row)))
+                slack_ids, profile_ids = split_target_keys(self.batch_target_user_ids(dict(batch_row)))
                 backend_result = validate_coworking_booking_batch_result(
                     backend_result,
                     expected_date=booking_date,
@@ -1698,7 +1693,7 @@ async def process_coworking_booking_intent(
 
 
 async def submit_coworking_booking_batch(client, store, intent: dict[str, Any]) -> dict:
-    slack_ids, profile_ids = _split_batch_targets(store.batch_target_user_ids(intent))
+    slack_ids, profile_ids = split_target_keys(store.batch_target_user_ids(intent))
     profile_args = {"target_profile_ids": profile_ids} if profile_ids else {}
     return await client.book_coworking_many(
         admin_slack_user_id=str(intent["requested_by_slack_id"]),
