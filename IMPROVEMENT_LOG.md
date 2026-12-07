@@ -20,6 +20,12 @@ are labelled as such.
 
 ## 2026-12-07
 
+- Mixed-group confirmations include opening-time guidance for profile attendees.
+  Queued replies explain how each attendee gets their details, delayed receipts
+  label counts as a snapshot, and availability distinguishes empty desks from
+  bookable days. Tests cover immediate and delayed delivery, refusal privacy,
+  and compatibility with availability responses that omit the booking flag.
+
 - Shared batch attendee key handling across Roo's API client and retry store.
   The backend resolves attendees before booking and reuses the same key format
   for receipts. Passed 471 Roo checks and 50 backend booking API tests.

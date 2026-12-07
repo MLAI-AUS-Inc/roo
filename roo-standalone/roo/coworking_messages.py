@@ -11,6 +11,18 @@ COMMITTEE_BOOKING_REQUIRED_MESSAGE = (
 )
 
 
+def coworking_batch_delivery(
+    *, has_slack_targets: bool, has_profile_targets: bool, pending: bool = False,
+) -> str:
+    receipts = []
+    timing = " once the batch is confirmed" if pending else ""
+    if has_profile_targets:
+        receipts.append(f"Attendees booked by MLAI profile can check their bookings in MLAI Chat{timing}.")
+    if has_slack_targets:
+        receipts.append(f"Slack attendees will receive their booking and Roo Points details privately{timing}.")
+    return " ".join(receipts)
+
+
 def coworking_reminders(
     committee_check_in_required: bool,
     *,

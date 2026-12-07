@@ -170,6 +170,21 @@ async def test_availability_accepts_natural_dates(executor, phrase):
 
 
 @pytest.mark.asyncio
+async def test_availability_distinguishes_free_desks_from_bookable_days(executor):
+    client = SimpleNamespace(check_coworking=AsyncMock(return_value=[
+        {"date": "2026-09-17", "available_slots": 5, "is_bookable": True, "cost_points": 8},
+        {"date": "2026-09-18", "available_slots": 5, "is_bookable": False, "cost_points": 8},
+        {"date": "2026-09-19", "available_slots": 5, "cost_points": 8},
+    ]))
+
+    result = await run_action(executor, client, "check_coworking", "coworking availability", {})
+
+    assert "✅ **2026-09-17**: 5 slots" in result
+    assert "❌ **2026-09-18**: 5 slots (8 pt) · booking unavailable" in result
+    assert "✅ **2026-09-19**: 5 slots" in result
+
+
+@pytest.mark.asyncio
 async def test_availability_window_is_not_a_booking_date(executor):
     client = SimpleNamespace(check_coworking=AsyncMock(return_value=[]))
     await run_action(

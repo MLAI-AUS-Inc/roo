@@ -9,7 +9,7 @@ from .constants import FULL_POINTS_ADMIN_ROLES
 from ...clients.mlai_backend import MLAIBackendClient, MLAIBackendUnavailableError, validate_coworking_booking_result
 from ...clients.mlai_backend import HISTORICAL_BOOKING_CANCEL_REPLY, PointsAwardValidationError, is_historical_booking_refusal
 from uuid import NAMESPACE_URL, uuid4, uuid5
-from ...coworking_messages import NO_FOOD_REMINDER, coworking_reminders
+from ...coworking_messages import coworking_batch_delivery, coworking_reminders
 from .constants import can_manage_points_admins
 from .constants import ROO_TOPUP_PACKS
 from .constants import ROO_TOPUP_PACK_BY_POINTS
@@ -3034,19 +3034,26 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
         *,
         booking_date: str,
         batch_result: dict,
+        channel_id: Optional[str] = None,
+        in_channel: bool = False,
     ) -> str:
         target_count = int(batch_result.get("target_count") or 0)
         results = batch_result["results"]
-        has_profile_targets = any(row.get("profile_id") for row in results)
         has_slack_targets = any(row.get("slack_user_id") for row in results)
-        receipts = []
-        if has_profile_targets:
-            receipts.append("Attendees booked by MLAI profile can check their bookings in MLAI Chat.")
-        if has_slack_targets:
-            recipients = "Attendees booked by Slack ID" if has_profile_targets else "Each member"
-            receipts.append(f"{recipients} will receive their booking and Roo Points details privately.")
-        receipt_message = " ".join(receipts)
-        if batch_result.get("operation_replayed") is True:
+        receipt_message = coworking_batch_delivery(
+            has_slack_targets=has_slack_targets,
+            has_profile_targets=any(row.get("profile_id") for row in results),
+        )
+        replayed = batch_result.get("operation_replayed") is True
+        profile_needs_reminder = any(
+            row.get("profile_id") and row["booking"].get("committee_check_in_required") is True
+            and (not replayed or row["booking"].get("operation_booking_current_status") == "booked")
+            for row in results
+        )
+        reminders = coworking_reminders(
+            profile_needs_reminder, channel_id=channel_id, in_channel=in_channel,
+        )
+        if replayed:
             current_statuses = [
                 str(row.get("booking", {}).get("operation_booking_current_status") or "")
                 for row in results
@@ -3055,15 +3062,16 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
             inactive_count = len(current_statuses) - active_count
             return (
                 f"I recovered the earlier coworking batch for **{booking_date}**. "
-                f"Current state: {active_count} active, {inactive_count} cancelled or removed. "
+                f"When Roo last checked: {active_count} active, {inactive_count} cancelled or removed. "
                 f"No new bookings or Roo Points charges were created by this retry. {receipt_message}"
+                + (f"\n\nFor bookings that are still active:\n{reminders}" if profile_needs_reminder else "")
             )
         retry_message = " Any failed private delivery is queued for retry." if has_slack_targets else ""
         return (
             "You beauty! 🎉\n\n"
             f"Processed **{target_count}** coworking check-ins for **{booking_date}**. "
             f"{receipt_message}{retry_message}"
-            f"\n\n{NO_FOOD_REMINDER}"
+            f"\n\n{reminders}"
         )
 
 
@@ -3072,6 +3080,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
         *,
         booking_date: str,
         exc: httpx.HTTPStatusError,
+        target_user_ids: list[str],
     ) -> str:
         error_detail = self._redact_points_balance_error(
             self._extract_http_error_detail(exc) or "The booking request was rejected."
@@ -3092,7 +3101,10 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
         ]
         for item in per_target_errors[:10]:
             slack_user_id = str(item.get("slack_user_id") or "").strip()
-            target_label = f"<@{slack_user_id}>" if slack_user_id else "Target"
+            if slack_user_id in target_user_ids and not item.get("profile_id"):
+                target_label = f"<@{slack_user_id}>"
+            else:
+                target_label = "MLAI profile attendee" if item.get("profile_id") else "Attendee"
             reason = self._redact_points_balance_error(
                 str(
                     item.get("error")
@@ -3116,6 +3128,10 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
         channel_id: Optional[str],
         thread_ts: Optional[str],
     ) -> Any:
+        delivery_message = coworking_batch_delivery(
+            has_slack_targets=bool(target_user_ids), has_profile_targets=bool(target_profile_ids),
+            pending=True,
+        )
         try:
             store = get_coworking_intent_store()
             intent = store.record_batch_intent(
@@ -3143,7 +3159,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
                 )
             return (
                 f"That coworking batch for **{booking_date}** is already queued or processing. "
-                "Roo will retry it safely and send each member their details privately."
+                f"Roo will retry it safely. {delivery_message}"
             )
         owner = str(leased_intent.get("locked_by") or "")
         try:
@@ -3159,6 +3175,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
                 return self._format_admin_coworking_batch_bad_request(
                     booking_date=booking_date,
                     exc=exc,
+                    target_user_ids=target_user_ids,
                 )
             if exc.response.status_code == 403:
                 store.mark_batch_blocked(
@@ -3175,7 +3192,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
                 return (
                     "MLAI backend didn't confirm that multi-person coworking check-in cleanly. "
                     "I've queued the same atomic batch for automatic retry; existing bookings "
-                    "won't be charged twice."
+                    f"won't be charged twice. {delivery_message}"
                 )
             store.mark_batch_blocked(
                 int(leased_intent["id"]), owner=owner, error=coworking_failure_code(exc)
@@ -3189,7 +3206,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
                 return (
                     "MLAI backend didn't confirm that multi-person coworking check-in cleanly. "
                     "I've queued the same atomic batch for automatic retry; existing bookings "
-                    "won't be charged twice."
+                    f"won't be charged twice. {delivery_message}"
                 )
             store.mark_batch_blocked(
                 int(leased_intent["id"]), owner=owner, error=coworking_failure_code(exc)
@@ -3202,7 +3219,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
         if confirmed is None:
             return (
                 f"That coworking batch for **{booking_date}** is already being reconciled. "
-                "Roo will send each member their details privately."
+                f"{delivery_message}"
             )
         for child_intent_id in confirmed["child_intent_ids"]:
             notification = store.reserve_notification(
@@ -3217,6 +3234,8 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
         return self._format_admin_coworking_batch_success(
             booking_date=str(result["date"]),
             batch_result=result,
+            channel_id=channel_id,
+            in_channel=True,
         )
 
 
@@ -4335,8 +4354,10 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
                 date_str = slot.get("date", "")
                 avail = slot.get("available_slots", 0)
                 cost = slot.get("cost_points", 1)
-                emoji = "✅" if avail > 0 else "❌"
-                lines.append(f"{emoji} **{date_str}**: {avail} slots ({cost} pt)")
+                is_bookable = slot.get("is_bookable", avail > 0) is True
+                emoji = "✅" if is_bookable else "❌"
+                unavailable = " · booking unavailable" if avail > 0 and not is_bookable else ""
+                lines.append(f"{emoji} **{date_str}**: {avail} slots ({cost} pt){unavailable}")
             
             lines.append("\nBook a day with \"coworking book <date>\"")
             return "\n".join(lines)

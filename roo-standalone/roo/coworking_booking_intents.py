@@ -1380,7 +1380,7 @@ async def deliver_coworking_booking_notification(
             delivered = _safe_send_dm(
                 user_id=requested_by_slack_id,
                 text=formatter._format_admin_coworking_batch_success(
-                    booking_date=booking_date, batch_result=backend_result,
+                    booking_date=booking_date, batch_result=backend_result, channel_id=intent.get("channel_id"),
                 ),
                 client_msg_id=str(uuid5(NAMESPACE_URL, f"roo:coworking-batch-confirmation:{intent_id}")),
             )

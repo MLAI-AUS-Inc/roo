@@ -326,6 +326,7 @@ async def test_admin_checkin_coworking_batches_deduped_targets(batch_runtime):
     assert {message["user"] for message in batch_runtime["direct_messages"]} == {"U1", "U2"}
     notices = {message["user"]: message["text"] for message in batch_runtime["direct_messages"]}
     reminder = "A committee member will open the space."
+    assert reminder not in result
     assert reminder in notices["U1"]
     assert "drop a message in <#C123>" in notices["U1"]
     assert reminder not in notices["U2"]
@@ -448,7 +449,9 @@ async def test_book_coworking_with_requesting_admin_in_batch(batch_runtime):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("action", ["book_coworking", "admin_checkin_coworking"])
 async def test_mixed_group_uses_one_batch_and_only_sends_slack_receipts(action, batch_runtime):
-    client = FakeCoworkingClient(admin_details={"role": "committee"}, batch_result=_mixed_batch_result())
+    batch_result = _mixed_batch_result()
+    batch_result["results"][1]["booking"]["committee_check_in_required"] = True
+    client = FakeCoworkingClient(admin_details={"role": "committee"}, batch_result=batch_result)
 
     result = await _run_points_action(
         client, action=action, text="check in @Isaak and <@U1>", bridge=_mixed_bridge(),
@@ -460,6 +463,8 @@ async def test_mixed_group_uses_one_batch_and_only_sends_slack_receipts(action, 
     assert client.single_calls == []
     assert "Processed **2** coworking check-ins" in result
     assert "check their bookings in MLAI Chat" in result
+    assert "A committee member will open the space" in result
+    assert "drop a message in this channel" in result
     assert [dm["user"] for dm in batch_runtime["direct_messages"]] == ["U1"]
 
 
@@ -469,6 +474,7 @@ async def test_group_with_only_profile_attendees_also_uses_one_batch(batch_runti
     result = _mixed_batch_result()
     result["results"][0].pop("slack_user_id")
     result["results"][0]["profile_id"] = other_profile
+    result["results"][0]["booking"]["committee_check_in_required"] = True
     client = FakeCoworkingClient(admin_details={"role": "admin"}, batch_result=result)
 
     message = await _run_points_action(
@@ -480,13 +486,19 @@ async def test_group_with_only_profile_attendees_also_uses_one_batch(batch_runti
     assert call["target_slack_user_ids"] == []
     assert call["target_profile_ids"] == (PROFILE_ID, other_profile)
     assert "Processed **2** coworking check-ins" in message
+    assert "A committee member will open the space" in message
     assert batch_runtime["direct_messages"] == []
 
 
 @pytest.mark.asyncio
-async def test_mixed_group_retry_preserves_both_identities_and_operation(monkeypatch, batch_runtime):
+@pytest.mark.parametrize("profile_status_at_replay", ["booked", "cancelled"])
+async def test_mixed_group_delayed_receipt_labels_snapshot_and_opening_guidance(
+    monkeypatch, batch_runtime, profile_status_at_replay,
+):
+    batch_result = _mixed_batch_result()
+    batch_result["results"][1]["booking"]["committee_check_in_required"] = True
     client = FakeCoworkingClient(
-        admin_details={"role": "admin"}, batch_result=_mixed_batch_result(),
+        admin_details={"role": "admin"}, batch_result=batch_result,
         batch_exc=httpx.ReadTimeout("response lost after commit"),
     )
     store = batch_runtime["store"]
@@ -494,12 +506,15 @@ async def test_mixed_group_retry_preserves_both_identities_and_operation(monkeyp
         client, action="admin_checkin_coworking", text="check in @Isaak and <@U1>", bridge=_mixed_bridge(),
     )
     assert "queued the same atomic batch" in result
+    assert "Slack attendees will receive" in result
+    assert "check their bookings in MLAI Chat once the batch is confirmed" in result
     assert batch_runtime["direct_messages"] == []
 
     client.batch_exc = None
     client.batch_result["operation_replayed"] = True
-    for row in client.batch_result["results"]:
-        row["booking"]["operation_booking_current_status"] = "booked"
+    client.batch_result["results"][0]["booking"]["operation_booking_current_status"] = "booked"
+    profile_booking = client.batch_result["results"][1]["booking"]
+    profile_booking["operation_booking_current_status"] = profile_status_at_replay
     current_time = coworking_module._now()
     monkeypatch.setattr(coworking_module, "_now", lambda: current_time + 60)
     [intent] = store.claim_due_batches(limit=1, owner="mixed-retry")
@@ -508,12 +523,65 @@ async def test_mixed_group_retry_preserves_both_identities_and_operation(monkeyp
     assert outcome["status"] == "batch_confirmed"
     assert client.batch_calls[0] == client.batch_calls[1]
     assert len(outcome["child_intent_ids"]) == 1
+    profile_booking["operation_booking_current_status"] = "cancelled"
+    monkeypatch.setattr(coworking_module, "_now", lambda: current_time + 120)
     notification = store.reserve_notification(intent["id"], owner="mixed-notification")
     await coworking_module.deliver_coworking_booking_notification(notification, store=store, client=client)
     [requester_receipt] = batch_runtime["direct_messages"]
     assert requester_receipt["user"] == "UADMIN"
-    assert "2 active" in requester_receipt["text"]
+    message = requester_receipt["text"]
+    assert "Current state" not in message
+    if profile_status_at_replay == "booked":
+        assert "When Roo last checked: 2 active" in message
+        assert "For bookings that are still active" in message
+        assert "drop a message in <#C123>" in message
+    else:
+        assert "When Roo last checked: 1 active, 1 cancelled" in message
+        assert "A committee member will open the space" not in message
     assert store.get(intent["id"])["notification_status"] == "delivered"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("store_method, status", [
+    ("reserve_batch_for_processing", "already queued or processing"),
+    ("mark_batch_confirmed", "already being reconciled"),
+])
+async def test_mixed_group_pending_messages_distinguish_delivery_routes(
+    monkeypatch, batch_runtime, store_method, status,
+):
+    monkeypatch.setattr(batch_runtime["store"], store_method, lambda *args, **kwargs: None)
+    client = FakeCoworkingClient(admin_details={"role": "admin"}, batch_result=_mixed_batch_result())
+
+    message = await _run_points_action(
+        client, action="admin_checkin_coworking", text="check in @Isaak and <@U1>", bridge=_mixed_bridge(),
+    )
+
+    assert status in message
+    assert "Slack attendees will receive" in message
+    assert "in MLAI Chat once the batch is confirmed" in message
+    assert batch_runtime["direct_messages"] == []
+
+
+@pytest.mark.asyncio
+async def test_mixed_group_failure_only_mentions_submitted_slack_attendees():
+    exc = _batch_http_error({
+        "error": "Not enough availability",
+        "errors": [
+            {"slack_user_id": "U1", "error": "No availability"},
+            {"profile_id": PROFILE_ID, "error": "No availability"},
+            {"slack_user_id": "ULEGACY", "error": "No availability"},
+        ],
+    })
+    client = FakeCoworkingClient(admin_details={"role": "admin"}, batch_exc=exc)
+
+    message = await _run_points_action(
+        client, action="admin_checkin_coworking", text="check in @Isaak and <@U1>", bridge=_mixed_bridge(),
+    )
+
+    assert "<@U1>: No availability" in message
+    assert "MLAI profile attendee: No availability" in message
+    assert PROFILE_ID not in message
+    assert "ULEGACY" not in message
 
 
 @pytest.mark.asyncio
