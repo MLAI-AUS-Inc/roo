@@ -3922,6 +3922,10 @@ async def _handle_reaction_added(event: dict):
                 and channel_id == current_settings.ROO_MANUAL_TIME_SLACK_REVIEW_CHANNEL_ID):
             if await manual_time.approve_reaction(current_settings, event):
                 return
+        from .points_claims import approve_reaction as approve_points_claim
+
+        if await approve_points_claim(current_settings, event):
+            return
         boost_recheck = await handle_boost_recheck_reaction(event)
         if boost_recheck.get("handled"):
             return
