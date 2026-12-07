@@ -337,7 +337,7 @@ For admin coworking check-ins:
 - The targets are the non-Roo Slack mentions and verified MLAI Chat recipients
 - The booking date defaults to today when omitted
 - Each attendee pays their own booking cost, including the requester if they are an attendee
-- Use the atomic backend batch for multiple Slack-linked attendees. Reject a group with both Slack-linked attendees and attendees without linked Slack accounts before booking anyone
+- Use one atomic backend batch for multiple attendees, including groups with verified MLAI Chat profiles and Slack mentions
 
 For super admin actions (promote admin, revoke admin, change allowance):
 - Roo must fail fast unless the requester Slack ID is `U05QPB483K9`

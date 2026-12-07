@@ -20,8 +20,14 @@ are labelled as such.
 
 ## 2026-12-07
 
-- Roo rejects coworking check-ins that mix attendees with and without linked
-  Slack accounts before creating bookings, charges, or retry intents. Batch
+- Roo sends mixed Slack and MLAI Chat groups through one backend transaction.
+  Retries preserve every attendee and the operation ID. Roo sends private
+  receipts for Slack attendees and confirms recovered profile groups to the
+  requester. Passed 543 focused Roo checks and 49 backend booking API tests
+  covering opener selection, ledger rollback, replay, and legacy Slack batches.
+
+- The initial review fix rejected mixed coworking groups before creating
+  bookings, charges, or retry intents. Batch
   confirmations keep each attendee's cost in their private receipt, including
   when the requester attends. Passed 595 focused Roo tests across booking,
   points, backend-client, and delivery suites. Two allowance-routing failures

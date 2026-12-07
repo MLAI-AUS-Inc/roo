@@ -40,19 +40,25 @@ def build_coworking_operation_id(idempotency_key: str) -> str:
 
 def build_coworking_batch_intent_key(
     admin_slack_user_id: str,
-    target_slack_user_ids: list[str],
+    target_keys: list[str],
     booking_date: str,
 ) -> str:
     canonical = json.dumps(
         {
             "admin": str(admin_slack_user_id).strip(),
             "date": str(booking_date).strip(),
-            "targets": sorted({str(value).strip() for value in target_slack_user_ids}),
+            "targets": sorted({str(value).strip() for value in target_keys}),
         },
         separators=(",", ":"),
         sort_keys=True,
     )
     return f"coworking-batch:{hashlib.sha256(canonical.encode('utf-8')).hexdigest()}"
+
+
+def _split_batch_targets(targets: list[str]) -> tuple[list[str], tuple[str, ...]]:
+    slack_ids = [target for target in targets if not target.startswith("profile:")]
+    profile_ids = tuple(target.removeprefix("profile:") for target in targets if target.startswith("profile:"))
+    return slack_ids, profile_ids
 
 
 def _now() -> float:
@@ -294,12 +300,16 @@ class CoworkingBookingIntentStore:
         booking_date: str,
         channel_id: Optional[str],
         thread_ts: Optional[str],
+        target_profile_ids: tuple[str, ...] = (),
     ) -> dict[str, Any]:
         """Persist an atomic batch request before any backend mutation."""
         self._ensure_schema()
         current_time = _now()
         admin_id = str(admin_slack_user_id).strip()
-        targets = sorted({str(value).strip() for value in target_slack_user_ids})
+        targets = sorted({
+            *(str(value).strip() for value in target_slack_user_ids),
+            *(f"profile:{value}" for value in target_profile_ids),
+        })
         if not admin_id or not targets or any(not value for value in targets):
             raise ValueError("A batch intent requires an admin and at least one target")
         idempotency_key = build_coworking_batch_intent_key(admin_id, targets, booking_date)
@@ -629,7 +639,7 @@ class CoworkingBookingIntentStore:
                         notification_locked_by = ?,
                         updated_at = ?
                     WHERE id = ?
-                      AND status IN ('confirmed', 'blocked', 'batch_blocked')
+                      AND status IN ('confirmed', 'blocked', 'batch_blocked', 'batch_confirmed')
                       AND (
                         notification_status IN ('pending', 'pending_retry')
                         OR (
@@ -667,7 +677,7 @@ class CoworkingBookingIntentStore:
                     """
                     SELECT id
                     FROM coworking_booking_intents
-                    WHERE status IN ('confirmed', 'blocked', 'batch_blocked')
+                    WHERE status IN ('confirmed', 'blocked', 'batch_blocked', 'batch_confirmed')
                       AND (
                         (
                             notification_status IN ('pending', 'pending_retry')
@@ -720,7 +730,7 @@ class CoworkingBookingIntentStore:
                         notification_delivered_at = ?,
                         updated_at = ?
                     WHERE id = ?
-                      AND status IN ('confirmed', 'blocked', 'batch_blocked')
+                      AND status IN ('confirmed', 'blocked', 'batch_blocked', 'batch_confirmed')
                       AND notification_status = 'delivering'
                       AND notification_locked_by = ?
                     """,
@@ -761,7 +771,7 @@ class CoworkingBookingIntentStore:
                         notification_last_error = ?,
                         updated_at = ?
                     WHERE id = ?
-                      AND status IN ('confirmed', 'blocked', 'batch_blocked')
+                      AND status IN ('confirmed', 'blocked', 'batch_blocked', 'batch_confirmed')
                       AND notification_status = 'delivering'
                       AND notification_locked_by = ?
                     """,
@@ -908,6 +918,7 @@ class CoworkingBookingIntentStore:
         *,
         owner: str,
         backend_result: dict[str, Any],
+        notify_requester: bool = False,
     ) -> Optional[dict[str, Any]]:
         """Commit the batch outcome and every member notification atomically."""
         self._ensure_schema()
@@ -932,16 +943,18 @@ class CoworkingBookingIntentStore:
                 booking_date = str(batch_row["booking_date"])
                 from .clients.mlai_backend import validate_coworking_booking_batch_result
 
+                slack_ids, profile_ids = _split_batch_targets(self.batch_target_user_ids(dict(batch_row)))
                 backend_result = validate_coworking_booking_batch_result(
                     backend_result,
                     expected_date=booking_date,
                     expected_admin_slack_user_id=admin_id,
-                    expected_target_slack_user_ids=self.batch_target_user_ids(
-                        dict(batch_row)
-                    ),
+                    expected_target_slack_user_ids=slack_ids,
+                    expected_target_profile_ids=profile_ids,
                 )
                 child_ids: list[int] = []
                 for result in results:
+                    if result.get("profile_id") is not None:
+                        continue
                     slack_user_id = str(result["slack_user_id"])
                     booking_result = {
                         **dict(result["booking"]),
@@ -1037,17 +1050,20 @@ class CoworkingBookingIntentStore:
                         (child_key,),
                     ).fetchone()
                     child_ids.append(int(child["id"]))
+                notify_batch = bool(notify_requester and profile_ids)
                 cursor = conn.execute(
                     """
                     UPDATE coworking_booking_intents
                     SET status = 'batch_confirmed', locked_until = NULL,
                         locked_by = NULL, last_error = NULL,
                         backend_result_json = ?, confirmed_at = ?,
-                        notification_status = 'not_required',
-                        notification_next_attempt_at = NULL, updated_at = ?
+                        notification_status = ?,
+                        notification_next_attempt_at = ?, updated_at = ?
                     WHERE id = ? AND status = 'batch_processing' AND locked_by = ?
                     """,
-                    (json.dumps(backend_result, sort_keys=True), current_time, current_time,
+                    (json.dumps(backend_result, sort_keys=True), current_time,
+                     'pending' if notify_batch else 'not_required',
+                     current_time if notify_batch else None, current_time,
                      int(intent_id), str(owner)),
                 )
                 if cursor.rowcount != 1:
@@ -1361,7 +1377,22 @@ async def deliver_coworking_booking_notification(
     mutation_status = str(intent.get("status") or "")
     delivery = None
     try:
-        if mutation_status == "batch_blocked":
+        if mutation_status == "batch_confirmed":
+            from .skills.executor import SkillExecutor
+
+            backend_result = json.loads(str(intent["backend_result_json"]))
+            formatter = executor or SkillExecutor()
+            delivered = _safe_send_dm(
+                user_id=requested_by_slack_id,
+                text=formatter._format_admin_coworking_batch_success(
+                    booking_date=booking_date, batch_result=backend_result,
+                ),
+                client_msg_id=str(uuid5(NAMESPACE_URL, f"roo:coworking-batch-confirmation:{intent_id}")),
+            )
+            if not delivered:
+                raise RuntimeError("Slack did not confirm coworking batch confirmation delivery")
+            delivery = {"mode": "requester_direct_message"}
+        elif mutation_status == "batch_blocked":
             error_code = str(intent.get("last_error") or "unexpected_error")
             delivered = _safe_send_dm(
                 user_id=requested_by_slack_id,
@@ -1666,6 +1697,19 @@ async def process_coworking_booking_intent(
     )
 
 
+async def submit_coworking_booking_batch(client, store, intent: dict[str, Any]) -> dict:
+    slack_ids, profile_ids = _split_batch_targets(store.batch_target_user_ids(intent))
+    profile_args = {"target_profile_ids": profile_ids} if profile_ids else {}
+    return await client.book_coworking_many(
+        admin_slack_user_id=str(intent["requested_by_slack_id"]),
+        target_slack_user_ids=slack_ids,
+        booking_date=str(intent["booking_date"]),
+        slack_channel_id=intent.get("channel_id"),
+        operation_id=build_coworking_operation_id(str(intent["idempotency_key"])),
+        **profile_args,
+    )
+
+
 async def process_coworking_booking_batch_intent(
     intent: dict[str, Any],
     *,
@@ -1680,14 +1724,7 @@ async def process_coworking_booking_batch_intent(
     if not owner:
         return {"status": "stale", "intent_id": intent_id}
     try:
-        targets = store.batch_target_user_ids(intent)
-        backend_result = await client.book_coworking_many(
-            admin_slack_user_id=str(intent.get("requested_by_slack_id") or ""),
-            target_slack_user_ids=targets,
-            booking_date=str(intent["booking_date"]),
-            slack_channel_id=intent.get("channel_id"),
-            operation_id=build_coworking_operation_id(str(intent["idempotency_key"])),
-        )
+        backend_result = await submit_coworking_booking_batch(client, store, intent)
     except Exception as exc:
         error = coworking_failure_code(exc)
         if is_retryable_coworking_exception(exc):
@@ -1716,7 +1753,7 @@ async def process_coworking_booking_batch_intent(
             post_public_message=False,
         )
     confirmed = store.mark_batch_confirmed(
-        intent_id, owner=owner, backend_result=backend_result
+        intent_id, owner=owner, backend_result=backend_result, notify_requester=True
     )
     if confirmed is None:
         return {"status": "stale", "intent_id": intent_id}

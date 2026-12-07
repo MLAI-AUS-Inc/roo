@@ -531,6 +531,35 @@ async def test_book_coworking_many_uses_canonical_endpoint_and_deduped_payload(m
     assert captured["json"]["operation_id"] == "00000000-0000-4000-8000-000000000098"
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("profile_matches", [True, False])
+async def test_mixed_coworking_batch_does_not_send_legacy_target_list(monkeypatch, profile_matches):
+    profile_id = "00000000-0000-4000-8000-000000000097"
+    response_body = valid_coworking_batch_result()
+    response_body["results"][1].pop("slack_user_id")
+    response_body["results"][1]["profile_id"] = profile_id if profile_matches else (
+        "00000000-0000-4000-8000-000000000096"
+    )
+
+    async def fake_request(method, endpoint, **kwargs):
+        assert kwargs["json"]["target_user_keys"] == ["U1", f"profile:{profile_id}"]
+        assert "target_slack_user_ids" not in kwargs["json"]
+        request = httpx.Request(method, f"https://backend.test{endpoint}")
+        return httpx.Response(201, request=request, json=response_body)
+
+    client = MLAIBackendClient(base_url="https://backend.test", api_key="roo-api-key")
+    monkeypatch.setattr(client, "_request", fake_request)
+    call = client.book_coworking_many(
+        admin_slack_user_id="UADMIN", target_slack_user_ids=["U1"],
+        target_profile_ids=(profile_id,), booking_date="2026-07-04",
+    )
+    if profile_matches:
+        assert await call == response_body
+    else:
+        with pytest.raises(MLAIBackendUnavailableError, match="contradictory coworking batch row"):
+            await call
+
+
 def valid_coworking_batch_result():
     def row(slack_user_id, booking_id):
         return {

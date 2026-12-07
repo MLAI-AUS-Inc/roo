@@ -19,7 +19,14 @@ import asyncio
 import hashlib
 from ...bridge_mentions import BridgeRecipient, VerifiedBridgeContext
 from ...points_awards import ChatAwardRetryableError, confirmed_manual_award, slack_plain_label
-from ...coworking_booking_intents import build_coworking_operation_id, coworking_failure_code, deliver_coworking_booking_notification, get_coworking_intent_store, is_retryable_coworking_exception
+from ...coworking_booking_intents import (
+    build_coworking_operation_id,
+    coworking_failure_code,
+    deliver_coworking_booking_notification,
+    get_coworking_intent_store,
+    is_retryable_coworking_exception,
+    submit_coworking_booking_batch,
+)
 from ...points_flex import build_points_flex_delete_blocks, build_points_flex_preview_blocks, get_points_flex_store, issue_points_flex_confirmation, issue_points_flex_deletion, parse_lifetime_earned
 from ...points_request_approval import build_points_request_metadata, build_points_request_record, remember_points_request_summary
 import calendar
@@ -2691,35 +2698,23 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
         if not self._is_full_points_admin_details(admin_details):
             return self._full_points_admin_denial(admin_details, "check people in for coworking")
 
-        # The atomic backend batch only accepts Slack IDs. Reject mixed groups
-        # before booking anyone or recording a retryable intent.
-        if profile_targets and target_slack_ids:
-            return (
-                f"🛑 I can't check in a group with both Slack-linked members and members "
-                f"without linked Slack accounts for *{booking_date}*. "
-                "No bookings or Roo Points charges were created."
-            )
-        if not target_slack_ids:
-            profile_messages = [
-                await self._book_coworking_for_profile(
-                    client=client,
-                    admin_user_id=user_id,
-                    recipient=recipient,
-                    booking_date=booking_date,
-                    channel_id=channel_id,
-                )
-                for recipient in profile_targets
-            ]
-            return "\n\n".join(profile_messages)
-
-        if len(target_slack_ids) > 1:
+        if len(profile_targets) + len(target_slack_ids) > 1:
             return await self._book_coworking_many_for_admin(
                 client=client,
                 admin_user_id=user_id,
                 target_user_ids=target_slack_ids,
+                target_profile_ids=tuple(recipient.profile_id for recipient in profile_targets),
                 booking_date=booking_date,
                 channel_id=channel_id,
                 thread_ts=thread_ts,
+            )
+        if not target_slack_ids:
+            return await self._book_coworking_for_profile(
+                client=client,
+                admin_user_id=user_id,
+                recipient=profile_targets[0],
+                booking_date=booking_date,
+                channel_id=channel_id,
             )
         try:
             return await self._book_coworking_with_intent(
@@ -3041,25 +3036,33 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
         batch_result: dict,
     ) -> str:
         target_count = int(batch_result.get("target_count") or 0)
+        results = batch_result["results"]
+        has_profile_targets = any(row.get("profile_id") for row in results)
+        has_slack_targets = any(row.get("slack_user_id") for row in results)
+        receipts = []
+        if has_profile_targets:
+            receipts.append("Attendees booked by MLAI profile can check their bookings in MLAI Chat.")
+        if has_slack_targets:
+            recipients = "Attendees booked by Slack ID" if has_profile_targets else "Each member"
+            receipts.append(f"{recipients} will receive their booking and Roo Points details privately.")
+        receipt_message = " ".join(receipts)
         if batch_result.get("operation_replayed") is True:
             current_statuses = [
                 str(row.get("booking", {}).get("operation_booking_current_status") or "")
-                for row in batch_result.get("results", [])
-                if isinstance(row, dict) and isinstance(row.get("booking"), dict)
+                for row in results
             ]
             active_count = sum(status == "booked" for status in current_statuses)
             inactive_count = len(current_statuses) - active_count
             return (
                 f"I recovered the earlier coworking batch for **{booking_date}**. "
                 f"Current state: {active_count} active, {inactive_count} cancelled or removed. "
-                "No new bookings or Roo Points charges were created by this retry; "
-                "each member will receive the accurate current state privately."
+                f"No new bookings or Roo Points charges were created by this retry. {receipt_message}"
             )
+        retry_message = " Any failed private delivery is queued for retry." if has_slack_targets else ""
         return (
             "You beauty! 🎉\n\n"
             f"Processed **{target_count}** coworking check-ins for **{booking_date}**. "
-            "Each member will receive their booking and Roo Points details privately; "
-            "any failed delivery is queued for retry."
+            f"{receipt_message}{retry_message}"
             f"\n\n{NO_FOOD_REMINDER}"
         )
 
@@ -3108,6 +3111,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
         client,
         admin_user_id: str,
         target_user_ids: list[str],
+        target_profile_ids: tuple[str, ...] = (),
         booking_date: str,
         channel_id: Optional[str],
         thread_ts: Optional[str],
@@ -3117,6 +3121,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
             intent = store.record_batch_intent(
                 admin_slack_user_id=admin_user_id,
                 target_slack_user_ids=target_user_ids,
+                target_profile_ids=target_profile_ids,
                 booking_date=booking_date,
                 channel_id=channel_id,
                 thread_ts=thread_ts,
@@ -3142,15 +3147,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
             )
         owner = str(leased_intent.get("locked_by") or "")
         try:
-            result = await client.book_coworking_many(
-                admin_slack_user_id=admin_user_id,
-                target_slack_user_ids=target_user_ids,
-                booking_date=booking_date,
-                slack_channel_id=channel_id,
-                operation_id=build_coworking_operation_id(
-                    str(leased_intent["idempotency_key"])
-                ),
-            )
+            result = await submit_coworking_booking_batch(client, store, leased_intent)
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 400:
                 store.mark_batch_blocked(
