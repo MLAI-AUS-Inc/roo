@@ -2691,21 +2691,29 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
         if not self._is_full_points_admin_details(admin_details):
             return self._full_points_admin_denial(admin_details, "check people in for coworking")
 
-        profile_messages = [
-            await self._book_coworking_for_profile(
-                client=client,
-                admin_user_id=user_id,
-                recipient=recipient,
-                booking_date=booking_date,
-                channel_id=channel_id,
+        # The atomic backend batch only accepts Slack IDs. Reject mixed groups
+        # before booking anyone or recording a retryable intent.
+        if profile_targets and target_slack_ids:
+            return (
+                f"🛑 I can't check in a group with both Slack-linked members and members "
+                f"without linked Slack accounts for *{booking_date}*. "
+                "No bookings or Roo Points charges were created."
             )
-            for recipient in profile_targets
-        ]
         if not target_slack_ids:
+            profile_messages = [
+                await self._book_coworking_for_profile(
+                    client=client,
+                    admin_user_id=user_id,
+                    recipient=recipient,
+                    booking_date=booking_date,
+                    channel_id=channel_id,
+                )
+                for recipient in profile_targets
+            ]
             return "\n\n".join(profile_messages)
 
         if len(target_slack_ids) > 1:
-            slack_result = await self._book_coworking_many_for_admin(
+            return await self._book_coworking_many_for_admin(
                 client=client,
                 admin_user_id=user_id,
                 target_user_ids=target_slack_ids,
@@ -2713,35 +2721,24 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
                 channel_id=channel_id,
                 thread_ts=thread_ts,
             )
-        else:
-            try:
-                slack_result = await self._book_coworking_with_intent(
-                    client=client,
-                    target_user_id=target_slack_ids[0],
-                    requested_by_user_id=user_id,
-                    booking_date=booking_date,
-                    channel_id=channel_id,
-                    thread_ts=thread_ts,
-                    admin_checkin=True,
-                )
-            except httpx.HTTPStatusError as exc:
-                if exc.response.status_code != 400:
-                    raise
-                slack_result = await self._format_admin_coworking_bad_request(
-                    client=client,
-                    target_user_id=target_slack_ids[0],
-                    exc=exc,
-                )
-        if not profile_messages:
-            return slack_result
-        extra = "\n\n".join(profile_messages)
-        if isinstance(slack_result, str):
-            return f"{slack_result}\n\n{extra}"
-        if isinstance(slack_result, dict) and not slack_result.get("suppress_post"):
-            message = str(slack_result.get("message") or "")
-            return {**slack_result, "message": f"{message}\n\n{extra}" if message else extra}
-        # The Slack-ID result was already delivered; reply with the rest.
-        return extra
+        try:
+            return await self._book_coworking_with_intent(
+                client=client,
+                target_user_id=target_slack_ids[0],
+                requested_by_user_id=user_id,
+                booking_date=booking_date,
+                channel_id=channel_id,
+                thread_ts=thread_ts,
+                admin_checkin=True,
+            )
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code != 400:
+                raise
+            return await self._format_admin_coworking_bad_request(
+                client=client,
+                target_user_id=target_slack_ids[0],
+                exc=exc,
+            )
 
 
     def _coworking_booking_already_queued_message(
@@ -3062,8 +3059,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
             "You beauty! 🎉\n\n"
             f"Processed **{target_count}** coworking check-ins for **{booking_date}**. "
             "Each member will receive their booking and Roo Points details privately; "
-            "any failed delivery is queued for retry.\n\n"
-            "Admin Roo Points were not charged."
+            "any failed delivery is queued for retry."
             f"\n\n{NO_FOOD_REMINDER}"
         )
 

@@ -4409,6 +4409,47 @@ async def test_coworking_bridged_admin_checkin_books_slackless_member_by_profile
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["book_coworking", "admin_checkin_coworking"])
+async def test_coworking_mixed_checkin_creates_no_bookings_or_charges(action, tmp_path, monkeypatch):
+    store = coworking_intent_store(tmp_path / "intents.db")
+    booking_request = httpx.Request("POST", "https://backend.test/api/v1/points/coworking/book/")
+    refusal = httpx.Response(
+        400, request=booking_request, json={"code": "committee_booking_required"},
+    )
+    client = FakeProfileCheckinCoworkingClient(
+        role="committee",
+        profile_exception=httpx.HTTPStatusError(
+            "No opener booked", request=booking_request, response=refusal,
+        ),
+    )
+    monkeypatch.setattr("roo.utils.get_current_date", lambda: date(2026, 12, 5))
+    patch_skill_dependency(monkeypatch, 'get_coworking_intent_store', lambda: store)
+    patch_skill_dependency(monkeypatch, 'send_dm', lambda *args, **kwargs: {"ok": True})
+    monkeypatch.setattr(slack_client_module, "get_bot_user_id", lambda: "UROO")
+
+    result = await SkillExecutor()._handle_points_action(
+        client=client,
+        action=action,
+        params={},
+        text="<@UROO> book in @Isaak and <@UADMIN> today",
+        user_id="UADMIN",
+        channel_id="C123",
+        thread_ts="111.222",
+        skill=SimpleNamespace(name="mlai-points"),
+        verified_bridge_context=_bridge_context(
+            (ISAAK_PROFILE, "Isaak Eriksson", ("Isaak",), None),
+        ),
+    )
+
+    # These backend calls create both the booking and its debit. An intent could
+    # also submit a booking later, so the refusal must leave the queue empty.
+    assert client.profile_args == []
+    assert client.book_args is None
+    assert store.counts_by_status() == {}
+    assert "No bookings or Roo Points charges were created" in result
+
+
+@pytest.mark.asyncio
 async def test_coworking_bridged_admin_checkin_prefers_recipient_slack_alias(tmp_path, monkeypatch):
     store = coworking_intent_store(tmp_path / "intents.db")
     client = FakeProfileCheckinCoworkingClient()

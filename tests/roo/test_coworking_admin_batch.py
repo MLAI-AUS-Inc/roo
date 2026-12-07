@@ -298,7 +298,6 @@ async def test_admin_checkin_coworking_batches_deduped_targets(batch_runtime):
     assert client.single_calls == []
     assert "Processed **2** coworking check-ins" in result
     assert "<@U1>" not in result and "<@U2>" not in result and "8" not in result
-    assert "Admin Roo Points were not charged" in result
     assert {message["user"] for message in batch_runtime["direct_messages"]} == {"U1", "U2"}
     notices = {message["user"]: message["text"] for message in batch_runtime["direct_messages"]}
     reminder = "A committee member will open the space."
@@ -402,19 +401,23 @@ async def test_replayed_cancelled_batch_reports_current_state(batch_runtime):
 
 
 @pytest.mark.asyncio
-async def test_book_coworking_with_tagged_users_routes_to_admin_batch_flow():
-    client = FakeCoworkingClient(admin_details={"role": "committee"})
+async def test_book_coworking_with_requesting_admin_in_batch(batch_runtime):
+    batch_result = _batch_result()
+    batch_result["results"][0]["slack_user_id"] = "UADMIN"
+    client = FakeCoworkingClient(admin_details={"role": "committee"}, batch_result=batch_result)
 
     result = await _run_points_action(
         client,
         action="book_coworking",
-        text="book <@U1> <@U2> in today",
+        text="book <@UADMIN> <@U2> in today",
     )
 
-    assert client.batch_calls[0]["target_slack_user_ids"] == ["U1", "U2"]
+    assert client.batch_calls[0]["target_slack_user_ids"] == ["UADMIN", "U2"]
     UUID(client.batch_calls[0]["operation_id"])
     assert "Processed **2** coworking check-ins" in result
-    assert "Admin Roo Points were not charged" in result
+    assert "Admin Roo Points were not charged" not in result
+    admin_notice = next(dm for dm in batch_runtime["direct_messages"] if dm["user"] == "UADMIN")
+    assert "Cost: 8 points" in admin_notice["text"]
 
 
 @pytest.mark.asyncio

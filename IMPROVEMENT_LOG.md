@@ -20,6 +20,13 @@ are labelled as such.
 
 ## 2026-12-07
 
+- Roo rejects coworking check-ins that mix attendees with and without linked
+  Slack accounts before creating bookings, charges, or retry intents. Batch
+  confirmations keep each attendee's cost in their private receipt, including
+  when the requester attends. Passed 595 focused Roo tests across booking,
+  points, backend-client, and delivery suites. Two allowance-routing failures
+  in the broader points suite also reproduce on `origin/main`.
+
 - Added tagged volunteer-time claims behind `ROO_POINTS_CLAIMS_ENABLED`
   (default off). One bounded model read decides whether the activity and time
   are clear; Roo asks only for what is missing, with buttons that MLAI Chat can
