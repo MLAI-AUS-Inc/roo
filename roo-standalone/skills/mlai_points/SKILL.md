@@ -18,6 +18,7 @@ routing:
     - {text: "how busy was the coworking space in may?", action: coworking_report}
     - {text: "give 10 points to @member for organising the meetup", action: award_points}
     - {text: "link", action: link_founder_account}
+    - {text: "points for helping at an event", action: request_points}
     - {text: "estimate how many roo points for adding MFA after signup", action: estimate_points}
     - {text: "how many points is this task worth", action: estimate_points}
     - {text: "show the rate card", action: view_rate_card}
@@ -128,13 +129,13 @@ actions:
   - name: view_rate_card
     description: List the rate card.
   - name: estimate_points
-    description: Estimate matched work; ask if no close rate.
+    description: Price future work; never claims.
     params:
       task_description: {type: string, description: "Work to price."}
   - name: topup_points
     description: Buy a Roo points top-up pack.
   - name: request_points
-    description: Ask admins to grant points, including claiming volunteer time with or without an amount.
+    description: Claim points for own work or volunteering.
     params:
       points: {type: integer}
       reason: {type: string}

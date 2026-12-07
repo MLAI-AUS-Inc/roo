@@ -1120,7 +1120,28 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
         if action == "view_rate_card" and self._is_points_estimate_request(text, params):
             action = "estimate_points"
             params["action"] = action
+        # "points for <what I did>" is a claim; only explicit estimate wording prices work.
+        if action in {"estimate_points", "view_rate_card"} and self._is_volunteer_claim_wording(text):
+            action = "request_points"
+            params["action"] = action
         return action
+
+
+    def _is_volunteer_claim_wording(self, text: str) -> bool:
+        """A member asking for points for their own work, while tag-Roo claims are on."""
+        from ...points_claims import claims_enabled
+
+        if not claims_enabled(get_settings()):
+            return False
+        normalized = " ".join(str(text or "").lower().split())
+        if self._has_points_estimate_marker(normalized) or self._is_explicit_rate_card_request(text):
+            return False
+        return bool(re.search(
+            r"\b(?:points?|pts|roo)\s+for\b"
+            r"|\b(?:request|claim)(?:ing)?\b.*\bpoints?\b"
+            r"|\b(?:can|could|may)\s+i\s+(?:get|have|claim)\b.*\bpoints?\b",
+            normalized,
+        ))
 
 
     def _resolve_points_admin_management_action(
@@ -3997,6 +4018,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
                 )
 
             from ...points_claims import claims_enabled, start_claim
+            from ...slack_client import get_bot_user_id
 
             settings = get_settings()
             try:
@@ -4025,8 +4047,6 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
                 return "Points requests need a positive number of points."
             if not reason:
                 return "What are you requesting the points for? Try `request 5 points for helping at the event`."
-
-            from ...slack_client import get_bot_user_id
 
             try:
                 bot_id = get_bot_user_id()
