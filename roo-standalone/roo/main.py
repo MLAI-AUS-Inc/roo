@@ -1036,7 +1036,10 @@ async def _explain_bridge_refusal(event: dict[str, Any], code: str, settings: Se
 async def _handle_points_claim_reply(event: dict[str, Any], *, slack_team_id: str, source: str) -> bool:
     """Give an open points claim the first look at its owner's thread reply."""
     from .points_claims import handle_thread_reply
+    from .thread_awards import is_thread_award_request
 
+    if is_thread_award_request(str(event.get("text") or "")):
+        return False
     try:
         return await handle_thread_reply(get_settings(), event, team_id=slack_team_id)
     except Exception as exc:
@@ -3665,6 +3668,7 @@ async def _handle_mention(event: dict):
 async def _handle_mention_with_context(event: dict):
     """Handle one Slack message that has passed the addressing gate."""
     retry_bridge_award = False
+    thread_award_outcome = None
     try:
         user_id = event.get("user")
         text = event.get("text", "")
@@ -3716,6 +3720,10 @@ async def _handle_mention_with_context(event: dict):
             and result_data.get("action") in {"award", "award_points"}
         )
 
+        if (result.get("skill_used") == "mlai-points (fast)"
+                and result_data.get("action") == "award_thread_points"):
+            thread_award_outcome = f"roo-thread-outcome:{event.get('_slack_team_id')}:{channel_id}:{event.get('ts')}"
+
         response = None
         if result.get("message") and not result.get("suppress_post"):
             post_kwargs = {
@@ -3726,22 +3734,23 @@ async def _handle_mention_with_context(event: dict):
             if result.get("blocks"):
                 post_kwargs["blocks"] = result["blocks"]
             bridge_context = event.get("_verified_bridge_context") if retry_bridge_award else None
-            if bridge_context is not None:
-                post_kwargs["client_msg_id"] = str(uuid5(
-                    NAMESPACE_URL,
-                    f"roo-chat-outcome:{bridge_context.source_event_id}",
-                ))
+            outcome_key = (
+                f"roo-chat-outcome:{bridge_context.source_event_id}" if bridge_context is not None
+                else thread_award_outcome
+            )
+            if outcome_key:
+                post_kwargs["client_msg_id"] = str(uuid5(NAMESPACE_URL, outcome_key))
             try:
                 response = post_message(**post_kwargs)
             except Exception as exc:
                 slack_error = getattr(exc, "response", None)
-                if bridge_context is None or slack_error is None or slack_error.get("error") != "duplicate_message":
+                if not outcome_key or slack_error is None or slack_error.get("error") != "duplicate_message":
                     raise
                 response = {"error": "duplicate_message"}
-            if bridge_context is not None and (not response or not (
+            if outcome_key and (not response or not (
                 response.get("ok") or response.get("error") == "duplicate_message"
             )):
-                raise RuntimeError("Chat outcome notification was not confirmed")
+                raise RuntimeError("Award outcome notification was not confirmed")
             await _maybe_attach_content_factory_progress(
                 result.get("data"),
                 response,
@@ -3760,6 +3769,10 @@ async def _handle_mention_with_context(event: dict):
         print(f"❌ Error handling mention error_type={e.__class__.__name__}")
         from .points_awards import ChatAwardRetryableError
 
+        if thread_award_outcome:
+            # A ledger operation may already have committed. Release the receipt
+            # for redelivery of this command instead of inviting a new award.
+            raise
         if event.get("_verified_bridge_context") is not None and (
             retry_bridge_award or isinstance(e, ChatAwardRetryableError)
         ):

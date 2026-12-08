@@ -296,8 +296,8 @@ Member event discounts bought with Roo Points, private confirmation and recovery
 are described in [the event discount guide](docs/event-discounts.md).
 The capability is disabled by default and requires the matching backend feature.
 
-Manual awards to MLAI Chat members without Slack, verified mention context and
-safe retries are described in [the Chat points guide](docs/chat-points.md).
+Thread commenter awards, including awards to MLAI Chat members without Slack,
+are described in [the Chat points guide](docs/chat-points.md#award-everyone-who-replied-to-a-thread).
 
 See [Points Admin management](docs/points-admin-management.md) for environment-specific
 Slack authority, workspace validation and the backend-first rollout.

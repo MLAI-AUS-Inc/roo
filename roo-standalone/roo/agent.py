@@ -43,6 +43,7 @@ from .logging_safety import (
 )
 from .skills.loader import Skill, load_skills, load_skill_report
 from .skills.executor import SkillExecutor
+from .thread_awards import is_thread_award_request
 from .slack_client import get_thread_messages
 from .request_context import (
     ChannelMetadata, RequestContext, RequestContextConflict, build_request_context,
@@ -145,6 +146,16 @@ class RooAgent:
         # Validate before mention-cleaning can resolve the bot identity.
         routing_started_at = time.monotonic()
         implicit_addressing = bool(kwargs.get("implicit_addressing"))
+        if is_thread_award_request(text):
+            if implicit_addressing:
+                return self._implicit_action_blocked("mlai-points", "award_thread_points")
+            if self._surface != "public" or not self._get_skill_by_name("mlai-points"):
+                return {"message": "Thread awards are unavailable here.", "skill_used": None}
+            return await self._execute_fast_points(
+                user_id, "award_thread_points", text=text, channel_id=channel_id,
+                thread_ts=thread_ts, current_message_ts=kwargs.get("current_message_ts"),
+                verified_bridge_context=kwargs.get("verified_bridge_context"),
+            )
         clean_text = self._clean_mention(text)
         thread_context = self._get_thread_context(channel_id, thread_ts)
         stripped_text, delegation = extract_content_factory_delegation(clean_text)
@@ -1161,6 +1172,8 @@ class RooAgent:
 
         ClientClass = skill.get_client_class("MLAIBackendClient")
         if not ClientClass:
+            if action == "award_thread_points":
+                return {"message": "Thread awards are unavailable here.", "skill_used": None}
             return None
             
         try:
@@ -1171,7 +1184,15 @@ class RooAgent:
                 internal_api_key=settings.INTERNAL_API_KEY or settings.ROO_API_KEY or settings.MLAI_API_KEY,
             )
             
-            if action in {"quote_event_discount", "redeem_event_discount", "list_event_redemptions"}:
+            if action == "award_thread_points":
+                msg = await self.skill_executor._award_thread_points(
+                    client=client, user_id=user_id, text=kwargs["text"],
+                    channel_id=kwargs["channel_id"], thread_ts=kwargs["thread_ts"],
+                    command_ts=kwargs.get("current_message_ts"),
+                    verified_bridge_context=kwargs.get("verified_bridge_context"),
+                )
+
+            elif action in {"quote_event_discount", "redeem_event_discount", "list_event_redemptions"}:
                 msg = await self.skill_executor._handle_points_action(
                     client=client, action=action, params={},
                     text=kwargs.get("text", ""), user_id=user_id,
