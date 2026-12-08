@@ -159,6 +159,109 @@ def test_validate_tool_call_decisions():
     with pytest.raises(ValueError):
         router._validate_tool_call("mlai-points", {}, by_name)
 
+def test_f04_rejects_wrong_parameter_type():
+    skill = _skill(
+        "f04-test",
+        actions=[
+            {
+                "name": "update",
+                "params": {
+                    "count": {"type": "integer"},
+                },
+            }
+        ],
+    )
+
+    with pytest.raises(ValueError):
+        router._validate_tool_call(
+            "f04-test",
+            {"action": "update", "count": "not-an-integer"},
+            {"f04-test": skill},
+        )
+
+
+def test_f04_rejects_parameters_from_another_action():
+    skill = _skill(
+        "f04-test",
+        actions=[
+            {
+                "name": "read",
+                "params": {
+                    "record_id": {"type": "string"},
+                },
+            },
+            {
+                "name": "delete",
+                "params": {
+                    "confirmation": {"type": "boolean"},
+                },
+            },
+        ],
+    )
+
+    with pytest.raises(ValueError):
+        router._validate_tool_call(
+            "f04-test",
+            {
+                "action": "read",
+                "record_id": "record-123",
+                "confirmation": True,
+            },
+            {"f04-test": skill},
+        )
+
+def test_f04_rejects_invalid_enum():
+    skill = _skill(
+        "f04-test",
+        actions=[
+            {
+                "name": "update",
+                "params": {
+                    "mode": {
+                        "type": "string",
+                        "enum": ["preview", "apply"],
+                    }
+                },
+            }
+        ],
+    )
+
+    with pytest.raises(ValueError):
+        router._validate_tool_call(
+            "f04-test",
+            {"action": "update", "mode": "delete_everything"},
+            {"f04-test": skill},
+        )
+
+
+@pytest.mark.parametrize(
+    "value",
+    [-1, 101],
+)
+def test_f04_rejects_out_of_range_values(value):
+    skill = _skill(
+        "f04-test",
+        actions=[
+            {
+                "name": "update",
+                "params": {
+                    "percentage": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 100,
+                    }
+                },
+            }
+        ],
+    )
+
+    with pytest.raises(ValueError):
+        router._validate_tool_call(
+            "f04-test",
+            {"action": "update", "percentage": value},
+            {"f04-test": skill},
+        )
+
 
 def test_route_returns_decision_and_retries_once(monkeypatch):
     calls = []

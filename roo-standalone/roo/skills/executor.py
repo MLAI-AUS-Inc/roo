@@ -7,6 +7,7 @@ from .registry import EXECUTORS
 from ..points_awards import ChatAwardRetryableError
 from ..request_context import RequestContext, validate_identity
 from ..backend_identity import get_backend_actor_context
+from .action_validation import validate_action_params
 
 class SkillExecutor:
     def __init__(self, executors=None):
@@ -64,6 +65,19 @@ class SkillExecutor:
             # LLM parameter-extraction call was removed in Phase 4 of the
             # routing redesign — executors parse remaining details from the text.
             params = dict(param_overrides or {})
+            if skill.action_names():
+                try:
+                    _, params = validate_action_params(
+                        skill,
+                        params,
+                        strict=True,
+                    )
+                except ValueError:
+                    return SkillResult(
+                        success=False,
+                        message="The requested action has invalid parameters.",
+                        error="invalid_action_parameters",
+                    )
             if skill.name == "studio-client-balance":
                 params = {key: value for key, value in params.items()
                           if key in {"action", "month", "months", "client"}}

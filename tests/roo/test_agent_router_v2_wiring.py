@@ -10,10 +10,6 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str((Path(__file__).resolve().parents[2] / "roo-standalone")))
 sys.modules.setdefault("frontmatter", SimpleNamespace(load=lambda *args, **kwargs: None))
-fake_executor_module = types.ModuleType("roo.skills.executor")
-fake_executor_module.SkillExecutor = type("SkillExecutor", (), {})
-fake_executor_module.SkillResult = type("SkillResult", (), {})
-sys.modules.setdefault("roo.skills.executor", fake_executor_module)
 
 from roo.agent import RooAgent
 from roo.router import RouteDecision

@@ -119,3 +119,94 @@ class MissingExecute(SkillExecutorInterface):
 def test_interface_cannot_be_instantiated_without_execute():
     with pytest.raises(TypeError, match='abstract'):
         MissingExecute()
+
+@pytest.mark.asyncio
+async def test_f04_executor_rejects_invalid_action_parameters():
+    skill = Skill(
+        name="f04-test",
+        description="Test skill",
+        content="",
+        path=Path("."),
+        actions=[
+            {
+                "name": "update",
+                "params": {
+                    "percentage": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 100,
+                    }
+                },
+            },
+            {
+                "name": "read",
+                "params": {},
+            },
+        ],
+    )
+
+    fake = SimpleNamespace(
+        execute=AsyncMock(return_value="Executed")
+    )
+    coordinator = SkillExecutor(executors={"f04-test": fake})
+
+    invalid_cases = [
+        {"action": "update", "percentage": "invalid"},
+        {"action": "update", "percentage": -1},
+        {"action": "update", "percentage": 101},
+        {"action": "read", "percentage": 50},
+        {"action": "unknown"},
+    ]
+
+    for params in invalid_cases:
+        fake.execute.reset_mock()
+
+        result = await coordinator.execute(
+            skill,
+            "Perform action",
+            "UHUMAN",
+            param_overrides=params,
+        )
+
+        assert not result.success
+        fake.execute.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_f04_executor_accepts_valid_action_parameters():
+    skill = Skill(
+        name="f04-test",
+        description="Test skill",
+        content="",
+        path=Path("."),
+        actions=[
+            {
+                "name": "update",
+                "params": {
+                    "percentage": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 100,
+                    }
+                },
+            }
+        ],
+    )
+
+    fake = SimpleNamespace(
+        execute=AsyncMock(return_value="Executed")
+    )
+    coordinator = SkillExecutor(executors={"f04-test": fake})
+
+    result = await coordinator.execute(
+        skill,
+        "Perform action",
+        "UHUMAN",
+        param_overrides={
+            "action": "update",
+            "percentage": 50,
+        },
+    )
+
+    assert result.success
+    fake.execute.assert_awaited_once()
