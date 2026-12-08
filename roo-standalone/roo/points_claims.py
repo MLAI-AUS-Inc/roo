@@ -201,6 +201,12 @@ GENERIC_HELP = re.compile(
 )
 
 
+TIME_WORDS = re.compile(
+    r"\d\s*(?:h|hr|hrs|m|min|mins|am|pm)\b"
+    r"|\b(?:hours?|hrs?|minutes?|mins?|half\s+(?:an\s+)?hour|all\s+day|half\s+(?:a\s+)?day|morning|afternoon|evening|night)\b"
+)
+
+
 def _quoted(quote: str, text: Optional[str]) -> bool:
     """True when the model's quote is really in the member's words (always true without text)."""
     if text is None:
@@ -229,7 +235,8 @@ def merge(state: dict, reading: Optional[ClaimReading], catalogue: dict, *, text
     event = " ".join(reading.event.split())[:120]
     if event:
         state["event"] = event
-    if reading.minutes and 0 < reading.minutes <= MAX_MINUTES and _quoted(reading.time_quote, text):
+    if (reading.minutes and 0 < reading.minutes <= MAX_MINUTES and _quoted(reading.time_quote, text)
+            and (text is None or TIME_WORDS.search(reading.time_quote.lower()))):
         state["minutes"] = int(reading.minutes)
     likely = [a for a in dict.fromkeys(reading.likely_action_ids) if a in labels and a != "other"]
     if likely:
@@ -527,6 +534,24 @@ async def advance(settings, claim: dict, catalogue: dict) -> dict:
     ) or claim
 
 
+UNLINKED_ERROR = "Link an active MLAI account to Slack first."
+
+
+async def _linked(settings, user_id: str) -> bool:
+    """False only when the backend says this Slack member has no active MLAI account."""
+    try:
+        await manual_time.backend(settings, "check-admin", actor=user_id)
+    except httpx.HTTPStatusError as exc:
+        try:
+            error = exc.response.json().get("error")
+        except ValueError:
+            error = None
+        return error != UNLINKED_ERROR
+    except httpx.HTTPError:
+        return True
+    return True
+
+
 async def start_claim(settings, *, text: str, user_id: str, channel_id: str, thread_ts: str) -> Optional[dict]:
     """Entry from the request_points action. None hands the message back to the older request flow."""
     if not claims_enabled(settings) or not channel_id or channel_id.startswith("D") or not thread_ts:
@@ -537,7 +562,11 @@ async def start_claim(settings, *, text: str, user_id: str, channel_id: str, thr
         logger.warning("POINTS_CLAIM_CATALOGUE_UNAVAILABLE")
         return None
     started = time.monotonic()
-    reading = await read_claim(settings, _plain(text), catalogue)
+    reading, linked = await asyncio.gather(read_claim(settings, _plain(text), catalogue), _linked(settings, user_id))
+    if not linked:
+        # Volunteer time needs a linked MLAI account; the older request flow does not.
+        logger.info("POINTS_CLAIM_HANDED_BACK kind=unlinked_member")
+        return None
     if reading is not None and reading.kind != "volunteer_time":
         logger.info("POINTS_CLAIM_HANDED_BACK kind=%s", reading.kind)
         return None
