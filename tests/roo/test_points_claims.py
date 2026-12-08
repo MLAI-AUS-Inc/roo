@@ -53,6 +53,8 @@ def env(tmp_path):
                     "roo": points_claims.roo_text(data["volunteer_minutes"])}
         if operation == "withdraw":
             return {"id": data["request_id"], "status": "cancelled"}
+        if operation == "check-admin":
+            return {"ok": True}
         raise AssertionError(operation)
 
     def post(channel, thread_ts, prompt_ts, text, blocks):
@@ -228,13 +230,40 @@ async def test_backend_refusal_is_shown_and_can_be_retried(env):
     async def refuse(_settings, operation="", **data):
         if operation == "":
             return CATALOGUE
+        if operation == "check-admin":
+            return {"ok": True}
         raise httpx.HTTPStatusError("x", request=httpx.Request("POST", "http://b"),
-                                    response=httpx.Response(403, json={"error": "Link an active MLAI account to Slack first."}))
+                                    response=httpx.Response(400, json={"error": "That activity is unavailable."}))
 
     with patch.object(points_claims.manual_time, "backend", side_effect=refuse):
         await start(env, "door for 90 minutes", reading(action_ids=["event.door"], minutes=90,
                                                          activity_quote="door", time_quote="90 minutes"))
-    assert env.posts[-1]["text"] == "I couldn't send that: Link an active MLAI account to Slack first."
+    assert env.posts[-1]["text"] == "I couldn't send that: That activity is unavailable."
+
+
+@pytest.mark.asyncio
+async def test_members_without_a_linked_account_use_the_older_request_flow(env):
+    # Live, 8 Dec: "requesting 12 points for volunteering at hackathon for kindness" was refused.
+    async def unlinked(_settings, operation="", **data):
+        env.calls.append((operation, data))
+        if operation == "":
+            return CATALOGUE
+        if operation == "check-admin":
+            raise httpx.HTTPStatusError("x", request=httpx.Request("POST", "http://b"), response=httpx.Response(
+                403, json={"error": "Link an active MLAI account to Slack first."}))
+        raise AssertionError(operation)
+
+    with patch.object(points_claims.manual_time, "backend", side_effect=unlinked):
+        assert await start(env, "requesting 12 points for volunteering at hackathon for kindness",
+                           reading(event="hackathon for kindness")) is None
+    assert env.posts == [] and requests(env) == []
+
+
+def test_a_points_number_is_not_a_time():
+    text = "requesting 12 points for judging at the hackathon"
+    state = points_claims.merge({}, reading(action_ids=["event.judge"], activity_quote="judging", minutes=12,
+                                            time_quote="12 points"), CATALOGUE, text=text)
+    assert state == {"action_ids": ["event.judge"]}
 
 
 def test_merge_keeps_only_catalogue_values():
