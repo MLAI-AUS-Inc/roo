@@ -6,6 +6,13 @@ are labelled as such.
 
 ## 2026-12-08
 
+- #boost-my-socials posts that were not a recognised MLAI event recap were left
+  uncharged since 6 Dec when the classifier said "unclear" or "other_event", or
+  when the model call failed. Every root now takes exactly one path: MLAI recap
+  claims go to Points Admin review, everything else is charged as a boost. Roo
+  logs `BOOST_ROUTE ts=… kind=…` for each root. Offline tests cover each
+  classifier verdict, model failure, posts without a link, early and late link
+  previews and duplicate charging.
 - Added tagged thread awards for Slack and verified MLAI Chat commenters.
   Offline mention and delivery tests cover pagination, mixed identities,
   duplicate comments, permissions, ledger receipts, allowance failures and replay.

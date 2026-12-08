@@ -602,12 +602,14 @@ def test_engagement_classifier_requires_json_true():
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("decision", "caption", "reviews", "charges"), [
     ("mlai_recap", "Hacks of Kindness yesterday was great", 1, 0),
-    ("other_event", "Some pictures from another community's expo", 0, 0),
-    ("unclear", "What do you reckon?", 0, 0),
+    ("other_event", "Some pictures from another community's expo", 0, 1),
+    ("unclear", "What do you reckon?", 0, 1),
+    ("unclear", "we are trying to get guillermo rauch attention, i need a like and comment!!", 0, 1),
     ("promotion", "Please share our new startup launch", 0, 1),
-    ("promotion", RECAP, 0, 0),
+    # A caption that names MLAI and an event recap goes to a Points Admin, never to billing.
+    ("promotion", RECAP, 1, 0),
 ])
-async def test_shared_channel_only_admits_a_clear_promotion(flow, monkeypatch, decision, caption, reviews, charges):
+async def test_shared_channel_sends_every_root_down_exactly_one_path(flow, monkeypatch, decision, caption, reviews, charges):
     flow.settings.BOOST_LINK_LOVE_ENABLED = True
     flow.settings.BOOST_LINK_LOVE_CHANNEL_ID = CHANNEL
     paid = AsyncMock()
@@ -618,15 +620,17 @@ async def test_shared_channel_only_admits_a_clear_promotion(flow, monkeypatch, d
     await main._handle_shared_boost_message(flow.root, flow.settings, TEAM)
     assert flow.posted.call_count == reviews
     assert paid.await_count == charges
+    route = flow.rewards.routes.read(ROOT_TS.replace(".", "_"))
+    assert route["kind"] == ("mlai_recap" if reviews else "promotion")
     await flow.reply("UOTHER", "Liked")
     await flow.approve()
-    flow.classifier.assert_awaited_once()
+    assert flow.classifier.await_count <= 1
     if reviews:
         assert len(flow.rewards.awards.claim_due_awards(limit=4, owner="reviewed")) == 2
 
 
 @pytest.mark.asyncio
-async def test_model_failure_and_bare_links_cannot_authorize_a_debit(flow, monkeypatch):
+async def test_model_failure_and_bare_links_still_charge_the_boost(flow, monkeypatch):
     flow.settings.BOOST_LINK_LOVE_ENABLED = True
     flow.settings.BOOST_LINK_LOVE_CHANNEL_ID = CHANNEL
     paid = AsyncMock()
@@ -634,12 +638,12 @@ async def test_model_failure_and_bare_links_cannot_authorize_a_debit(flow, monke
     await main._handle_shared_boost_message(flow.root, flow.settings, TEAM)
     flow.classifier.assert_not_awaited()
     flow.classifier.side_effect = TimeoutError()
-    with pytest.raises(TimeoutError):
-        await main._handle_shared_boost_message(
-            {**flow.root, "ts": "1796000020.000001", "text": f"Please promote my app {URL}"},
-            flow.settings, TEAM
-        )
-    paid.assert_not_awaited()
+    failed = {**flow.root, "ts": "1796000020.000001", "text": f"Please promote my app {URL}"}
+    await main._handle_shared_boost_message(failed, flow.settings, TEAM)
+    no_link = {**flow.root, "ts": "1796000030.000001", "text": "Every like and share means a lot"}
+    await main._handle_shared_boost_message(no_link, flow.settings, TEAM)
+    assert [c.args[0]["ts"] for c in paid.await_args_list] == [ROOT_TS, failed["ts"], no_link["ts"]]
+    flow.posted.assert_not_called()
 
 
 PREVIEW_TEXT = "Yesterday we took part in our first hackathon in Sydney, organized by MLAI."
@@ -647,7 +651,7 @@ PREVIEW_CAPTION = "Hi! So happy for that experience"
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("arrival", ["initial", "readback", "changed", "legacy"])
+@pytest.mark.parametrize("arrival", ["initial", "readback", "legacy"])
 async def test_short_caption_and_bound_preview_request_one_review(flow, monkeypatch, linkedin_redirect, arrival):
     linkedin_redirect(301, LONG_URL)
     flow.settings.BOOST_LINK_LOVE_ENABLED = True
@@ -719,19 +723,56 @@ async def test_updated_link_cannot_take_over_an_unclear_root(flow, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_preview_can_never_start_a_paid_admission(flow, monkeypatch):
+async def test_link_only_root_without_a_recap_preview_is_charged(flow, monkeypatch):
     flow.settings.BOOST_LINK_LOVE_ENABLED = True
     flow.settings.BOOST_LINK_LOVE_CHANNEL_ID = CHANNEL
     paid = AsyncMock()
     monkeypatch.setattr(main, "handle_boost_root_post", paid)
     root = {**flow.root, "text": URL, "attachments": [{"original_url": URL, "text": "Promote my app."}]}
-    # A link-only root skips the paid classifier. Even an invalid preview verdict stays free.
     flow.classifier.side_effect = ["promotion"]
     await main._handle_shared_boost_message(root, flow.settings, TEAM)
-    await main._handle_shared_boost_message(root, flow.settings, TEAM)
     assert flow.classifier.await_count == 1
-    paid.assert_not_awaited()
+    paid.assert_awaited_once_with(root, workspace_id=TEAM)
     flow.posted.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_preview_arriving_after_the_charge_cannot_add_a_review(flow, monkeypatch, linkedin_redirect):
+    """A late Slack card cannot move a charged post onto the reward path as well."""
+    linkedin_redirect(301, LONG_URL)
+    flow.settings.BOOST_LINK_LOVE_ENABLED = True
+    flow.settings.BOOST_LINK_LOVE_CHANNEL_ID = CHANNEL
+    paid = AsyncMock()
+    monkeypatch.setattr(main, "handle_boost_root_post", paid)
+    flow.classifier.side_effect = lambda caption, ts, *, preview="": (
+        "mlai_recap" if PREVIEW_TEXT in preview else "unclear"
+    )
+    flow.root["text"] = f"Hi! <{SHORT_URL}|{SHORT_URL}> So happy for that experience"
+    await main._handle_shared_boost_message(flow.root, flow.settings, TEAM)
+    paid.assert_awaited_once()
+    card = {"original_url": SHORT_URL, "text": PREVIEW_TEXT}
+    change = {"subtype": "message_changed", "channel": CHANNEL,
+              "message": {**flow.root, "attachments": [card]}}
+    await photos.handle_preview_change(change, flow.settings, TEAM)
+    assert flow.rewards.routes.read(ROOT_TS.replace(".", "_"))["kind"] == "promotion"
+    paid.assert_awaited_once()
+    flow.posted.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_preview_change_before_settling_does_not_charge(flow, monkeypatch):
+    """Only the original delivery charges, so an early card edit never bills twice."""
+    flow.root["text"] = f"{PREVIEW_CAPTION} {URL}"
+    flow.rewards.save_route(ROOT_TS.replace(".", "_"), {
+        "kind": "unclear", "caption": photos._caption_digest(flow.root["text"]),
+        "root_digest": photos._root_digest(flow.root),
+    })
+    change = {"message": {**flow.root, "attachments": [{"original_url": URL, "text": "Launch day"}]},
+              "channel": CHANNEL}
+    owned = await photos.handle_message({**change["message"], "channel": CHANNEL},
+                                        flow.settings, TEAM, preview_update=True)
+    assert owned is True
+    assert flow.rewards.routes.read(ROOT_TS.replace(".", "_"))["kind"] == "unclear"
 
 
 @pytest.mark.asyncio

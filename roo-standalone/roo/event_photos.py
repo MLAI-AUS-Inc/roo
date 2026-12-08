@@ -18,7 +18,10 @@ from .payment_reminders import ReceiptStore
 from .points_request_approval import APPROVAL_REACTION_NAMES
 
 PHOTO_POINTS = 6
+# Slack usually adds a link card within a few seconds. Look a few times before
+# a root without a recognised MLAI recap goes down the paid boost path.
 PREVIEW_GRACE_SECONDS = 3
+PREVIEW_CHECKS = 4
 PREVIEW_ELIGIBLE_ROUTES = {"unclear", "other_event"}
 REVIEW_PROMPT = (
     "Pending Points Admin approval for an MLAI event photo. "
@@ -197,6 +200,15 @@ class EventPhotoRewards:
             if existing := self.routes.read(key):
                 return existing
             self.routes.write(key, route)
+            return route
+
+    def settle_paid(self, key: str) -> dict:
+        """Send a root that is not an MLAI recap down the paid boost path, once."""
+        with self.routes.locked(key, blocking=True):
+            route = self.routes.read(key)
+            if route["kind"] not in ("mlai_recap", "promotion"):
+                route["kind"] = "promotion"
+                self.routes.write(key, route)
             return route
 
     def save_preview_decision(
@@ -388,17 +400,20 @@ def _caption_digest(text: str) -> str:
 
 
 async def classify_root(text: str, root_ts: str) -> str:
+    # A caption that names MLAI and an event recap goes to a Points Admin, who decides.
+    if is_recap_caption(text):
+        return "mlai_recap"
     caption = caption_text(text)
     if not caption or not any(
         (match[1] or match[0]).lower().startswith(("http://", "https://"))
         for match in _LINK.finditer(text)
     ):
         return "unclear"
-    kind = await boost_intent.classify(caption, root_ts)
-    # A probable event claim can be held, but never send it to automatic billing.
-    if kind == "promotion" and is_recap_caption(text):
+    try:
+        return await boost_intent.classify(caption, root_ts)
+    except Exception as exc:  # noqa: BLE001 - a model or calendar outage must not drop the post.
+        print(f"BOOST_ROUTE_CLASSIFIER_FAILED ts={root_ts} error={exc.__class__.__name__}: {exc}")
         return "unclear"
-    return kind
 
 
 def _root_digest(root: dict) -> str:
@@ -444,14 +459,17 @@ async def _reconsider_preview(root: dict, route: dict, rewards: EventPhotoReward
     if fetch and not root.get("attachments") and not route.get("preview") and any(
         social_post_id(url) or _LINKEDIN_SHORT_POST.fullmatch(url) for url in _links(text)
     ):
-        await asyncio.sleep(PREVIEW_GRACE_SECONDS)
-        latest = await asyncio.to_thread(
-            slack_client.get_message, root["channel"], ts, raise_on_error=True
-        )
-        if (not latest or latest.get("ts") != ts or not is_member_message(latest)
-                or _root_digest(latest) != _root_digest(root)):
-            return route
-        root = latest
+        for _ in range(PREVIEW_CHECKS):
+            await asyncio.sleep(PREVIEW_GRACE_SECONDS)
+            latest = await asyncio.to_thread(
+                slack_client.get_message, root["channel"], ts, raise_on_error=True
+            )
+            if (not latest or latest.get("ts") != ts or not is_member_message(latest)
+                    or _root_digest(latest) != _root_digest(root)):
+                return route
+            if latest.get("attachments"):
+                root = latest
+                break
     preview = await linked_preview(root)
     if not preview:
         return route
@@ -540,7 +558,16 @@ async def handle_message(event: dict, settings, team: str, *, preview_update: bo
         if route["caption"] != _caption_digest(text):
             return True
         if route["kind"] in PREVIEW_ELIGIBLE_ROUTES:
-            route = await _reconsider_preview(event, route, rewards, fetch=not preview_update)
+            try:
+                route = await _reconsider_preview(event, route, rewards, fetch=not preview_update)
+            except Exception as exc:  # noqa: BLE001 - fall back to the paid path below.
+                print(f"BOOST_ROUTE_PREVIEW_FAILED ts={root_ts} error={exc.__class__.__name__}: {exc}")
+        if route["kind"] != "mlai_recap":
+            if preview_update:
+                # Only the original delivery settles the paid path, so a post is charged once.
+                return route["kind"] != "promotion"
+            route = await asyncio.to_thread(rewards.settle_paid, key)
+        print(f"BOOST_ROUTE ts={root_ts} kind={route['kind']}")
         if route["kind"] == "promotion":
             return False
         if route["kind"] == "mlai_recap":
