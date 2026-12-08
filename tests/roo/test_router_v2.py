@@ -468,3 +468,27 @@ def test_phase2_chat_tool_offers_only_bounded_reason_codes():
     properties = router._chat_tool()["function"]["parameters"]["properties"]
     assert properties["reason_code"]["enum"] == ["general_chat", "unsupported_capability"]
     assert "reason" not in properties
+
+
+
+def test_remembered_thread_context_does_not_break_routing(monkeypatch):
+    """A follow-up in a thread Roo already handled carries a datetime in its hint."""
+    from datetime import datetime, timezone
+
+    seen = {}
+
+    async def fake_chat_tools(messages, tools, **kwargs):
+        seen["user"] = messages[-1]["content"]
+        return ToolCall(name="mlai-points", arguments={"action": "balance"})
+
+    monkeypatch.setattr(router, "chat_tools", fake_chat_tools)
+    decision = asyncio.run(router.route(
+        "check friday please",
+        skills=[POINTS],
+        channel_name="general",
+        thread_hint={"skill_name": "mlai-points", "domain": None, "updated_at": datetime.now(timezone.utc)},
+    ))
+    assert decision.source == "router"
+    assert decision.skill == "mlai-points"
+    assert '"skill_name": "mlai-points"' in seen["user"]
+    assert "updated_at" not in seen["user"]
