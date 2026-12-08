@@ -242,6 +242,8 @@ async def test_invoice_help_ignores_model_supplied_owner_and_bank_fields(app):
                  if s.name == 'studio-invoices')
     result = await SkillExecutor().execute(skill, 'generate another member invoice', 'UBUILDER',
         channel_id='C123', param_overrides={'action': 'generate', 'actor': 'UOTHER', 'bsb': '123456'})
+    assert not result.success
+    assert result.error == 'invalid_action_parameters'
     assert 'invoice latest' in result.message
     assert '123456' not in result.message
     assert not (root / 'queue').exists()

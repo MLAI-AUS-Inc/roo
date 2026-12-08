@@ -74,6 +74,15 @@ class SkillExecutor:
                     )
                     params = {"action": action, **validated_params}
                 except ValueError:
+                    if skill.name == "studio-invoices":
+                        from ..invoice_commands import HELP
+
+                        return SkillResult(
+                            success=False,
+                            message=HELP,
+                            error="invalid_action_parameters",
+                        )
+
                     return SkillResult(
                         success=False,
                         message="The requested action has invalid parameters.",
