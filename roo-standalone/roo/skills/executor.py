@@ -65,7 +65,7 @@ class SkillExecutor:
             # LLM parameter-extraction call was removed in Phase 4 of the
             # routing redesign — executors parse remaining details from the text.
             params = dict(param_overrides or {})
-            if skill.action_names():
+            if callable(getattr(skill, "action_names", None)) and skill.action_names():
                 try:
                     _, params = validate_action_params(
                         skill,
