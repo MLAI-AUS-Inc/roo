@@ -21,6 +21,30 @@ unresolved selection alongside confirmed awards and asks the admin to check any
 earlier outcome before another award. Unavailable people mentioned only in the
 reason do not appear as unresolved beneficiaries.
 
+## Award everyone who replied to a thread
+
+A full Points Admin can tag Roo in a thread reply in Slack or a public MLAI Chat
+thread mirrored to Slack. For example, `@Roo give everyone who commented in this
+thread two Roo points` gives each eligible commenter two points. An optional
+`for reviewing the proposals` sets the ledger reason. The default reason is
+“Commented in this thread”.
+
+Roo reads replies posted before the command, checks every page, and counts each
+person once. The original poster qualifies if they also replied. Reactions,
+automated posts and the admin's own replies do not earn points. In a mirrored
+thread, the bridge verifies each Chat reply against its acknowledged delivery
+and active MLAI account. A Chat-only member receives points in their existing
+wallet. Someone who replied from both apps receives one credit.
+
+If Roo cannot verify the complete recipient list, it stops before sending any
+awards. The backend checks the admin's weekly allowance for each recipient.
+Roo reports confirmed, rejected and unconfirmed awards in the thread. A Slack
+redelivery uses the original operation for each canonical account. Sending a
+fresh message starts a new award. Deploy the backend recipient lookup and
+canonical-account operation keys before Roo. No migration is required.
+
+See the [implementation plan](../plans/2026-12-08-thread-commenter-points.md).
+
 ## Trusted command context
 
 The authenticated backend bridge actor endpoint returns version 2:
@@ -61,7 +85,8 @@ the version field remain compatible during rollout.
 API-posted member mentions with only an `app_id` marker use the same verified
 resolver; ordinary human Slack mentions without app markers keep their direct
 path. Native clients supply signed `mlai-mention` tags for explicitly selected people.
-Broadcast-expanded `p` tags and reply participants cannot authorize awards.
+For individual awards, Roo uses explicitly selected beneficiaries. A broadcast-expanded
+`p` tag or a reply alone does not select a beneficiary.
 Roo converts the response into an immutable context that travels separately
 from model parameters through agent and skill dispatch. The source text fixes
 the amount and reason; the model cannot supply recipient IDs or substitute an

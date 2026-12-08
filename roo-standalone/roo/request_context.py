@@ -108,7 +108,7 @@ def validate_identity(*, requester_id=None, workspace_id=None, channel_id=None,
             raise RequestContextConflict("Conflicting request identity")
 
 
-def _timestamp(value: str | None) -> Decimal | None:
+def parse_slack_timestamp(value: str | None) -> Decimal | None:
     if not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,12}\.[0-9]{1,6}", value):
         return None
     return Decimal(value)
@@ -120,13 +120,13 @@ def _select_evidence(
     """Bound existing immutable turns without changing their source attribution."""
     if not complete:
         return (), "unavailable", False
-    anchor = _timestamp(current_message_ts)
+    anchor = parse_slack_timestamp(current_message_ts)
     selected = []
     for turn in turns:
         if current_message_ts and turn.timestamp == current_message_ts:
             continue
         if anchor is not None:
-            parsed = _timestamp(turn.timestamp)
+            parsed = parse_slack_timestamp(turn.timestamp)
             if parsed is None or parsed >= anchor:
                 continue
         selected.append(turn)
@@ -136,7 +136,7 @@ def _select_evidence(
 
 def source_time(context: RequestContext) -> dict[str, Any]:
     result = {"status": "unavailable", "timezone": context.timezone_name, "local_datetime": None}
-    value = _timestamp(context.current_message_ts)
+    value = parse_slack_timestamp(context.current_message_ts)
     if value is None or not context.timezone_name:
         return result
     try:

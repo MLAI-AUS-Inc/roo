@@ -4,6 +4,12 @@ A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
 
+## 2026-12-08
+
+- Added tagged thread awards for Slack and verified MLAI Chat commenters.
+  Offline mention and delivery tests cover pagination, mixed identities,
+  duplicate comments, permissions, ledger receipts, allowance failures and replay.
+
 ## 2026-12-07
 
 - Added tagged volunteer-time claims behind `ROO_POINTS_CLAIMS_ENABLED`
