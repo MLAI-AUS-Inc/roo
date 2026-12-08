@@ -67,11 +67,12 @@ class SkillExecutor:
             params = dict(param_overrides or {})
             if callable(getattr(skill, "action_names", None)) and skill.action_names():
                 try:
-                    _, params = validate_action_params(
+                    action, validated_params = validate_action_params(
                         skill,
                         params,
                         strict=True,
                     )
+                    params = {"action": action, **validated_params}
                 except ValueError:
                     return SkillResult(
                         success=False,

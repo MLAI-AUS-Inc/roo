@@ -209,4 +209,86 @@ async def test_f04_executor_accepts_valid_action_parameters():
     )
 
     assert result.success
+    delivered = fake.execute.call_args.args[0]
+    assert delivered.params == {
+        "action": "update",
+        "percentage": 50,
+    }
+    fake.execute.assert_awaited_once()\
+
+@pytest.mark.asyncio
+async def test_f04_rejects_undeclared_content_factory_parameters():
+    skill = Skill(
+        name="content-factory",
+        description="Test content factory callback",
+        content="",
+        path=Path("."),
+        actions=[
+            {
+                "name": "publish_pr",
+                "params": {
+                    "domain": {"type": "string"},
+                },
+            }
+        ],
+    )
+
+    fake = SimpleNamespace(
+        execute=AsyncMock(return_value="Published")
+    )
+    coordinator = SkillExecutor(executors={"content-factory": fake})
+
+    result = await coordinator.execute(
+        skill,
+        "Publish the approved article",
+        "UHUMAN",
+        param_overrides={
+            "action": "publish_pr",
+            "domain": "example.com",
+            "job_id": "job-123",
+            "confirmed": True,
+        },
+    )
+
+    assert not result.success
+    assert result.error == "invalid_action_parameters"
+    fake.execute.assert_not_awaited()
+
+@pytest.mark.asyncio
+async def test_f04_content_factory_thread_follow_up_preserves_job_id():
+    skill = Skill(
+        name="content-factory",
+        description="Test content factory thread follow-up",
+        content="",
+        path=Path("."),
+        actions=[
+            {
+                "name": "publish_pr",
+                "params": {
+                    "domain": {"type": "string"},
+                    "job_id": {"type": "string"},
+                },
+            }
+        ],
+    )
+
+    fake = SimpleNamespace(
+        execute=AsyncMock(return_value="Published")
+    )
+    coordinator = SkillExecutor(executors={"content-factory": fake})
+
+    result = await coordinator.execute(
+        skill,
+        "Publish it as a PR",
+        "UHUMAN",
+        param_overrides={
+            "action": "publish_pr",
+            "domain": "example.com",
+            "job_id": "job-123",
+        },
+    )
+
+    assert result.success
+    delivered = fake.execute.call_args.args[0]
+    assert delivered.params["job_id"] == "job-123"
     fake.execute.assert_awaited_once()
