@@ -410,18 +410,26 @@ them.
 Roo classifies a member’s top-level post using GPT-6 Luna, their Slack caption,
 and event titles and dates from [MLAI’s public Luma calendar](https://luma.com/mlai_au).
 It reads up to 40 events that ended in the past 60 days and caches the calendar for
-10 minutes. An explicit claim about an MLAI event or a match to an MLAI-hosted or
-branded event can go to admin review. Posts seeking promotion for the member's
-startup or social content enter the paid boost flow. Other event recaps, bare
-links, unclear intent and failed lookups cannot authorize a charge. A saved
-decision keeps Slack retries, admin approvals and thread replies on the same route.
+10 minutes. Every top-level post takes exactly one of two paths:
+
+- **Reward path.** A recap the model matches to an MLAI-hosted event (Luma host MLAI,
+  or MLAI in the event title) that ended in the last 60 days on MLAI's Luma calendar
+  opens one Points Admin review. Naming MLAI without a calendar match is not enough.
+  A Slack link preview counts only if it also names MLAI or the event. It is never charged.
+- **Paid path.** Everything else is charged as a boost (8 Roo points, 4 with an
+  approved monthly update; thread replies are free). That includes posts asking for
+  likes or comments, other organisers' event recaps, bare links, posts without a
+  link, unclear intent, and posts where the model or calendar lookup failed.
+
+A saved decision keeps Slack retries, admin approvals and thread replies on the
+same route.
 
 LinkedIn’s `lnkd.in/p/…` share links and full post links identify the same post
-for the reward. If the caption is unclear, Roo also checks the title and excerpt
-Slack displays for that same social post. If the preview arrives later, Roo can
-open a recap review and include earlier engagement confirmations in the thread.
-A preview can only open an admin review. Paid boosts require promotional intent
-in the member’s own caption.
+for the reward. If the caption alone does not identify an MLAI recap, Roo checks
+the title and excerpt Slack displays for that same social post, looking up to four
+times, three seconds apart, before it settles the post on the paid path. Only the
+original delivery charges: a preview that arrives after the charge cannot add a
+review, and a preview edit can never start a charge.
 
 To enable this on Public Roo, invite Roo to the public channel and set
 `EVENT_PHOTO_SLACK_TEAM_ID` and `EVENT_PHOTO_SLACK_CHANNEL_ID` together. In
