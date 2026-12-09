@@ -43,6 +43,7 @@ async def test_only_recent_ended_events_enter_model_context_and_feed_is_cached(m
     ('{"kind":"mlai_recap","quote":"Loved Hacks of Kindness","event":0}', "mlai_recap"),
     ('{"kind":"mlai_recap","quote":"Loved Hacks of Kindness","event":1}', "unclear"),
     ('{"kind":"mlai_recap","quote":"Loved Hacks of Kindness","event":12}', "unclear"),
+    ('{"kind":"mlai_recap","quote":"Loved Hacks of Kindness","event":null}', "unclear"),
     ('{"kind":"other_event","quote":"Loved Hacks of Kindness","event":null}', "other_event"),
     ('{"kind":"promotion","quote":"Help promote my app","event":null}', "promotion"),
     ('{"kind":"promotion","quote":"Please buy my tickets","event":null}', "unclear"),
@@ -75,3 +76,23 @@ async def test_preview_is_evidence_only_for_a_grounded_recap(monkeypatch, kind, 
     monkeypatch.setattr(intent, "_client", lambda: SimpleNamespace(chat=chat))
     assert await intent.classify("Hi! So happy for that experience", "1796537621.882199", preview=preview) == expected
     assert json.loads(chat.await_args.args[0][1]["content"])["linked_post_preview"] == preview
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("event", "preview", "expected"), [
+    (0, "", "mlai_recap"),
+    (None, "", "unclear"),
+    (1, "", "unclear"),
+    (None, "Photos from the MLAI meetup", "unclear"),
+    (1, "Photos from the MLAI meetup", "unclear"),
+])
+async def test_naming_mlai_needs_an_mlai_hosted_luma_event(monkeypatch, event, preview, expected):
+    """Saying MLAI is not enough: the recap must match an MLAI-hosted Luma event."""
+    import json
+    events = [{"title": "Hacks of Kindness", "mlai_host": True}, {"title": "Other meetup", "mlai_host": False}]
+    monkeypatch.setattr(intent, "recent_events", AsyncMock(return_value=events))
+    caption = "Photos from the MLAI meetup last night"
+    chat = AsyncMock(return_value=SimpleNamespace(content=json.dumps(
+        {"kind": "mlai_recap", "event": event, "quote": "Photos from the MLAI meetup"})))
+    monkeypatch.setattr(intent, "_client", lambda: SimpleNamespace(chat=chat))
+    assert await intent.classify(caption, "1796537621.882199", preview=preview) == expected

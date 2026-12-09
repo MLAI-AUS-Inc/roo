@@ -400,9 +400,6 @@ def _caption_digest(text: str) -> str:
 
 
 async def classify_root(text: str, root_ts: str) -> str:
-    # A caption that names MLAI and an event recap goes to a Points Admin, who decides.
-    if is_recap_caption(text):
-        return "mlai_recap"
     caption = caption_text(text)
     if not caption or not any(
         (match[1] or match[0]).lower().startswith(("http://", "https://"))

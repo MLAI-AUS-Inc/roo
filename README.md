@@ -412,9 +412,10 @@ and event titles and dates from [MLAI’s public Luma calendar](https://luma.com
 It reads up to 40 events that ended in the past 60 days and caches the calendar for
 10 minutes. Every top-level post takes exactly one of two paths:
 
-- **Reward path.** A caption that names MLAI and an event recap, a model match to an
-  MLAI-hosted or branded event, or a matching Slack link preview of an MLAI event
-  recap opens one Points Admin review. It is never charged.
+- **Reward path.** A recap the model matches to an MLAI-hosted event (Luma host MLAI,
+  or MLAI in the event title) that ended in the last 60 days on MLAI's Luma calendar
+  opens one Points Admin review. Naming MLAI without a calendar match is not enough.
+  A Slack link preview counts only if it also names MLAI or the event. It is never charged.
 - **Paid path.** Everything else is charged as a boost (8 Roo points, 4 with an
   approved monthly update; thread replies are free). That includes posts asking for
   likes or comments, other organisers' event recaps, bare links, posts without a

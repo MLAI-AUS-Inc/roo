@@ -606,8 +606,8 @@ def test_engagement_classifier_requires_json_true():
     ("unclear", "What do you reckon?", 0, 1),
     ("unclear", "we are trying to get guillermo rauch attention, i need a like and comment!!", 0, 1),
     ("promotion", "Please share our new startup launch", 0, 1),
-    # A caption that names MLAI and an event recap goes to a Points Admin, never to billing.
-    ("promotion", RECAP, 1, 0),
+    # Naming MLAI is not enough: without an MLAI-hosted Luma match the post is a paid boost.
+    ("promotion", RECAP, 0, 1),
 ])
 async def test_shared_channel_sends_every_root_down_exactly_one_path(flow, monkeypatch, decision, caption, reviews, charges):
     flow.settings.BOOST_LINK_LOVE_ENABLED = True
