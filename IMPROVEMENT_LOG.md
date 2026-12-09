@@ -4,6 +4,26 @@ A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
 
+## 2026-12-09
+
+- Added the check for Roo speaking unprompted, `roo/ambient.py`, and a
+  fake-data sandbox for it. Nothing calls the check from the Slack or MLAI Chat
+  path and no setting switches it on. Roo may speak without being called only
+  to give an answer it already holds as a known fact, or to make a joke where
+  the chat is already light. Silence is the default: a model error, a timeout,
+  plain text, a malformed call, low confidence, a draft that tags someone, or
+  an answer that cites no known fact all mean silence. Per-channel rules the
+  model cannot override: public allowlisted channels only, one unprompted
+  reply an hour and five a day, one joke a day, quiet hours, "Roo, shush", a
+  thumbs-down that mutes the thread, tag-only channels, and backing off after
+  three replies nobody reacted to. The sandbox replays 148 invented messages
+  from an invented community through this check and the existing addressing
+  check, posts nothing, and writes one page that reads like the chat. Checked:
+  `tests/roo/test_ambient.py` (65 tests, offline) and a scripted replay with
+  148 of 148 messages handled as expected. Not checked: a live-model run, so
+  nothing is known yet about the quality of Roo's judgement or its jokes. See
+  `docs/roo-reads-the-room.md`.
+
 ## 2026-12-08
 
 - #boost-my-socials posts that were not a recognised MLAI event recap were left
