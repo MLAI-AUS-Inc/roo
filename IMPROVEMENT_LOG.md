@@ -4,6 +4,26 @@ A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
 
+## 2026-12-09
+
+- F04 / PR #368: verify publishing source jobs through the backend thread
+  resolver using the checked requester and signed Slack location before
+  remembering callback state, updating messages or scheduling publishing.
+  Reject conflicting identities, mismatched jobs and unavailable/incomplete
+  verification. Preserve saved delegation separately from strict model
+  arguments; resolve source bundles independently of cached child publish runs.
+  Recheck source ownership at execution, including model-supplied job IDs and
+  reconnect handoffs. Existing Slack signature, replay and surface gates remain.
+  Offline Windows Python 3.14 validation: 348 distinct tests passed, including
+  45 focused callback/schema/delegation/publishing/reconnect checks that execute
+  the real callback branches without importing application startup. Fifty test
+  failures were caused by the existing Unix-only `fcntl` import (one invoice
+  test and 49 price-consent/Chat tests); article-flow and Slack/surface security
+  modules also could not collect for that reason. No fake Unix modules were
+  installed. Python 3.11 grammar/compile checks and `git diff --check` passed.
+  Full Linux integration validation is still required. No live services,
+  publishing, migrations, commits or pushes were performed.
+
 ## 2026-12-07
 
 - Added tagged volunteer-time claims behind `ROO_POINTS_CLAIMS_ENABLED`

@@ -12,6 +12,8 @@ from roo.skills.loader import Skill
 from roo.skills.registry import EXECUTORS, EVENT_EXECUTORS
 from roo.skills.executors.prompt import PromptExecutor
 from roo.skills.executors.tone_of_voice import ToneOfVoiceExecutor
+from roo.skills.contracts import ContentFactoryCallbackContext
+from roo.skills.executors.content_factory import ContentFactoryExecutor
 
 
 def request(name='test', **overrides):
@@ -292,3 +294,182 @@ async def test_f04_content_factory_thread_follow_up_preserves_job_id():
     delivered = fake.execute.call_args.args[0]
     assert delivered.params["job_id"] == "job-123"
     fake.execute.assert_awaited_once()
+
+@pytest.mark.asyncio
+async def test_f04_rejects_untrusted_confirmation_flag():
+    skill = Skill(
+        name="content-factory",
+        description="Content Factory",
+        content="",
+        path=Path("."),
+        actions=[
+            {
+                "name": "write",
+                "params": {
+                    "domain": {"type": "string"},
+                    "topic": {"type": "string"},
+                },
+            }
+        ],
+    )
+
+    fake = SimpleNamespace(
+        execute=AsyncMock(return_value="Article generated")
+    )
+    coordinator = SkillExecutor(
+        executors={"content-factory": fake}
+    )
+
+    result = await coordinator.execute(
+        skill,
+        "Write an article",
+        "UHUMAN",
+        param_overrides={
+            "action": "write",
+            "domain": "example.com",
+            "topic": "AI",
+            "confirmed": True,
+        },
+    )
+
+    assert result.success is False
+    assert result.error == "invalid_action_parameters"
+    fake.execute.assert_not_awaited()
+
+@pytest.mark.parametrize(
+    ("requester_id", "channel_id", "thread_ts"),
+    [
+        ("UOTHER", "C123", "111.222"),
+        ("UHUMAN", "COTHER", "111.222"),
+        ("UHUMAN", "C123", "999.999"),
+    ],
+)
+def test_f04_callback_context_rejects_identity_mismatch(
+    requester_id, channel_id, thread_ts
+):
+    callback = ContentFactoryCallbackContext(
+        requester_id=requester_id,
+        channel_id=channel_id,
+        thread_ts=thread_ts,
+        confirmed=True,
+    )
+
+    with pytest.raises(ValueError, match="Callback .* mismatch"):
+        SkillRequest(
+            skill=Skill(
+                name="content-factory",
+                description="Test",
+                content="",
+                path=Path("."),
+            ),
+            text="Write an article",
+            user_id="UHUMAN",
+            channel_id="C123",
+            thread_ts="111.222",
+            callback_context=callback,
+        )
+
+@pytest.mark.asyncio
+async def test_f04_executor_forwards_authorized_callback_context():
+    skill = Skill(
+        name="content-factory",
+        description="Content Factory",
+        content="",
+        path=Path("."),
+        actions=[
+            {
+                "name": "write",
+                "params": {
+                    "domain": {"type": "string"},
+                },
+            }
+        ],
+    )
+
+    fake = SimpleNamespace(
+        execute=AsyncMock(return_value="Continued")
+    )
+    coordinator = SkillExecutor(
+        executors={"content-factory": fake}
+    )
+
+    callback = ContentFactoryCallbackContext(
+        requester_id="UHUMAN",
+        channel_id="C123",
+        thread_ts="111.222",
+        confirmed=True,
+    )
+
+    result = await coordinator.execute(
+        skill,
+        "Write an article",
+        "UHUMAN",
+        channel_id="C123",
+        thread_ts="111.222",
+        param_overrides={
+            "action": "write",
+            "domain": "example.com",
+        },
+        callback_context=callback,
+    )
+
+    assert result.success
+    delivered = fake.execute.call_args.args[0]
+    assert delivered.callback_context is callback
+    assert delivered.params == {
+        "action": "write",
+        "domain": "example.com",
+    }
+
+@pytest.mark.asyncio
+async def test_f04_content_factory_consumes_separate_callback_context(monkeypatch):
+    executor = ContentFactoryExecutor()
+    captured = {}
+
+    async def fake_execute_content_factory(
+        skill, text, params, user_id, channel_id, thread_ts,
+        thread_history, *, request_context=None
+    ):
+        captured.update(params)
+        return "Continued"
+
+    monkeypatch.setattr(
+        executor,
+        "_execute_content_factory",
+        fake_execute_content_factory,
+    )
+
+    callback = ContentFactoryCallbackContext(
+        requester_id="UHUMAN",
+        channel_id="C123",
+        thread_ts="111.222",
+        confirmed=True,
+    )
+
+    request_obj = SkillRequest(
+        skill=Skill(
+            name="content-factory",
+            description="Test",
+            content="",
+            path=Path("."),
+        ),
+        text="Write an article",
+        user_id="UHUMAN",
+        channel_id="C123",
+        thread_ts="111.222",
+        params={
+            "action": "write",
+            "domain": "example.com",
+        },
+        callback_context=callback,
+    )
+
+    result = await executor.execute(request_obj)
+
+    assert result == "Continued"
+    assert captured["action"] == "write"
+    assert captured["domain"] == "example.com"
+    assert captured["confirmed"] is True
+
+    # The request's original action parameters remain unchanged.
+    assert "confirmed" not in request_obj.params

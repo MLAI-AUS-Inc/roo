@@ -6,7 +6,13 @@ from ...content_factory_progress import CONTENT_FACTORY_REQUEST_SOURCE, build_li
 from ...clients.mlai_backend import MLAIBackendClient, MLAIBackendUnavailableError
 from ..loader import Skill
 import asyncio
-from ...content_factory_identity import build_content_factory_identity_payload, is_delegated_content_factory_request, resolve_content_factory_identity_context
+from ...content_factory_identity import (
+    ContentFactoryIdentityResolutionError,
+    ContentFactoryWorkflowVerificationUnavailable,
+    ResolvedContentFactoryIdentity,
+    build_content_factory_identity_payload, is_delegated_content_factory_request,
+    resolve_content_factory_identity_context, verify_content_factory_publish_job,
+)
 from ...content_intent import detect_content_action
 from ...config import get_settings
 import httpx
@@ -26,12 +32,84 @@ def article_request_context(text, request_context):
 
 class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
     async def execute(self, request: SkillRequest):
-        skill, text, params, user_id = request.skill, request.text, request.params, request.user_id
+        skill, text, user_id = request.skill, request.text, request.user_id
         channel_id, thread_ts = request.channel_id, request.thread_ts
-        thread_history, kwargs = request.thread_history, request.metadata
-        result = await self._execute_content_factory(skill, text, params, user_id, channel_id, thread_ts,
-                                                     thread_history, request_context=request.request_context)
-        return result
+        thread_history = request.thread_history
+
+        # Action parameters have already passed strict validation
+        # in the coordinating SkillExecutor.
+        params = dict(request.params)
+
+        runtime_identity = request.metadata.get("content_factory_identity")
+        if runtime_identity is not None:
+            if (
+                not isinstance(runtime_identity, ResolvedContentFactoryIdentity)
+                or runtime_identity.requested_by_slack_user_id != user_id
+            ):
+                raise ValueError("Content Factory runtime identity mismatch")
+            params["requested_by_slack_user_id"] = runtime_identity.requested_by_slack_user_id
+            params["effective_slack_user_id"] = runtime_identity.effective_slack_user_id
+
+        callback = request.callback_context
+        if callback is not None:
+            if (
+                callback.requester_id != user_id
+                or callback.channel_id != channel_id
+                or (
+                    callback.thread_ts is not None
+                    and callback.thread_ts != thread_ts
+                )
+            ):
+                raise ValueError("Callback identity mismatch")
+
+            try:
+                callback_identity = resolve_content_factory_identity_context(
+                    requester_slack_user_id=user_id,
+                    requested_by_slack_user_id=callback.requester_id,
+                    effective_slack_user_id=callback.effective_slack_user_id,
+                )
+            except ValueError as exc:
+                raise ValueError("Content Factory callback identity mismatch") from exc
+
+            if callback_identity.is_delegated and runtime_identity is None:
+                raise ValueError("Content Factory callback identity mismatch")
+
+            if (
+                callback_identity.requested_by_slack_user_id != user_id
+                or (
+                    runtime_identity is not None
+                    and (
+                        callback_identity.requested_by_slack_user_id
+                        != runtime_identity.requested_by_slack_user_id
+                        or callback_identity.effective_slack_user_id
+                        != runtime_identity.effective_slack_user_id
+                    )
+                )
+            ):
+                raise ValueError("Content Factory callback identity mismatch")
+
+            # Callback-only workflow state is applied after schema
+            # validation, never treated as model-generated arguments.
+            if callback.confirmed:
+                params["confirmed"] = True
+
+            if callback.job_id is not None:
+                params["job_id"] = callback.job_id
+
+            if callback.effective_slack_user_id is not None:
+                params["requested_by_slack_user_id"] = callback.requester_id
+                params["effective_slack_user_id"] = callback.effective_slack_user_id
+
+        return await self._execute_content_factory(
+            skill,
+            text,
+            params,
+            user_id,
+            channel_id,
+            thread_ts,
+            thread_history,
+            request_context=request.request_context,
+        )
 
     def _should_prompt_for_article_direction(self, text: str, params: dict) -> bool:
         """Prompt for topic-vs-research only on generic article requests."""
@@ -396,32 +474,15 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
         channel_id: Optional[str],
         thread_ts: Optional[str],
     ) -> tuple[dict, Optional[Any]]:
-        from ...clients.mlai_backend import MLAIBackendUnavailableError
-        (
-            requested_by_slack_user_id,
-            effective_slack_user_id,
-            _is_delegated,
-        ) = (
-            lambda identity: (
-                identity.requested_by_slack_user_id,
-                identity.effective_slack_user_id,
-                identity.is_delegated,
-            )
-        )(
-            resolve_content_factory_identity_context(
-                requester_slack_user_id=user_id,
-                requested_by_slack_user_id=params.get("requested_by_slack_user_id"),
-                effective_slack_user_id=params.get("effective_slack_user_id"),
-            )
+        identity = resolve_content_factory_identity_context(
+            requester_slack_user_id=user_id,
+            requested_by_slack_user_id=params.get("requested_by_slack_user_id"),
+            effective_slack_user_id=params.get("effective_slack_user_id"),
         )
+        requested_by_slack_user_id = identity.requested_by_slack_user_id
+        effective_slack_user_id = identity.effective_slack_user_id
 
-        requested_action = detect_content_action(text)
-        if requested_action != "publish_pr":
-            return params, None
-
-        existing_job_id = str(params.get("job_id") or "").strip()
-        if existing_job_id:
-            params["action"] = "publish_pr"
+        if params.get("action") != "publish_pr" and detect_content_action(text) != "publish_pr":
             return params, None
 
         if not channel_id or not thread_ts:
@@ -430,36 +491,26 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
             )
 
         try:
-            delegated_backend_kwargs = self._delegated_backend_kwargs(
-                requested_by_slack_user_id,
-                effective_slack_user_id,
-            )
-            resolution = await api_client.resolve_content_thread(
-                slack_user_id=effective_slack_user_id,
-                slack_channel_id=channel_id,
-                slack_thread_ts=thread_ts,
-                requested_action="publish_pr",
+            # Schema-declared or cached job IDs need the same ownership proof as
+            # a button claim, including after a GitHub reconnect handoff.
+            resolution = await verify_content_factory_publish_job(
+                api_client,
+                identity=identity,
+                job_id=str(params.get("job_id") or "").strip() or None,
+                channel_id=channel_id,
+                thread_ts=thread_ts,
                 domain=params.get("domain"),
-                **delegated_backend_kwargs,
             )
-        except httpx.HTTPStatusError as exc:
-            if exc.response.status_code == 404:
-                return params, (
-                    "I couldn't identify a completed article bundle to publish from this thread. "
-                    "Please use the original content-ready thread for the article you want to publish."
-                )
-            return params, f"❌ I couldn't resolve which completed article to publish from this thread: {exc}"
-        except MLAIBackendUnavailableError:
-            return params, self._content_factory_backend_unavailable_message()
-        except Exception as exc:
-            return params, f"❌ I couldn't resolve which completed article to publish from this thread: {exc}"
+        except ContentFactoryIdentityResolutionError as exc:
+            return params, str(exc)
+        except ContentFactoryWorkflowVerificationUnavailable:
+            return params, (
+                "I couldn't verify this article's workflow with Content Factory. "
+                "Nothing was published. Please try again later."
+            )
 
-        resolution_type = str(resolution.get("resolution") or "").strip()
-        resolved_domain = (
-            normalize_content_factory_domain(resolution.get("domain"))
-            or params.get("domain")
-            or resolution.get("domain")
-        )
+        resolution_type = resolution["resolution"]
+        resolved_domain = normalize_content_factory_domain(resolution["domain"])
         if resolution_type == "ready":
             params["action"] = "publish_pr"
             params["job_id"] = str(resolution.get("job_id") or "").strip()

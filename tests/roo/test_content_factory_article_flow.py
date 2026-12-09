@@ -20,7 +20,7 @@ executor_module = importlib.import_module("roo.skills.executor")
 slack_client_module = importlib.import_module("roo.slack_client")
 main_module = importlib.import_module("roo.main")
 SkillExecutor = executor_module.SkillExecutor
-
+from roo.skills.contracts import ContentFactoryCallbackContext
 
 @pytest.fixture(autouse=True)
 def reset_roo_pending_state():
@@ -929,6 +929,9 @@ async def test_repo_less_request_awaits_delivery_mode_instead_of_showing_github_
 async def test_publish_pr_follow_up_promotes_existing_bundle(monkeypatch):
     executor = SkillExecutor()
     _patch_content_factory(monkeypatch)
+    FakeContentFactoryClient.resolve_content_thread_result = {
+        "resolution": "ready", "job_id": "job-content-123", "domain": "birdpsychology.com.au",
+    }
 
     result = await executor._execute_content_factory(
         skill=None,
@@ -957,6 +960,9 @@ async def test_publish_pr_follow_up_promotes_existing_bundle(monkeypatch):
 async def test_push_bundle_to_pr_follow_up_promotes_existing_bundle(monkeypatch):
     executor = SkillExecutor()
     _patch_content_factory(monkeypatch)
+    FakeContentFactoryClient.resolve_content_thread_result = {
+        "resolution": "ready", "job_id": "job-content-123", "domain": "birdpsychology.com.au",
+    }
 
     result = await executor._execute_content_factory(
         skill=None,
@@ -1003,7 +1009,7 @@ async def test_publish_pr_follow_up_without_job_id_returns_helpful_error(monkeyp
         thread_ts="111.222",
     )
 
-    assert "couldn't identify a completed article bundle" in result.lower()
+    assert "couldn't verify" in result.lower()
     assert FakeContentFactoryClient.publish_article_as_pr_calls == []
 
 
@@ -1242,6 +1248,20 @@ def test_resolve_content_factory_action_identity_rejects_partial_thread_context(
             thread_context={"requested_by_slack_user_id": "U05QPB483K9"},
         )
 
+def test_f04_rejects_conflicting_callback_and_thread_identity():
+    with pytest.raises(
+        identity_module.ContentFactoryIdentityResolutionError
+    ):
+        identity_module.resolve_content_factory_action_identity(
+            value_data={
+                "requested_by_slack_user_id": "UOTHER",
+                "effective_slack_user_id": "UOTHER",
+            },
+            thread_context={
+                "requested_by_slack_user_id": "UHUMAN",
+                "effective_slack_user_id": "UHUMAN",
+            },
+        )
 
 @pytest.mark.asyncio
 async def test_natural_language_content_factory_scan_phrase_prompts_for_confirmation(monkeypatch):
@@ -1892,8 +1912,8 @@ def test_article_provide_topic_action_updates_message(monkeypatch):
         lambda: SimpleNamespace(
             skills=[],
             get_thread_context=lambda channel_id, thread_ts: {
-                "requested_by_slack_user_id": "U0STALE999",
-                "effective_slack_user_id": "U0STALE999",
+                "requested_by_slack_user_id": "U05QPB483K9",
+                "effective_slack_user_id": "U05QPB483K9",
             },
         ),
     )
@@ -2736,7 +2756,7 @@ def test_prerequisite_scan_action_triggers_backend_from_repeat_scan_prompt(monke
     assert updated_messages[0]["blocks"][-1]["elements"][0]["text"] == "✅ Scanning codebase..."
 
 
-def test_prerequisite_scan_action_uses_button_identity_over_stale_thread_context(monkeypatch):
+def test_prerequisite_scan_action_rejects_conflicting_saved_identity(monkeypatch):
     trigger_calls = []
     updated_messages = []
     posted_messages = []
@@ -2833,17 +2853,10 @@ def test_prerequisite_scan_action_uses_button_identity_over_stale_thread_context
     response = asyncio.run(main_module.slack_actions(FakeRequest()))
 
     assert response.status_code == 200
-    assert trigger_calls == [
-        {
-            "slack_user_id": "U05QPB483K9",
-            "slack_channel_id": "C123",
-            "slack_thread_ts": "111.222",
-            "domain": "mlai.au",
-        }
-    ]
+    assert trigger_calls == []
+    assert updated_messages == []
     assert posted_messages == []
-    assert len(updated_messages) == 1
-    assert updated_messages[0]["blocks"][-1]["elements"][0]["text"] == "✅ Scanning codebase..."
+    assert "can't be resumed safely" in json.loads(response.body)["text"]
 
 
 def test_prerequisite_scan_action_denies_click_from_non_requester_for_delegated_payload(monkeypatch):
@@ -3394,8 +3407,11 @@ def test_confirm_content_factory_action_resumes_original_request(monkeypatch):
             pass
         return SimpleNamespace(cancel=lambda: None)
 
-    async def fake_handle_mention(event):
-        resumed_events.append(event)
+    async def fake_handle_mention(event, *, callback_context=None):
+        resumed_events.append({
+            **event,
+            "callback_context": callback_context,
+        })
 
     monkeypatch.setattr(main_module, "_handle_mention", fake_handle_mention)
     monkeypatch.setattr(main_module, "post_message", lambda *args, **kwargs: posted_messages.append((args, kwargs)))
@@ -3442,8 +3458,14 @@ def test_confirm_content_factory_action_resumes_original_request(monkeypatch):
             "thread_ts": "111.222",
             "param_overrides": {
                 "domain": "woofya.com.au",
-                "confirmed": True,
             },
+            "callback_context": ContentFactoryCallbackContext(
+                requester_id="U05QPB483K9",
+                channel_id="C123",
+                thread_ts="111.222",
+                confirmed=True,
+                effective_slack_user_id="U05QPB483K9",
+            ),
         }
     ]
 
@@ -3460,8 +3482,11 @@ def test_publish_content_pr_action_updates_message_and_resumes_publish_flow(monk
             pass
         return SimpleNamespace(cancel=lambda: None)
 
-    async def fake_handle_mention(event):
-        resumed_events.append(event)
+    async def fake_handle_mention(event, *, callback_context=None):
+        resumed_events.append({
+            **event,
+            "callback_context": callback_context,
+        })
 
     monkeypatch.setattr(main_module, "_handle_mention", fake_handle_mention)
     monkeypatch.setattr(asyncio, "create_task", capture_task)
@@ -3477,6 +3502,12 @@ def test_publish_content_pr_action_updates_message_and_resumes_publish_flow(monk
         "get_slack_client",
         lambda: SimpleNamespace(chat_update=lambda **kwargs: updated_messages.append(kwargs)),
     )
+
+    _patch_content_factory(monkeypatch)
+    FakeContentFactoryClient.resolve_content_thread_result = {
+        "resolution": "ready", "job_id": "job-content-123", "domain": "birdpsychology.com.au",
+    }
+    monkeypatch.setattr(main_module, "get_agent", lambda: SimpleNamespace(get_thread_context=lambda *args: {}))
 
     payload = {
         "user": {"id": "U05QPB483K9"},
@@ -3544,9 +3575,15 @@ def test_publish_content_pr_action_updates_message_and_resumes_publish_flow(monk
             "thread_ts": "111.222",
             "param_overrides": {
                 "action": "publish_pr",
-                "job_id": "job-content-123",
                 "domain": "birdpsychology.com.au",
             },
+            "callback_context": ContentFactoryCallbackContext(
+                requester_id="U05QPB483K9",
+                channel_id="C123",
+                thread_ts="111.222",
+                job_id="job-content-123",
+                effective_slack_user_id="U05QPB483K9",
+            ),
         }
     ]
     assert len(updated_messages) == 1
@@ -3653,6 +3690,16 @@ def test_confirm_topic_action_routes_delegated_confirmation_to_effective_user(mo
         ),
     )
     monkeypatch.setattr(backend_module, "MLAIBackendClient", FakeConfirmClient)
+    monkeypatch.setattr(
+        main_module,
+        "get_agent",
+        lambda: SimpleNamespace(
+            get_thread_context=lambda channel_id, thread_ts: {
+                "requested_by_slack_user_id": "U05QPB483K9",
+                "effective_slack_user_id": "U0AQV5X9G0J",
+            },
+        ),
+    )
     monkeypatch.setattr(main_module, "_remember_content_thread_context", lambda *args, **kwargs: None)
 
     payload = {

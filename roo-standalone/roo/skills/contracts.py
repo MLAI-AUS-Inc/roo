@@ -6,6 +6,17 @@ from typing import Any
 from .loader import Skill
 from ..request_context import RequestContext, validate_identity
 
+@dataclass(frozen=True)
+class ContentFactoryCallbackContext:
+    """Internal context for an ownership-checked Content Factory callback."""
+
+    requester_id: str
+    channel_id: str
+    thread_ts: str | None = None
+    confirmed: bool = False
+    job_id: str | None = None
+    effective_slack_user_id: str | None = None
+
 @dataclass
 class SkillRequest:
     skill: Skill
@@ -17,10 +28,22 @@ class SkillRequest:
     thread_history: list[dict] | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
     request_context: RequestContext | None = None
+    callback_context: ContentFactoryCallbackContext | None = None
 
     def __post_init__(self):
         validate_identity(requester_id=self.user_id, channel_id=self.channel_id,
                           thread_ts=self.thread_ts, context=self.request_context)
+        if self.callback_context is not None:
+            callback = self.callback_context
+
+            if callback.requester_id != self.user_id:
+                raise ValueError("Callback requester mismatch")
+
+            if callback.channel_id != self.channel_id:
+                raise ValueError("Callback channel mismatch")
+
+            if callback.thread_ts and callback.thread_ts != self.thread_ts:
+                raise ValueError("Callback thread mismatch")
 
 @dataclass
 class SkillResult:

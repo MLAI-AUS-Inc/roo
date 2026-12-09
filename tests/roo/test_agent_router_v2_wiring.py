@@ -339,7 +339,6 @@ def test_v2_on_content_factory_thread_post_fill(monkeypatch):
     assert captured["param_overrides"] == {
         "action": "publish_pr",
         "domain": "birdpsychology.com.au",
-        "job_id": "job-42",
     }
 
 
