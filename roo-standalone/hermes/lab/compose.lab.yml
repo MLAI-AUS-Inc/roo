@@ -1,0 +1,24 @@
+# Lab-only additions to infra/docker-compose.hermes-infrastructure.yml: a
+# scripted stand-in backend and its throwaway certificate authority. Never
+# combine this file with a real backend host or a production worker key.
+services:
+  hermes-broker:
+    volumes:
+      - ${LAB_DIR:?}/tls/ca.crt:/etc/ssl/cert.pem:ro
+  lab-backend:
+    image: python:3.11.14-slim-bookworm@sha256:65a93d69fa75478d554f4ad27c85c1e69fa184956261b4301ebaf6dbb0a3543d
+    command: ["python", "-I", "/lab/fixture_backend.py"]
+    environment:
+      LAB_WORKER_KEY: ${LAB_WORKER_KEY:?}
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ${LAB_SRC:?}/fixture_backend.py:/lab/fixture_backend.py:ro
+      - ${LAB_DIR:?}/tls:/tls:ro
+      - ${LAB_DIR:?}/journal:/journal
+    ports: ["127.0.0.1:${LAB_PORT:-8443}:443"]
+    networks:
+      outbound:
+        aliases: [backend.test]

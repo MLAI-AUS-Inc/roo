@@ -553,3 +553,15 @@ are labelled as such.
   Chat award suites passed with synthetic accounts.
 - Reloaded bind-mounted NGINX configuration when the route files change so the
   private command and public isolation checks see the exact deployed proxy.
+
+- 2026-12-09. Ported the isolated Hermes task worker from the October draft
+  onto main as a separate, disabled process (`roo.proactive`, `roo.hermes`,
+  `roo-standalone/hermes`, Compose files under `infra`). Slack admission, the
+  operator browser sidecar and the October planning notes were left out; Public
+  and Admin Roo are untouched. Moved the pin to Hermes 1.0.0 and rewrote the
+  start-up shim for its redesigned ACP entry point; the runner now selects the
+  workspace-only edit mode. A new lab (`hermes/lab/lab.sh`) built the images
+  and ran one scripted task end to end, which found and fixed two broker image
+  faults (unsearchable `/opt/roo`, nginx temp paths on a read-only root).
+  Checks: 121 offline worker tests; lab 16 of 16 from a clean start. The XFS
+  quota and nftables host checks were stubbed in the lab and remain unproven.

@@ -1,0 +1,64 @@
+name: Hermes worker tests
+
+on:
+  pull_request:
+    paths:
+      - "roo-standalone/roo/hermes/**"
+      - "roo-standalone/roo/proactive/**"
+      - "roo-standalone/hermes/**"
+      - "tests/roo/test_hermes_*.py"
+      - "tests/roo/test_proactive_*.py"
+      - "infra/docker-compose.hermes*.yml"
+      - "roo-standalone/.env.hermes.example"
+      - ".github/workflows/hermes-worker-tests.yml"
+  push:
+    branches: [main]
+    paths:
+      - "roo-standalone/roo/hermes/**"
+      - "roo-standalone/roo/proactive/**"
+      - "roo-standalone/hermes/**"
+      - "tests/roo/test_hermes_*.py"
+      - "tests/roo/test_proactive_*.py"
+      - "infra/docker-compose.hermes*.yml"
+      - "roo-standalone/.env.hermes.example"
+      - ".github/workflows/hermes-worker-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      # The worker is a separate process: it needs none of Roo's application
+      # dependencies, settings or credentials, and the tests prove that.
+      - run: python -m pip install 'pytest>=7.4,<10' 'pytest-asyncio>=0.21,<2' 'httpx>=0.25,<1' 'pydantic>=2,<3' 'PyYAML>=6,<7'
+      - name: Offline worker, runner, proxy and packaging tests
+        working-directory: roo-standalone
+        run: >
+          python -m pytest
+          ../tests/roo/test_hermes_egress.py ../tests/roo/test_hermes_network.py
+          ../tests/roo/test_hermes_packaging.py ../tests/roo/test_hermes_quota.py
+          ../tests/roo/test_hermes_runner.py ../tests/roo/test_hermes_storage.py
+          ../tests/roo/test_proactive_worker.py -q
+      - name: Compose files parse and stay in their own projects
+        run: |
+          set -eu
+          ROO_HERMES_BACKEND_HOST=backend.example docker compose -f infra/docker-compose.hermes-infrastructure.yml config --format json > "$RUNNER_TEMP/infrastructure.json"
+          docker compose -f infra/docker-compose.hermes.yml --profile hermes-image config --format json > "$RUNNER_TEMP/image.json"
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          infrastructure = json.loads((root / "infrastructure.json").read_text())
+          image = json.loads((root / "image.json").read_text())
+          assert infrastructure["name"] == "roo-hermes-infrastructure"
+          assert image["name"] == "roo-hermes"
+          assert set(infrastructure["services"]) == {"hermes-broker"}
+          assert not any(service.get("ports") for service in infrastructure["services"].values())
+          assert set(image["services"]) == {"hermes-image"}
+          PY
