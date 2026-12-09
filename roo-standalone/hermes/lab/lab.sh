@@ -55,8 +55,8 @@ docker run --rm --network roo-hermes-internal --env LAB_WORKER_KEY -v "$HERE/pro
     python -I /probe.py > "$LAB_DIR/probe.json"
 cat "$LAB_DIR/probe.json"
 
-echo "== one fixture task through the worker"
-env -i PATH=/usr/bin:/bin HOME="$LAB_DIR/home" PYTHONDONTWRITEBYTECODE=1 LAB_CA="$LAB_DIR/tls/ca.crt" \
+echo "== two fixture tasks through the worker: one that finishes, one whose model calls are refused"
+env -i PATH=/usr/bin:/bin HOME="$LAB_DIR/home" PYTHONDONTWRITEBYTECODE=1 LAB_CA="$LAB_DIR/tls/ca.crt" LAB_RUNS=3 \
     ROO_HERMES_ENABLED=true ROO_HERMES_WORKER_ID=roo-hermes-lab ROO_HERMES_WORKER_KEY="$LAB_WORKER_KEY" \
     ROO_HERMES_BACKEND_ORIGIN="https://localhost:$LAB_PORT" ROO_HERMES_ALLOW_PRIVATE_HTTP=true \
     ROO_HERMES_BROKER_ORIGIN=http://hermes-broker:8090 ROO_HERMES_MODEL_ORIGIN=http://hermes-broker:8090 \

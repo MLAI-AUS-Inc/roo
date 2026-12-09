@@ -1,0 +1,23 @@
+# Lab-only overlay for infra/docker-compose.hermes-infrastructure.yml: the
+# broker's backend.test is a TCP pass-through to backend code running on this
+# host against a throwaway database. TLS still ends at that backend, so the
+# broker verifies it with the lab authority. Never use with a real backend host.
+services:
+  hermes-broker:
+    volumes:
+      - ${LAB_DIR:?}/tls/ca.crt:/etc/ssl/cert.pem:ro
+  lab-backend:
+    image: python:3.11.14-slim-bookworm@sha256:65a93d69fa75478d554f4ad27c85c1e69fa184956261b4301ebaf6dbb0a3543d
+    command: ["python", "-I", "/lab/forward.py"]
+    environment:
+      TARGET: host.docker.internal:${LAB_PORT:-8443}
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ${LAB_SRC:?}/real/forward.py:/lab/forward.py:ro
+    networks:
+      outbound:
+        aliases: [backend.test]

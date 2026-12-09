@@ -10,6 +10,10 @@ Reviewed against Hermes 1.0.0 only. Three gaps in that release are closed here:
 * The ACP adapter builds ``AIAgent`` with no iteration limit. The controller's
   task limit is forwarded, and persistent memory and background self-review
   are switched off.
+* The ACP adapter answers ``end_turn`` whether or not the turn succeeded: a
+  model provider that refused every attempt and a turn cut off at the
+  iteration limit look the same as a finished one. Hermes' own verdict on the
+  turn is attached to the prompt response so the controller can tell.
 
 Fail closed on any drift: upgrades require re-reading the listed sources,
 repinning and repeating the protocol tests.
@@ -35,7 +39,10 @@ EXPECTED_SOURCES = {
     "tools/browser_tool.py": "cd1c6cd70fa7c61d13b57900f0621e87e06f8f728dbb5a24d6b81931484ff38d",
     "hermes_cli/tools_config.py": "51ad9282311511234701bc7a2df8eaa2cb6f18ffc465ff72c83c7cfbf8327422",
     "model_tools.py": "b1ee5502a4b82163f2586ea0f1167542be8310adcced9582600f657709707f27",
+    "agent/turn_finalizer.py": "003a200c6d047dd832b590d1e828f74bf6b16db3e48e0d1413a9683b85b5c07e",
 }
+# Key under the prompt response's ``_meta``; roo.hermes.runner reads the same one.
+RUN_VERDICT_KEY = "au.mlai.roo/run"
 
 
 TEXT_BROWSER_TOOLS = (
@@ -91,6 +98,27 @@ def constrain_agent_kwargs(kwargs: dict, config: dict) -> dict:
     return result
 
 
+def run_verdict(result) -> dict:
+    """Reduce a Hermes turn result to a fixed vocabulary; anything unclear is not completed."""
+    if not isinstance(result, dict):
+        return {"completed": False, "reason": "incomplete"}
+    interrupted, failed = bool(result.get("interrupted")), bool(result.get("failed"))
+    if result.get("completed") is True and not failed and not interrupted:
+        return {"completed": True, "reason": "completed"}
+    if str(result.get("turn_exit_reason") or "").startswith("max_iterations_reached"):
+        return {"completed": False, "reason": "iteration_limit"}
+    return {"completed": False, "reason": "interrupted" if interrupted else "failed" if failed else "incomplete"}
+
+
+def attach_verdict(response, verdict):
+    # A prompt that never ran a turn (an adapter short-circuit) has no verdict
+    # and must not read as completed.
+    data = response.model_dump(by_alias=True)
+    data["_meta"] = {**(data.get("_meta") or {}),
+                     RUN_VERDICT_KEY: verdict or {"completed": False, "reason": "incomplete"}}
+    return type(response).model_validate(data)
+
+
 def task_config() -> dict:
     # Read the controller's immutable task config, not generated files.
     data = (Path(os.environ["HERMES_HOME"]) / "config.yaml").read_bytes()
@@ -138,6 +166,24 @@ def main(argv: list[str]) -> None:
         original_init(self, *args, **kwargs)
 
     AIAgent.__init__ = bounded_init
+    verdicts = {}
+    original_run = AIAgent.run_conversation
+
+    def recorded_run(self, *args, **kwargs):
+        # The adapter passes the ACP session id as task_id.
+        result = original_run(self, *args, **kwargs)
+        verdicts[kwargs.get("task_id")] = run_verdict(result)
+        return result
+
+    AIAgent.run_conversation = recorded_run
+    original_prompt = HermesACPAgent.prompt
+
+    async def prompt(self, prompt, session_id, **kwargs):
+        verdicts.pop(session_id, None)
+        response = await original_prompt(self, prompt, session_id, **kwargs)
+        return attach_verdict(response, verdicts.pop(session_id, None))
+
+    HermesACPAgent.prompt = prompt
 
     # Same start-up steps as the reviewed entry point, minus the gateway
     # client: logging to stderr (stdout is ACP), then the OS trust store.

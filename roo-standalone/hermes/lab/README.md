@@ -9,10 +9,11 @@ sudo PYTHON=.venv/bin/python hermes/lab/lab.sh
 ```
 
 It builds the pinned Hermes image and the broker, starts a scripted stand-in
-for the backend behind a throwaway certificate authority, runs one fixture task
-through the real controller code as UID 10000, prints pass/fail lines and
-removes everything it created. It takes about a minute once the base images
-are cached (the Hermes image is about 4.7 GB).
+for the backend behind a throwaway certificate authority, runs two fixture
+tasks through the real controller code as UID 10000, prints pass/fail lines
+and removes everything it created. The first task finishes. The second has
+every model call refused, and must be reported failed. It takes about a minute
+once the base images are cached (the Hermes image is about 4.7 GB).
 
 ## What is real and what is scripted
 
@@ -26,14 +27,54 @@ are cached (the Hermes image is about 4.7 GB).
 | Model | Scripted: fetch a note with the task tool, write it to a file, finish |
 | XFS project quota and nftables host checks | Stubbed, and listed in the output |
 
-The scripted backend follows the same paths, credentials and response fields
-as `mlai-backend/agent_runtime`. It does not prove the real backend's database
-behaviour: leases under contention, budgets, revocation and recovery need a
-run against the real backend on a disposable database.
+The scripted backend follows the same paths, credentials, status codes and
+response fields as `mlai-backend/agent_runtime`. It does not prove the real
+backend's database behaviour: leases, budgets, revocation and recovery. The
+next section does.
+
+## Against the real backend code
+
+`real/run.sh` runs the same worker, container and broker against the backend's
+own code and a throwaway PostgreSQL database. Only the model provider behind
+the backend's model proxy is scripted.
+
+```sh
+cd roo-standalone
+sudo BACKEND_DIR=/path/to/mlai-backend BACKEND_PYTHON=/path/to/backend-venv/bin/python \
+     LAB_DATABASE_URL=postgresql://user:password@127.0.0.1:5432/throwaway \
+     PYTHON=.venv/bin/python hermes/lab/real/run.sh
+```
+
+The database must be one you created for this, with the backend's migrations
+already applied. The script does not create or migrate it, and the backend's
+rules require the owner's approval before anyone applies migrations, a
+throwaway database included. It refuses a database that holds any account
+other than its own fixture owner (an `example.invalid` address), and it starts
+the backend with a fixed lab environment, never a `.env` file. Drop the
+database afterwards.
+
+It runs five things in about three minutes and prints pass/fail lines:
+
+1. One job from queue to stored file, with the task tool call recorded, model
+   use settled and both task credentials revoked at the end.
+2. The controller is killed mid-task. No other worker can take the task while
+   its lease is live; once the lease lapses, a new run finishes it.
+3. A provider that reports no usage, so the task runs out of token budget. The
+   backend refuses the next model call and the task is recorded as failed.
+4. The owner revokes the grant mid-task. The worker stops within one heartbeat
+   and the task is cancelled.
+5. Direct calls showing which credential opens which route, before and after
+   revocation.
+
+Still not covered: a real model, Slack or channel access, schedules,
+approvals, and the two host checks below.
 
 ## When to run it
 
 - Before changing the Hermes pin, the start-up shim, the runner or the broker.
+- `real/run.sh` as well, before changing anything in the worker's contract
+  with the backend, or the backend's `agent_runtime` task, lease, credential
+  or model proxy code.
 - On a new worker host, before the real acceptance checks in
   [`../OPERATIONS.md`](../OPERATIONS.md).
 

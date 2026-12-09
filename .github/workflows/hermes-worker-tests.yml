@@ -62,3 +62,13 @@ jobs:
           assert not any(service.get("ports") for service in infrastructure["services"].values())
           assert set(image["services"]) == {"hermes-image"}
           PY
+      - name: Lab scripts compile and their Compose overlays parse
+        working-directory: roo-standalone/hermes/lab
+        run: |
+          set -eu
+          sh -n lab.sh
+          sh -n real/run.sh
+          python -m py_compile *.py real/*.py
+          export ROO_HERMES_BACKEND_HOST=backend.test LAB_DIR="$RUNNER_TEMP" LAB_SRC="$PWD" LAB_WORKER_KEY=lab-only-parse-check
+          docker compose -f ../../../infra/docker-compose.hermes-infrastructure.yml -f compose.lab.yml config -q
+          docker compose -f ../../../infra/docker-compose.hermes-infrastructure.yml -f real/compose.real.yml config -q

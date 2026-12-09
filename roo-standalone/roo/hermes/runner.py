@@ -57,6 +57,10 @@ def _clean_path(path: Path) -> Path:
 
 
 WORKSPACE_EDIT_MODE = "accept_edits"
+# Set by hermes/acp_entry.py on every prompt response; the two must agree.
+RUN_VERDICT_KEY = "au.mlai.roo/run"
+RUN_FAILURES = {"failed": "agent_failed", "interrupted": "agent_interrupted",
+                "iteration_limit": "agent_max_turn_requests"}
 
 
 def build_config(request: HermesRunRequest, runtime_workspace: str) -> dict:
@@ -301,7 +305,16 @@ class HermesRunner:
                 if denied:
                     status = "approval_required"
                 elif stop == "end_turn":
-                    status = "completed"
+                    # Pinned Hermes answers end_turn for failed and cut-off
+                    # turns too. Only its own explicit verdict, attached by
+                    # the start-up shim, counts as completed.
+                    meta = prompted.get("_meta")
+                    verdict = meta.get(RUN_VERDICT_KEY) if isinstance(meta, dict) else None
+                    if isinstance(verdict, dict) and verdict.get("completed") is True:
+                        status = "completed"
+                    else:
+                        reason = verdict.get("reason") if isinstance(verdict, dict) else None
+                        error_code = RUN_FAILURES.get(reason if isinstance(reason, str) else "", "agent_incomplete")
                 elif stop == "cancelled":
                     status = "cancelled"
                 else:

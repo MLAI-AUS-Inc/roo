@@ -1,8 +1,10 @@
 """Scripted stand-in for the MLAI backend's worker routes. Lab use only.
 
 Serves the same six paths the worker contract uses, with the same three kinds
-of credential, one queued fixture task and a deterministic "model". No real
-model, member data, Slack or backend code is involved.
+of credential and status codes, two queued fixture tasks and a deterministic
+"model". The first task succeeds. The second has every model call refused the
+way the backend refuses a task that is out of budget. No real model, member
+data, Slack or backend code is involved.
 """
 import json, os, secrets, ssl, sys, threading, time, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -12,8 +14,8 @@ WORKER_KEY = os.environ["LAB_WORKER_KEY"]
 JOURNAL = os.environ.get("LAB_JOURNAL", "/journal/journal.jsonl")
 NOTE = "kangaroo-7421"
 LOCK = threading.Lock()
-STATE = {"task": None, "status": "queued", "model_calls": 0, "result": None, "heartbeats": 0}
-TASK_ID = str(uuid.uuid4())
+KINDS = {}
+STATE = {"queue": ["job", "refused"], "task": None, "model_calls": 0, "heartbeats": 0}
 
 
 def journal(kind, **data):
@@ -103,11 +105,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(403, {"detail": "Service credential is invalid."})
             if path == API + "internal/tasks/claim/":
                 with LOCK:
-                    if STATE["status"] != "queued":
+                    if task is not None or not STATE["queue"]:
                         return self.send_json(200, {"task": None})
-                    STATE["status"] = "running"
+                    kind = STATE["queue"].pop(0)
+                    STATE["model_calls"] = 0
                     task = STATE["task"] = {
-                        "task_id": TASK_ID, "status": "running", "resource": "", "inputs": [],
+                        "task_id": str(uuid.uuid4()), "status": "running", "resource": "", "inputs": [],
                         "instruction": "Fetch the lab note with the task tool and save it to artifacts/report.md.",
                         "limits": {"max_seconds": 240, "max_model_calls": 8},
                         "grant_id": str(uuid.uuid4()), "lease_token": str(uuid.uuid4()), "lease_epoch": 1,
@@ -115,23 +118,23 @@ class Handler(BaseHTTPRequestHandler):
                         "tool_token": "mlai_agent_" + secrets.token_urlsafe(32),
                         "model_token": "mlai_agent_" + secrets.token_urlsafe(32),
                         "capabilities": {"public_web": False}, "model": "fixture-model"}
-                journal("claim", worker_id=payload.get("worker_id"), task_id=TASK_ID)
+                    KINDS[task["task_id"]] = kind
+                journal("claim", worker_id=payload.get("worker_id"), task_id=task["task_id"], task=kind)
                 return self.send_json(200, {"task": task})
             parts = path[len(API + "internal/tasks/"):].strip("/").split("/")
-            if task is None or len(parts) != 2 or parts[0] != TASK_ID or payload.get("lease_token") != task["lease_token"] \
+            if task is None or len(parts) != 2 or parts[0] != task["task_id"] or payload.get("lease_token") != task["lease_token"] \
                     or payload.get("lease_epoch") != task["lease_epoch"]:
                 journal("rejected", path=path, why="lease")
                 return self.send_json(400, {"error": "lease_lost"})
             if parts[1] == "heartbeat":
                 STATE["heartbeats"] += 1
-                return self.send_json(200, {"lease_expires_at": task["lease_expires_at"], "status": STATE["status"]})
+                return self.send_json(200, {"lease_expires_at": task["lease_expires_at"], "status": "running"})
             if parts[1] in {"complete", "fail"}:
-                STATE["status"] = "completed" if parts[1] == "complete" else "failed"
-                STATE["result"] = payload
-                journal(parts[1], payload={k: v for k, v in payload.items() if k != "lease_token"})
-                return self.send_json(200, {"task_id": TASK_ID, "status": STATE["status"]})
+                STATE["task"] = None
+                journal(parts[1], task=KINDS[task["task_id"]], payload={k: v for k, v in payload.items() if k != "lease_token"})
+                return self.send_json(200, {"task_id": task["task_id"], "status": "completed" if parts[1] == "complete" else "failed"})
             return self.send_json(404, {})
-        running = task is not None and STATE["status"] == "running"
+        running = task is not None
         if path == API + "mcp/":
             if not running or token != task["tool_token"]:
                 journal("rejected", path=path, why="tool_token", used_model_token=bool(task and token == task["model_token"]))
@@ -165,8 +168,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, {"jsonrpc": "2.0", "id": payload["id"], "result": result})
         if path == API + "model/v1/chat/completions":
             if not running or token != task["model_token"]:
+                # The backend's model route answers 403 here (its tool route answers 401).
                 journal("rejected", path=path, why="model_token")
-                return self.send_json(401, {"error": {"code": "invalid_credential"}})
+                return self.send_json(403, {"detail": "Agent credential is invalid."})
+            if KINDS[task["task_id"]] == "refused":
+                journal("model_refused")
+                return self.send_json(429, {"error": {"code": "model_budget_exhausted"}})
             STATE["model_calls"] += 1
             message = scripted_reply(payload)
             with open(os.path.join(os.path.dirname(JOURNAL), f"model-{STATE['model_calls']}.json"), "w") as stream:
@@ -204,5 +211,5 @@ if __name__ == "__main__":
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain("/tls/backend.crt", "/tls/backend.key")
     server.socket = context.wrap_socket(server.socket, server_side=True)
-    journal("start", task_id=TASK_ID)
+    journal("start")
     server.serve_forever()

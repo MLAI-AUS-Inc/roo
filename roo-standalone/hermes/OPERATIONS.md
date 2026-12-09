@@ -2,7 +2,8 @@
 
 This package has offline protocol/policy tests and a disposable end-to-end
 [lab](lab/README.md) that builds the images and runs one scripted task through
-the real worker, container and broker. The Linux XFS quota commands and the
+the real worker, container and broker, with a second mode that uses the
+backend's own code on a throwaway database. The Linux XFS quota commands and the
 host firewall policy have **not** been executed on a provisioned host; the lab
 stubs both and says so. Keep the worker flag disabled until the checks below
 pass on the intended host. No host, cloud deployment or account has been
@@ -218,8 +219,10 @@ and run synthetic tasks with development-only credentials. Exercise:
 Offline tests cover protocol, callbacks, redaction, artifact traversal, proxy
 DNS/TLS policy and quota command/readback logic. The lab covers image build,
 the ACP session against the pinned release, broker routing and certificate
-verification, credential separation on the task network and cleanup. Neither
-replaces these kernel-level checks on the real host.
+verification, credential separation on the task network and cleanup. Its
+real-backend mode adds lease recovery after a killed controller, revocation
+mid-task and a task that runs out of model budget. None of these replaces the
+kernel-level checks on the real host.
 
 Sources: [XFS quota commands and project inheritance](https://man7.org/linux/man-pages/man8/xfs_quota.8.html),
 [XFS I/O inspection](https://man7.org/linux/man-pages/man8/xfs_io.8.html).

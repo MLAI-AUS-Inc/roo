@@ -1,4 +1,4 @@
-"""Lab run: the real worker loop, runner and container launcher, one task.
+"""Lab run: the real worker loop, runner and container launcher, one task at a time.
 
 Only the two host checks a throwaway machine cannot provide are stubbed (the
 XFS project-quota helper and the nftables boundary helper), and the output
@@ -40,11 +40,10 @@ async def main():
     await launcher.recover()
     async with httpx.AsyncClient(trust_env=False, verify=os.environ["LAB_CA"]) as transport:
         worker = Worker(config, BackendClient(config, transport), launcher)
-        first = await worker.run_once()
-        second = await worker.run_once()
+        # One claim per queued task, then one more that must find nothing.
+        runs = [await worker.run_once() for _ in range(int(os.environ.get("LAB_RUNS", "2")))]
     left = sorted(path.name for path in config.state_root.iterdir() if path.name != ".controller.lock")
-    print(json.dumps({"first": first, "second": second, "stubbed_host_checks": sorted(STUBBED),
-                      "task_dirs_left": left}))
+    print(json.dumps({"runs": runs, "stubbed_host_checks": sorted(STUBBED), "task_dirs_left": left}))
 
 
 asyncio.run(main())

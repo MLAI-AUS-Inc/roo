@@ -60,6 +60,8 @@ same body. An unresolved result stops the worker and retains a host-only
 rerunning Hermes. Persistent rejection keeps the receipt for operator review.
 
 Offline tests cover the controller, ACP protocol, public web proxy, storage
-helper and packaging. [`../../hermes/lab`](../../hermes/lab/README.md) runs one
-scripted task end to end on a throwaway machine. No deployed service, real
-model request, Slack send or production credential is involved in either.
+helper and packaging. [`../../hermes/lab`](../../hermes/lab/README.md) runs
+scripted tasks end to end on a throwaway machine, against a stand-in backend or
+against the backend's own code on a throwaway database. No deployed service,
+real model request, Slack send or production credential is involved in any of
+them.

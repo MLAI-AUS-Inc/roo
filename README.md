@@ -384,7 +384,8 @@ is disabled by default. Its [packaging guide](roo-standalone/hermes/README.md),
 [worker notes](roo-standalone/roo/proactive/README.md) cover the pinned image,
 per-attempt container and filesystem quotas, backend broker, public-web egress
 and completion recovery. A [disposable lab](roo-standalone/hermes/lab/README.md)
-runs one scripted task end to end. Nothing in Public or Admin Roo imports it.
+runs scripted tasks end to end, with a stand-in backend or the backend's own
+code on a throwaway database. Nothing in Public or Admin Roo imports it.
 
 ## Slack configuration
 

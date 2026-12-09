@@ -53,7 +53,7 @@ def test_shim_rejects_reviewed_source_drift(shim, tmp_path):
 
 def test_shim_pins_every_file_the_task_policy_depends_on(shim):
     assert {"acp_adapter/server.py", "acp_adapter/session.py", "acp_adapter/entry.py", "run_agent.py",
-            "agent/agent_init.py", "tools/toolsets.py"} <= set(shim.EXPECTED_SOURCES)
+            "agent/agent_init.py", "agent/turn_finalizer.py", "tools/toolsets.py"} <= set(shim.EXPECTED_SOURCES)
     assert all(len(digest) == 64 for digest in shim.EXPECTED_SOURCES.values())
     dockerfile = (ROOT / "hermes/Dockerfile").read_text()
     assert f"hermes-agent:v{shim.EXPECTED_VERSION}@sha256:" in dockerfile
@@ -90,6 +90,36 @@ def test_iteration_shim_applies_explicit_cap_without_widening_existing_limit(shi
     for config in ({}, {"agent": {"max_turns": 0}}, {"agent": {"max_turns": True}}, {"agent": {"max_turns": 101}}):
         with pytest.raises(RuntimeError):
             shim.constrain_agent_kwargs({"platform": "acp"}, config)
+
+
+def test_shim_reports_hermes_own_verdict_and_treats_anything_unclear_as_not_completed(shim):
+    done = {"completed": True, "failed": False, "interrupted": False, "turn_exit_reason": "text_response(finish_reason=stop)"}
+    assert shim.run_verdict(done) == {"completed": True, "reason": "completed"}
+    cases = [({**done, "completed": False, "failed": True}, "failed"),
+             ({**done, "failed": True}, "failed"),
+             ({**done, "completed": False, "interrupted": True}, "interrupted"),
+             ({**done, "completed": False, "turn_exit_reason": "max_iterations_reached(20/20)"}, "iteration_limit"),
+             ({"final_response": "Error: boom", "messages": []}, "incomplete"),
+             ({**done, "completed": "true"}, "incomplete"), (None, "incomplete")]
+    for result, reason in cases:
+        assert shim.run_verdict(result) == {"completed": False, "reason": reason}
+
+
+def test_shim_attaches_the_verdict_under_the_key_the_runner_reads(shim):
+    from pydantic import BaseModel, ConfigDict, Field
+    from roo.hermes import runner
+
+    class Response(BaseModel):
+        model_config = ConfigDict(populate_by_name=True)
+        stop_reason: str = Field(alias="stopReason")
+        field_meta: dict | None = Field(default=None, alias="_meta")
+
+    assert shim.RUN_VERDICT_KEY == runner.RUN_VERDICT_KEY
+    sent = shim.attach_verdict(Response(stopReason="end_turn", _meta={"other": 1}), {"completed": True, "reason": "completed"})
+    assert sent.model_dump(by_alias=True) == {"stopReason": "end_turn", "_meta": {
+        "other": 1, shim.RUN_VERDICT_KEY: {"completed": True, "reason": "completed"}}}
+    missing = shim.attach_verdict(Response(stopReason="end_turn"), None)
+    assert missing.field_meta[shim.RUN_VERDICT_KEY] == {"completed": False, "reason": "incomplete"}
 
 
 def test_infrastructure_exposes_only_internal_fixed_routes():

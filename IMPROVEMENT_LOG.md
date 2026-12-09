@@ -565,3 +565,15 @@ are labelled as such.
   faults (unsearchable `/opt/roo`, nginx temp paths on a read-only root).
   Checks: 121 offline worker tests; lab 16 of 16 from a clean start. The XFS
   quota and nftables host checks were stubbed in the lab and remain unproven.
+- 2026-12-09. Ran the Hermes worker against the backend's own code on a
+  throwaway database (owner-approved; `hermes/lab/real/run.sh`). The contract
+  held unchanged: one job to a stored file, lease recovery after a killed
+  controller, revocation mid-task and credential separation. It found one
+  fault: when the backend refused a model call for an exhausted budget, Hermes
+  1.0.0 still answered `end_turn`, so the task was recorded as completed with
+  the provider error as its result. The start-up shim now attaches Hermes' own
+  verdict on the turn and the runner completes a task only on an explicit
+  "completed". The stand-in lab gained a second task whose model calls are
+  refused, and now answers 403 on the model route like the backend. Checks:
+  127 offline worker tests; stand-in lab 17 of 17; real-backend lab 27 of 27,
+  three runs from a clean start.

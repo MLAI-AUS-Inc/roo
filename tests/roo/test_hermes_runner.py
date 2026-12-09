@@ -81,7 +81,10 @@ if mode == 'artifact_secret':
 text = 'Finished'
 if mode == 'secret_text': text = new['params']['mcpServers'][0]['headers'][0]['value']
 send({'method': 'session/update', 'params': {'sessionId': 'other' if mode == 'wrong_session' else 's1', 'update': {'sessionUpdate': 'agent_message_chunk', 'content': {'type': 'text', 'text': text}}}})
-respond(prompt, {'stopReason': 'refusal' if mode == 'refusal' else 'end_turn'})
+verdict = {'run_failed': {'completed': False, 'reason': 'failed'}, 'run_capped': {'completed': False, 'reason': 'iteration_limit'},
+           'run_odd': {'completed': 'yes', 'reason': ['x']}}.get(mode, {'completed': True, 'reason': 'completed'})
+respond(prompt, {'stopReason': 'refusal' if mode == 'refusal' else 'end_turn',
+                 **({} if mode == 'no_verdict' else {'_meta': {'au.mlai.roo/run': verdict}})})
 while read(): pass
 '''
 
@@ -129,7 +132,10 @@ async def test_session_protocol_artifact_and_no_parent_credentials(setup_runner,
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode,error", [("no_http", "unsupported_capabilities"), ("no_edit_mode", "unsupported_edit_mode"), ("bad_json", "invalid_json"),
                                          ("bad_response", "unexpected_response"), ("wrong_session", "wrong_session"),
-                                         ("permission_replay", "replayed_request"), ("refusal", "agent_refusal")])
+                                         ("permission_replay", "replayed_request"), ("refusal", "agent_refusal"),
+                                         # Pinned Hermes says end_turn for these; only its explicit verdict completes a task.
+                                         ("run_failed", "agent_failed"), ("run_capped", "agent_max_turn_requests"),
+                                         ("run_odd", "agent_incomplete"), ("no_verdict", "agent_incomplete")])
 async def test_protocol_failures_are_safe(setup_runner, mode, error):
     request, make = setup_runner
     result = await make(mode).run(request)

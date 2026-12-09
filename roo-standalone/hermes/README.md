@@ -13,7 +13,7 @@ derived image deliberately uses its installed Python directly as UID 10000,
 with an external init and pre-owned task mounts. No dashboard, setup wizard,
 gateway, lazy installer, skill synchronization or native cron starts.
 
-`acp_entry.py` closes three gaps in that exact release:
+`acp_entry.py` closes four gaps in that exact release:
 
 - `hermes acp` now attaches to a profile gateway daemon. A task container runs
   no daemon, so the shim starts the in-process ACP agent the release still
@@ -23,6 +23,13 @@ gateway, lazy installer, skill synchronization or native cron starts.
 - The ACP adapter builds the agent with no iteration limit. The shim forwards
   the immutable task limit and disables persistent memory and background
   self-review. The coordinator supplies authorized memory as task input.
+- The ACP adapter answers `end_turn` whether or not the turn succeeded. A
+  model provider that refused every attempt, or a turn cut off at the
+  iteration limit, looked the same as a finished task and its error text was
+  stored as the result. The shim attaches Hermes' own verdict on the turn to
+  the prompt response, and `HermesRunner` completes a task only on an explicit
+  "completed". Anything else fails the task with `agent_failed`,
+  `agent_max_turn_requests`, `agent_interrupted` or `agent_incomplete`.
 
 The image revision, version, build cleanliness and the hash of every upstream
 file the shim or task policy depends on must match before anything is patched.
