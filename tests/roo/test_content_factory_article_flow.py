@@ -386,6 +386,11 @@ def _patch_content_factory(monkeypatch):
             },
         ),
     )
+    monkeypatch.setattr(
+        main_module,
+        "get_slack_receipt_store",
+        lambda path: SimpleNamespace(claim=lambda *args, **kwargs: True),
+    )
     monkeypatch.setattr(backend_module, "MLAIBackendClient", FakeContentFactoryClient)
 
 
@@ -444,6 +449,112 @@ async def test_requirements_prompt_serializes_original_request_for_resume(monkey
     assert button_value["thread_ts"] == "111.222"
     assert button_value["requested_by_slack_user_id"] == "U05QPB483K9"
     assert button_value["effective_slack_user_id"] == "U05QPB483K9"
+
+
+@pytest.mark.asyncio
+async def test_exact_requirements_button_reaches_article_generation_after_schema_validation(monkeypatch):
+    from roo.skills.contracts import ContentFactoryCallbackContext
+    from roo.skills.executors.content_factory import ContentFactoryExecutor
+    from roo.skills.loader import load_skill_from_directory
+
+    _patch_content_factory(monkeypatch)
+    FakeContentFactoryClient.generic_integration = None
+    FakeContentFactoryClient.domain_integrations["woofya.com.au"] = None
+    posted_messages = []
+    pending_tasks = []
+    generation_calls = []
+    saved_identity = {
+        "requested_by_slack_user_id": "U05QPB483K9",
+        "effective_slack_user_id": "U05QPB483K9",
+    }
+    patch_skill_dependency(
+        monkeypatch,
+        "post_message",
+        lambda *args, **kwargs: posted_messages.append((args, kwargs)) or {"ts": "111.222"},
+    )
+
+    # Produce the confirmation button through the real Content Factory executor.
+    producer = SkillExecutor()
+    await producer._execute_content_factory(
+        skill=None,
+        text="write an article for my website woofya.com.au",
+        params={"action": "write", "domain": "woofya.com.au"},
+        user_id="U05QPB483K9",
+        channel_id="C123",
+        thread_ts="111.222",
+    )
+    button = posted_messages[0][1]["blocks"][2]["elements"][0]
+    assert button["action_id"] == "confirm_content_factory"
+    button_value = json.loads(button["value"])
+    assert button_value["params"]["client_request_id"]
+    assert button_value["params"]["requested_by_slack_user_id"] == "U05QPB483K9"
+    assert button_value["params"]["effective_slack_user_id"] == "U05QPB483K9"
+
+    skill = load_skill_from_directory(
+        Path(__file__).resolve().parents[2] / "roo-standalone/skills/content_factory",
+        import_client=False,
+    )
+    assert skill is not None
+    monkeypatch.setattr(
+        main_module,
+        "get_agent",
+        lambda: SimpleNamespace(
+            skills=[skill],
+            get_thread_context=lambda *args: saved_identity,
+        ),
+    )
+
+    async def reach_generation(self, *args, **kwargs):
+        generation_calls.append((args, kwargs))
+        return "article generation reached"
+
+    monkeypatch.setattr(ContentFactoryExecutor, "_execute_content_factory", reach_generation)
+    coordinator = SkillExecutor(executors={"content-factory": ContentFactoryExecutor()})
+
+    async def resume_with_production_executor(event, *, callback_context=None):
+        assert isinstance(callback_context, ContentFactoryCallbackContext)
+        result = await coordinator.execute(
+            skill=skill,
+            text=event["text"],
+            user_id=event["user"],
+            channel_id=event["channel"],
+            thread_ts=event["thread_ts"],
+            # The router selects write from the original confirmed text; the
+            # button's action key is intentionally not forwarded as an override.
+            param_overrides={"action": "write", **event["param_overrides"]},
+            callback_context=callback_context,
+        )
+        assert result.success, result.error
+
+    monkeypatch.setattr(main_module, "_handle_mention", resume_with_production_executor)
+    monkeypatch.setattr(asyncio, "create_task", lambda coro: pending_tasks.append(coro))
+
+    payload = {
+        "user": {"id": "U05QPB483K9"},
+        "channel": {"id": "C123"},
+        "message": {
+            "ts": "111.222",
+            "thread_ts": "111.222",
+            "text": "Please review the requirements above.",
+        },
+        "actions": [{"action_id": button["action_id"], "value": button["value"]}],
+    }
+
+    class FakeRequest:
+        async def form(self):
+            return {"payload": json.dumps(payload)}
+
+    response = await main_module.slack_actions(FakeRequest())
+    assert response.status_code == 200
+    assert len(pending_tasks) == 1
+    await pending_tasks.pop()
+
+    assert len(generation_calls) == 1
+    resumed_params = generation_calls[0][0][2]
+    assert resumed_params["action"] == "write"
+    assert resumed_params["domain"] == "woofya.com.au"
+    assert resumed_params["confirmed"] is True
+    assert resumed_params["client_request_id"] == button_value["params"]["client_request_id"]
 
 
 @pytest.mark.asyncio
@@ -3595,6 +3706,89 @@ def test_publish_content_pr_action_updates_message_and_resumes_publish_flow(monk
         if block.get("type") == "context"
         for element in block.get("elements", [])
     )
+
+
+@pytest.mark.asyncio
+async def test_publish_action_acknowledges_before_slow_verification_and_deduplicates(monkeypatch):
+    _patch_content_factory(monkeypatch)
+    started = asyncio.Event()
+    release = asyncio.Event()
+    events, pending_tasks, resumed, remembered, updated = [], [], [], [], []
+    FakeContentFactoryClient.resolve_content_thread_result = {
+        "resolution": "ready", "job_id": "job-content-123",
+        "domain": "birdpsychology.com.au",
+        "requested_by_slack_user_id": "U05QPB483K9",
+        "effective_slack_user_id": "U05QPB483K9",
+    }
+    original_resolve = FakeContentFactoryClient.resolve_content_thread
+
+    async def slow_resolve(self, **kwargs):
+        events.append("verify_started")
+        started.set()
+        await release.wait()
+        result = await original_resolve(self, **kwargs)
+        events.append("verify_finished")
+        return result
+
+    monkeypatch.setattr(FakeContentFactoryClient, "resolve_content_thread", slow_resolve)
+    monkeypatch.setattr(main_module, "_content_factory_thread_context", lambda *args: {
+        "requested_by_slack_user_id": "U05QPB483K9",
+        "effective_slack_user_id": "U05QPB483K9",
+    })
+    monkeypatch.setattr(
+        main_module, "_remember_content_thread_context",
+        lambda *args, **kwargs: (events.append("remember"), remembered.append(args)),
+    )
+    monkeypatch.setattr(
+        slack_client_module, "get_slack_client",
+        lambda: SimpleNamespace(chat_update=lambda **kwargs: (events.append("update"), updated.append(kwargs))),
+    )
+
+    async def fake_handle_mention(event, *, callback_context=None):
+        events.append("publish_scheduled")
+        resumed.append((event, callback_context))
+
+    monkeypatch.setattr(main_module, "_handle_mention", fake_handle_mention)
+    monkeypatch.setattr(asyncio, "create_task", lambda coro: pending_tasks.append(coro))
+    payload = {
+        "user": {"id": "U05QPB483K9"},
+        "channel": {"id": "C123"},
+        "message": {"ts": "111.222", "thread_ts": "111.222", "text": "Article ready", "blocks": []},
+        "actions": [{"action_id": "publish_content_pr", "value": json.dumps({
+            "job_id": "job-content-123", "domain": "birdpsychology.com.au",
+            "slack_user_id": "U05QPB483K9", "requested_by_slack_user_id": "U05QPB483K9",
+            "channel_id": "C123", "thread_ts": "111.222",
+        })}],
+    }
+
+    class FakeRequest:
+        def __init__(self, duplicate=False):
+            self.state = SimpleNamespace(slack_duplicate=duplicate)
+
+        async def form(self):
+            return {"payload": json.dumps(payload)}
+
+    response = await main_module.slack_actions(FakeRequest())
+    assert response.status_code == 200
+    assert pending_tasks and events == []
+    assert not remembered and not updated and not resumed
+
+    background = asyncio.ensure_future(pending_tasks.pop())
+    await started.wait()
+    assert events == ["verify_started"]
+    assert not remembered and not updated and not resumed
+
+    duplicate = await main_module.slack_actions(FakeRequest(duplicate=True))
+    assert duplicate.status_code == 200
+    assert not pending_tasks and events == ["verify_started"]
+
+    release.set()
+    await background
+    assert events == ["verify_started", "verify_finished", "remember", "update"]
+    assert len(pending_tasks) == 1
+    await pending_tasks.pop()
+    assert events[-1] == "publish_scheduled"
+    assert len(resumed) == 1
 
 
 def test_confirm_topic_action_uses_roo_request_source_and_mentions_no_extra_charge(monkeypatch):

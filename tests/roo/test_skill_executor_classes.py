@@ -9,6 +9,7 @@ import pytest
 from roo.skills.contracts import SkillRequest, SkillExecutorInterface, EventSkillExecutorInterface
 from roo.skills.executor import SkillExecutor
 from roo.skills.loader import Skill
+from roo.skills.action_validation import validate_action_params
 from roo.skills.registry import EXECUTORS, EVENT_EXECUTORS
 from roo.skills.executors.prompt import PromptExecutor
 from roo.skills.executors.tone_of_voice import ToneOfVoiceExecutor
@@ -19,6 +20,66 @@ from roo.skills.executors.content_factory import ContentFactoryExecutor
 def request(name='test', **overrides):
     return SkillRequest(skill=Skill(name, 'Description', 'Style rules', Path('.')),
                         text='Original text', user_id='UHUMAN', **overrides)
+
+
+def test_action_validation_enforces_required_admin_fields_and_array_items():
+    repo_root = Path(__file__).resolve().parents[2]
+    from roo.skills.loader import load_skill_from_directory
+
+    reconciliation = load_skill_from_directory(
+        repo_root / "roo-standalone/skills/reconciliation_report",
+        import_client=False,
+    )
+    admin_actions = load_skill_from_directory(
+        repo_root / "roo-standalone/skills/admin_actions",
+        import_client=False,
+    )
+    assert reconciliation is not None and admin_actions is not None
+
+    with pytest.raises(ValueError, match="Missing required parameter"):
+        validate_action_params(
+            reconciliation,
+            {
+                "action": "decide_reconciliation_rule_candidate",
+                "candidate_version": "v1",
+                "decision": "promote",
+            },
+            strict=True,
+        )
+
+    with pytest.raises(ValueError, match="array item"):
+        validate_action_params(
+            admin_actions,
+            {"action": "draft_gmail", "to": ["valid@example.com", 42]},
+            strict=True,
+        )
+
+    with pytest.raises(ValueError, match="Undeclared action parameter"):
+        validate_action_params(
+            admin_actions,
+            {"action": "draft_gmail", "subject": "Draft", "unexpected": "value"},
+            strict=True,
+        )
+
+    action, params = validate_action_params(
+        reconciliation,
+        {
+            "action": "decide_reconciliation_rule_candidate",
+            "candidate_id": "candidate-1",
+            "candidate_version": "v1",
+            "decision": "promote",
+            "reason": "Reviewed",
+        },
+        strict=True,
+    )
+    assert action == "decide_reconciliation_rule_candidate"
+    assert params["reason"] == "Reviewed"
+
+    legacy_skill = Skill("legacy", "Description", "", Path("."))
+    assert validate_action_params(legacy_skill, {"legacy_option": "kept"}, strict=True) == (
+        None,
+        {"legacy_option": "kept"},
+    )
 
 
 @pytest.mark.parametrize('name', sorted(EXECUTORS))

@@ -16,6 +16,7 @@ class ContentFactoryCallbackContext:
     confirmed: bool = False
     job_id: str | None = None
     effective_slack_user_id: str | None = None
+    client_request_id: str | None = None
 
 @dataclass
 class SkillRequest:

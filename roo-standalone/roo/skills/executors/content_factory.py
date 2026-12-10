@@ -96,6 +96,9 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
             if callback.job_id is not None:
                 params["job_id"] = callback.job_id
 
+            if callback.client_request_id is not None:
+                params["client_request_id"] = callback.client_request_id
+
             if callback.effective_slack_user_id is not None:
                 params["requested_by_slack_user_id"] = callback.requester_id
                 params["effective_slack_user_id"] = callback.effective_slack_user_id

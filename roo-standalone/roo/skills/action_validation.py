@@ -50,6 +50,14 @@ def validate_action_params(
 
     params = {key: value for key, value in provided.items() if key in declared}
 
+    missing_required = {
+        key
+        for key, spec in action_params.items()
+        if (spec or {}).get("required") is True and key not in params
+    }
+    if missing_required:
+        raise ValueError("Missing required parameter")
+
     for key, value in params.items():
         spec = action_params.get(key) or {}
         expected = spec.get("type", "string")
@@ -68,6 +76,18 @@ def validate_action_params(
 
         if not valid_types[expected](value):
             raise ValueError(f"Invalid type for parameter: {key}")
+
+        if expected == "array" and "items" in spec:
+            item_spec = spec.get("items")
+            item_type = item_spec.get("type") if isinstance(item_spec, dict) else None
+            if item_type not in valid_types:
+                raise ValueError("Unsupported array item type")
+            if any(not valid_types[item_type](item) for item in value):
+                raise ValueError(f"Invalid array item type for parameter: {key}")
+            if isinstance(item_spec.get("enum"), list) and any(
+                item not in item_spec["enum"] for item in value
+            ):
+                raise ValueError(f"Invalid array item value for parameter: {key}")
 
         if "enum" in spec and value not in spec["enum"]:
             raise ValueError(f"Invalid value for parameter: {key}")

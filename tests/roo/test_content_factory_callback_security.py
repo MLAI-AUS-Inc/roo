@@ -7,6 +7,7 @@ The full ingress tests remain in test_content_factory_article_flow.py and
 test_slack_security.py; this harness does not replace those integration checks.
 """
 import ast
+import asyncio
 import copy
 from contextlib import nullcontext
 from pathlib import Path
@@ -31,8 +32,12 @@ def load_callback_code(namespace):
         "_ContentFactoryActionContext", "_content_factory_thread_context",
         "_resolve_content_factory_action_context", "_enforce_content_factory_action_owner",
         "_content_factory_action_denied_response", "_handle_mention",
+        "slack_actions", "_run_publish_content_pr_action",
     }
     nodes = [node for node in tree.body if getattr(node, "name", None) in names]
+    for node in nodes:
+        if getattr(node, "name", None) == "slack_actions":
+            node.decorator_list = []
     handler = next(node for node in tree.body if getattr(node, "name", None) == "_handle_slack_action_payload")
     branches = [
         node for node in handler.body if isinstance(node, ast.If)
@@ -58,6 +63,7 @@ def load_callback_code(namespace):
 
 @pytest.fixture
 def callback(monkeypatch):
+    import hashlib
     import json
     from dataclasses import dataclass
     from typing import Any, Optional
@@ -78,19 +84,35 @@ def callback(monkeypatch):
         scheduled.append(coro)
 
     resume = AsyncMock()
+    receipt_store = SimpleNamespace(claim=Mock(return_value=True))
     remember = Mock(side_effect=lambda *args, **kwargs: events.append("remember"))
     update = Mock(side_effect=lambda **kwargs: events.append("update"))
     monkeypatch.setattr(mlai_backend, "MLAIBackendClient", lambda **kwargs: SimpleNamespace(resolve_content_thread=resolve))
     monkeypatch.setattr(slack_client, "get_slack_client", lambda: SimpleNamespace(chat_update=update))
+    import asyncio as asyncio_module
+
     ns = dict(
-        json=json, dataclass=dataclass, Any=Any, Optional=Optional,
+        json=json, hashlib=hashlib, dataclass=dataclass, Any=Any, Optional=Optional,
+        Request=Any, Depends=lambda dependency: None,
+        verify_slack_signature=lambda: True,
         get_agent=lambda: SimpleNamespace(get_thread_context=lambda *args: saved),
-        get_settings=lambda: SimpleNamespace(MLAI_BACKEND_URL="http://backend.test", ROO_API_KEY="test", MLAI_API_KEY="test"),
+        get_settings=lambda: SimpleNamespace(
+            MLAI_BACKEND_URL="http://backend.test", ROO_API_KEY="test",
+            MLAI_API_KEY="test", SLACK_RECEIPTS_DB_PATH="receipts.db",
+            SLACK_RECEIPT_TTL_SECONDS=600,
+        ),
+        get_slack_receipt_store=lambda path: receipt_store,
         _remember_content_thread_context=remember,
+        _content_factory_declared_action_params=lambda: {"domain", "topic", "job_id"},
         _handle_mention_with_context=resume,
         BackendActorContext=lambda **kwargs: kwargs,
         use_backend_actor_context=lambda context: nullcontext(),
-        asyncio=SimpleNamespace(create_task=schedule),
+        asyncio=SimpleNamespace(create_task=schedule, to_thread=asyncio_module.to_thread),
+        _is_duplicate_slack_request=lambda request: bool(
+            getattr(getattr(request, "state", None), "slack_duplicate", False)
+        ),
+        _handle_slack_action_payload=AsyncMock(return_value=JSONResponse(content={})),
+        post_ephemeral=Mock(),
         post_message=Mock(), normalize_content_factory_domain=normalize_content_factory_domain,
     )
     code = load_callback_code(ns)
@@ -105,10 +127,133 @@ def callback(monkeypatch):
     context = SimpleNamespace(
         code=code, payload=payload, saved=saved, backend=backend, events=events,
         scheduled=scheduled, remember=remember, update=update, resume=resume, ns=ns,
+        receipt_store=receipt_store,
     )
     yield context
     for coro in scheduled:
         coro.close()
+
+
+@pytest.mark.asyncio
+async def test_signed_publish_ingress_acknowledges_before_slow_action_and_deduplicates(callback):
+    import json
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+    handled = []
+
+    async def slow_action(request, payload):
+        handled.append(payload)
+        started.set()
+        await release.wait()
+        return JSONResponse(content={})
+
+    callback.code.slack_actions.__globals__["_handle_slack_action_payload"] = slow_action
+    payload = {
+        "actions": [{"action_id": "publish_content_pr", "value": "{}"}],
+        "user": {"id": "UOWNER"},
+        "channel": {"id": "C123"},
+    }
+
+    class FakeRequest:
+        def __init__(self, duplicate=False):
+            self.state = SimpleNamespace(slack_duplicate=duplicate)
+
+        async def form(self):
+            return {"payload": json.dumps(payload)}
+
+    response = await callback.code.slack_actions(FakeRequest())
+    assert response.status_code == 200
+    assert handled == []
+    assert len(callback.scheduled) == 1
+
+    background = asyncio.ensure_future(callback.scheduled.pop())
+    await started.wait()
+    assert len(handled) == 1
+
+    duplicate = await callback.code.slack_actions(FakeRequest(duplicate=True))
+    assert duplicate.status_code == 200
+    assert len(callback.scheduled) == 0
+    assert len(handled) == 1
+
+    release.set()
+    await background
+
+
+@pytest.mark.asyncio
+async def test_publish_retry_after_verification_timeout_reuses_verified_workflow(callback):
+    calls = []
+
+    async def flaky_resolver(**kwargs):
+        calls.append(kwargs)
+        if len(calls) == 1:
+            raise TimeoutError("backend unavailable")
+        return {
+            "resolution": "ready", "job_id": "source-job", "domain": "example.com",
+            "requested_by_slack_user_id": "UOWNER", "effective_slack_user_id": "UOWNER",
+        }
+
+    callback.backend.resolve_content_thread.side_effect = flaky_resolver
+    before = copy.deepcopy(callback.saved)
+
+    failed = await callback.code.dispatch(callback.payload, "UOWNER")
+
+    assert b"Try again later" in failed.body
+    assert callback.saved == before
+    callback.receipt_store.claim.assert_not_called()
+    assert not callback.scheduled
+
+    retried = await callback.code.dispatch(callback.payload, "UOWNER")
+
+    assert retried.status_code == 200
+    assert len(calls) == 2 and calls[0] == calls[1]
+    assert callback.events[-3:] == ["remember", "update", "schedule"]
+    assert len(callback.scheduled) == 1
+    callback.receipt_store.claim.assert_called_once()
+    await callback.scheduled.pop()
+
+
+@pytest.mark.asyncio
+async def test_concurrent_verified_publish_callbacks_share_one_atomic_claim(callback, tmp_path):
+    from roo.slack_security import SlackRequestReceiptStore
+
+    store = SlackRequestReceiptStore(str(tmp_path / "callback-receipts.sqlite3"))
+    callback.code.dispatch.__globals__["get_slack_receipt_store"] = lambda _path: store
+    barrier = asyncio.Barrier(2)
+
+    async def resolve_together(**kwargs):
+        await barrier.wait()
+        return {
+            "resolution": "ready", "job_id": "source-job", "domain": "example.com",
+            "requested_by_slack_user_id": "UOWNER", "effective_slack_user_id": "UOWNER",
+        }
+
+    callback.backend.resolve_content_thread.side_effect = resolve_together
+
+    responses = await asyncio.gather(
+        callback.code.dispatch(copy.deepcopy(callback.payload), "UOWNER"),
+        callback.code.dispatch(copy.deepcopy(callback.payload), "UOWNER"),
+    )
+
+    assert all(response.status_code == 200 for response in responses)
+    assert sum(b"already being processed" in response.body for response in responses) == 1
+    assert len(callback.scheduled) == 1
+    callback.remember.assert_called_once()
+    callback.update.assert_called_once()
+    assert callback.events.count("verify") == 2
+    assert callback.events.count("schedule") == 1
+    await callback.scheduled.pop()
+
+
+def test_publish_claim_expires_for_retry_after_worker_loss(tmp_path):
+    from roo.slack_security import SlackRequestReceiptStore
+
+    store = SlackRequestReceiptStore(str(tmp_path / "callback-receipts.sqlite3"))
+    fingerprint = "a" * 64
+
+    assert store.claim(fingerprint, now=100, ttl_seconds=600)
+    assert not store.claim(fingerprint, now=699, ttl_seconds=600)
+    assert store.claim(fingerprint, now=700, ttl_seconds=600)
 
 
 def change_value(callback, **changes):
@@ -138,6 +283,55 @@ async def test_authorized_publish_verifies_before_all_effects(callback, legacy):
     trusted = callback.resume.call_args.kwargs["callback_context"]
     assert event["param_overrides"] == {"action": "publish_pr", "domain": "example.com"}
     assert trusted.job_id == "source-job" and trusted.requester_id == "UOWNER"
+
+
+@pytest.mark.asyncio
+async def test_verified_publish_job_is_atomically_reserved_before_side_effects(callback):
+    claim_results = iter([True, False])
+
+    def claim(*args, **kwargs):
+        callback.events.append("reserve")
+        return next(claim_results)
+
+    callback.receipt_store.claim = Mock(side_effect=claim)
+
+    first = await callback.code.dispatch(callback.payload, "UOWNER")
+    assert first.status_code == 200
+    await callback.scheduled.pop()
+    assert callback.receipt_store.claim.call_count == 1
+    first_key = callback.receipt_store.claim.call_args.args[0]
+    assert len(first_key) == 64
+    assert callback.receipt_store.claim.call_args.kwargs["ttl_seconds"] >= 600
+    assert callback.events == ["verify", "reserve", "remember", "update", "schedule"]
+
+    before = copy.deepcopy(callback.saved)
+    second = await callback.code.dispatch(callback.payload, "UOWNER")
+    assert second.status_code == 200
+    assert b"already being processed" in second.body
+    assert callback.receipt_store.claim.call_count == 2
+    assert callback.receipt_store.claim.call_args.args[0] == first_key
+    assert callback.events == ["verify", "reserve", "remember", "update", "schedule", "verify", "reserve"]
+    assert callback.saved == before
+    callback.remember.assert_called_once()
+    callback.update.assert_called_once()
+    assert not callback.scheduled
+
+
+@pytest.mark.asyncio
+async def test_publish_reservation_unavailable_fails_closed_without_leaking_error(callback):
+    callback.receipt_store.claim.side_effect = RuntimeError("secret-database-path")
+    before = copy.deepcopy(callback.saved)
+
+    response = await callback.code.dispatch(callback.payload, "UOWNER")
+
+    assert response.status_code == 200
+    assert b"Nothing was published" in response.body
+    assert b"secret-database-path" not in response.body
+    assert callback.events == ["verify"]
+    assert callback.saved == before
+    callback.remember.assert_not_called()
+    callback.update.assert_not_called()
+    assert not callback.scheduled
 
 
 @pytest.mark.asyncio
@@ -191,13 +385,89 @@ async def test_wrong_actor_or_conflicting_workflow_is_denied_before_lookup(callb
 @pytest.mark.asyncio
 async def test_delegated_publish_uses_saved_target_and_verified_requester(callback):
     callback.saved["effective_slack_user_id"] = "UTARGET"
-    # Legacy button's slack_user_id denotes the requester, not the target.
+    change_value(
+        callback,
+        slack_user_id="UTARGET",
+        requested_by_slack_user_id="UOWNER",
+        effective_slack_user_id="UTARGET",
+    )
     await callback.code.dispatch(callback.payload, "UOWNER")
     assert callback.events == ["verify", "remember", "update", "schedule"]
     await callback.scheduled.pop()
     trusted = callback.resume.call_args.kwargs["callback_context"]
     assert trusted.effective_slack_user_id == "UTARGET"
     assert callback.backend.resolve_content_thread.call_args.kwargs["slack_user_id"] == "UOWNER"
+
+
+@pytest.mark.asyncio
+async def test_backend_publish_button_shape_resolves_against_saved_delegated_identity(callback):
+    callback.saved.update(
+        requested_by_slack_user_id="UOWNER",
+        effective_slack_user_id="UTARGET",
+    )
+    # This is the payload emitted by mlai-backend@299bf339: slack_user_id is
+    # the run's effective actor; requested_by is recovered from the source job.
+    change_value(
+        callback,
+        slack_user_id="UTARGET",
+        requested_by_slack_user_id="UOWNER",
+    )
+
+    response = await callback.code.dispatch(callback.payload, "UOWNER")
+
+    assert response.status_code == 200
+    assert callback.events == ["verify", "remember", "update", "schedule"]
+    callback.backend.resolve_content_thread.assert_awaited_once_with(
+        slack_user_id="UOWNER", slack_channel_id="C123", slack_thread_ts="111.222",
+        requested_action="publish_pr", domain="example.com",
+    )
+    await callback.scheduled.pop()
+    trusted = callback.resume.call_args.kwargs["callback_context"]
+    assert trusted.requester_id == "UOWNER"
+    assert trusted.effective_slack_user_id == "UTARGET"
+
+
+@pytest.mark.asyncio
+async def test_backend_publish_button_cannot_switch_saved_effective_actor(callback):
+    callback.saved.update(
+        requested_by_slack_user_id="UOWNER",
+        effective_slack_user_id="UTARGET",
+    )
+    change_value(
+        callback,
+        slack_user_id="UATTACKER",
+        requested_by_slack_user_id="UOWNER",
+    )
+    before = copy.deepcopy(callback.saved)
+
+    response = await callback.code.dispatch(callback.payload, "UOWNER")
+
+    assert response.status_code == 200 and b"ephemeral" in response.body
+    assert callback.events == []
+    assert callback.saved == before
+    callback.backend.resolve_content_thread.assert_not_awaited()
+    callback.remember.assert_not_called()
+    callback.update.assert_not_called()
+    assert not callback.scheduled
+
+
+@pytest.mark.asyncio
+async def test_backend_publish_button_allows_signed_non_delegated_legacy_identity(callback):
+    callback.saved.clear()
+    change_value(
+        callback,
+        slack_user_id="UOWNER",
+        requested_by_slack_user_id="UOWNER",
+    )
+
+    response = await callback.code.dispatch(callback.payload, "UOWNER")
+
+    assert response.status_code == 200
+    assert callback.events == ["verify", "remember", "update", "schedule"]
+    callback.backend.resolve_content_thread.assert_awaited_once_with(
+        slack_user_id="UOWNER", slack_channel_id="C123", slack_thread_ts="111.222",
+        requested_action="publish_pr", domain="example.com",
+    )
 
 
 @pytest.mark.asyncio
@@ -295,14 +565,20 @@ async def test_existing_publish_child_does_not_schedule_another_promotion(callba
 
 @pytest.mark.asyncio
 async def test_article_confirmation_keeps_privileged_state_out_of_schema(callback):
-    change_value(callback, text="write an article", params={"action": "write", "domain": "example.com", "confirmed": True})
+    change_value(callback, text="write an article", params={
+        "action": "write", "domain": "example.com", "confirmed": True,
+        "client_request_id": "request-123",
+        "requested_by_slack_user_id": "UOWNER",
+        "effective_slack_user_id": "UOWNER",
+    })
     callback.payload["actions"][0]["action_id"] = "confirm_content_factory"
     await callback.code.dispatch(callback.payload, "UOWNER")
     await callback.scheduled.pop()
     event = callback.resume.call_args.args[0]
     trusted = callback.resume.call_args.kwargs["callback_context"]
-    assert event["param_overrides"] == {"action": "write", "domain": "example.com"}
+    assert event["param_overrides"] == {"domain": "example.com"}
     assert trusted.confirmed and trusted.effective_slack_user_id == "UOWNER"
+    assert trusted.client_request_id == "request-123"
 
 
 @pytest.mark.asyncio

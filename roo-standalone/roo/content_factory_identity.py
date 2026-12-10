@@ -118,14 +118,41 @@ def resolve_content_factory_action_identity(
     )
     legacy_slack_user_id = clean_slack_user_id(resolved_value_data.get("slack_user_id"))
 
-    if bool(explicit_requested_by) != bool(explicit_effective):
-        raise ContentFactoryIdentityResolutionError(CONTENT_FACTORY_STALE_ACTION_TEXT)
-
     # Saved workflow identity takes precedence over callback claims.
     # Reject partial saved identity rather than falling back to the payload.
     thread_identity = resolve_content_factory_thread_identity(
         thread_context=thread_context,
     )
+
+    # The pinned backend's legacy publish button sends the original requester
+    # plus ``slack_user_id`` for the effective run owner. Accept that shape only
+    # when both values match an independently saved workflow identity.
+    if explicit_requested_by and not explicit_effective and legacy_slack_user_id:
+        if thread_identity is None:
+            # A signed requester may establish a non-delegated identity when
+            # the backend's two legacy fields are equal. Unequal claims always
+            # require independently saved workflow identity.
+            if explicit_requested_by != legacy_slack_user_id:
+                raise ContentFactoryIdentityResolutionError(
+                    CONTENT_FACTORY_STALE_ACTION_TEXT
+                )
+            return ResolvedContentFactoryIdentity(
+                requested_by_slack_user_id=explicit_requested_by,
+                effective_slack_user_id=legacy_slack_user_id,
+                source="legacy_backend_button",
+                is_delegated=False,
+            )
+        if (
+            explicit_requested_by != thread_identity.requested_by_slack_user_id
+            or legacy_slack_user_id != thread_identity.effective_slack_user_id
+        ):
+            raise ContentFactoryIdentityResolutionError(
+                CONTENT_FACTORY_STALE_ACTION_TEXT
+            )
+        return thread_identity
+
+    if bool(explicit_requested_by) != bool(explicit_effective):
+        raise ContentFactoryIdentityResolutionError(CONTENT_FACTORY_STALE_ACTION_TEXT)
 
     if thread_identity is not None:
         if (
@@ -139,9 +166,10 @@ def resolve_content_factory_action_identity(
                 CONTENT_FACTORY_STALE_ACTION_TEXT
             )
 
-        if legacy_slack_user_id and (
-            legacy_slack_user_id != thread_identity.requested_by_slack_user_id
-        ):
+        if legacy_slack_user_id and legacy_slack_user_id not in {
+            thread_identity.requested_by_slack_user_id,
+            thread_identity.effective_slack_user_id,
+        }:
             raise ContentFactoryIdentityResolutionError(
                 CONTENT_FACTORY_STALE_ACTION_TEXT
             )

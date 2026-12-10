@@ -1800,6 +1800,22 @@ def _content_factory_thread_context(
     return thread_context if isinstance(thread_context, dict) else None
 
 
+def _content_factory_declared_action_params() -> set[str]:
+    """Return Content Factory parameters declared by its loaded action schema."""
+    agent = get_agent()
+    skill = next(
+        (item for item in getattr(agent, "skills", []) if item.name == "content-factory"),
+        None,
+    )
+    if skill is None or not skill.action_names():
+        raise ValueError("Content Factory action schema is unavailable")
+    return {
+        name
+        for action in skill.actions
+        for name in (action.get("params") or {})
+    }
+
+
 def _resolve_content_factory_action_context(
     *,
     payload: dict[str, Any],
@@ -6913,7 +6929,42 @@ async def slack_actions(
         return JSONResponse(status_code=400, content={"error": "Invalid JSON"})
     if not isinstance(payload, dict):
         return JSONResponse(status_code=400, content={"error": "Invalid payload"})
+
+    actions = payload.get("actions")
+    first_action = actions[0] if isinstance(actions, list) and actions else {}
+    if isinstance(first_action, dict) and first_action.get("action_id") == "publish_content_pr":
+        if _is_duplicate_slack_request(request):
+            return JSONResponse(status_code=200, content={})
+        asyncio.create_task(_run_publish_content_pr_action(request, payload))
+        return JSONResponse(status_code=200, content={})
+
     return await _handle_slack_action_payload(request, payload)
+
+
+async def _run_publish_content_pr_action(request: Request, payload: dict) -> None:
+    """Process signed publish clicks after the HTTP acknowledgement is sent."""
+    try:
+        response = await _handle_slack_action_payload(request, payload)
+        if not isinstance(response, JSONResponse):
+            return
+        try:
+            content = json.loads(response.body)
+        except (json.JSONDecodeError, TypeError):
+            return
+        if content.get("response_type") != "ephemeral" or not content.get("text"):
+            return
+        channel_id = (payload.get("channel") or {}).get("id")
+        user_id = (payload.get("user") or {}).get("id")
+        if channel_id and user_id:
+            await asyncio.to_thread(
+                post_ephemeral,
+                channel=channel_id,
+                user=user_id,
+                text=content["text"],
+            )
+    except Exception as exc:
+        # Background failures must not leak payloads, credentials, or exception text.
+        print(f"⚠️ Background Content Factory publish action failed ({exc.__class__.__name__})")
 
 
 async def _handle_slack_action_payload(request: Request, payload: dict):
@@ -7705,8 +7756,19 @@ async def _handle_slack_action_payload(request: Request, payload: dict):
 
         from .skills.contracts import ContentFactoryCallbackContext
 
-        resumed_params = dict(param_overrides)
-        resumed_params.pop("confirmed", None)
+        try:
+            declared_params = _content_factory_declared_action_params()
+        except Exception:
+            return _content_factory_action_denied_response(CONTENT_FACTORY_STALE_ACTION_TEXT)
+
+        # Only declared action arguments re-enter model routing. Runtime state
+        # from the button is carried in the trusted callback context below.
+        resumed_params = {
+            key: value
+            for key, value in param_overrides.items()
+            if key in declared_params
+        }
+        client_request_id = str(param_overrides.get("client_request_id") or "").strip() or None
 
         callback_context = ContentFactoryCallbackContext(
             requester_id=user_id,
@@ -7714,6 +7776,7 @@ async def _handle_slack_action_payload(request: Request, payload: dict):
             thread_ts=action_context.reply_thread_ts,
             confirmed=True,
             effective_slack_user_id=action_context.effective_slack_user_id,
+            client_request_id=client_request_id,
         )
 
         asyncio.create_task(_handle_mention(
@@ -7788,6 +7851,39 @@ async def _handle_slack_action_payload(request: Request, payload: dict):
                 "This article already has a publishing run in progress. Check the original article thread for updates."
             )
         domain = normalize_content_factory_domain(resolution["domain"])
+
+        publish_fingerprint = hashlib.sha256(
+            json.dumps(
+                [
+                    "content_factory_publish_pr",
+                    requested_by_slack_user_id,
+                    reply_channel,
+                    reply_thread_ts,
+                    job_id,
+                ],
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+        try:
+            receipt_store = get_slack_receipt_store(
+                str(settings.SLACK_RECEIPTS_DB_PATH)
+            )
+            receipt_claimed = receipt_store.claim(
+                publish_fingerprint,
+                ttl_seconds=max(
+                    600,
+                    int(getattr(settings, "SLACK_RECEIPT_TTL_SECONDS", 600) or 600),
+                ),
+            )
+        except Exception as exc:
+            print(f"⚠️ Could not reserve Content Factory publish action ({exc.__class__.__name__})")
+            return _content_factory_action_denied_response(
+                "I couldn't safely reserve this publishing action. Nothing was published. Try again later."
+            )
+        if not receipt_claimed:
+            return _content_factory_action_denied_response(
+                "This publish action is already being processed. Check the original article thread for updates."
+            )
 
         _remember_content_thread_context(
             reply_channel,
