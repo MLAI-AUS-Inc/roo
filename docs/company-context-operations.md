@@ -1,0 +1,155 @@
+# Company Context operations
+
+Setup, API and deployment reference for the [Company Context Brain](../company-context/README.md).
+The service README describes the product and vision; dated local setup and
+verification records belong in the [improvement log](../IMPROVEMENT_LOG.md).
+
+## Components
+
+- FastAPI API and curator portal in one image, one process.
+- Hindsight API/internal worker on a private Compose network.
+- Dedicated PostgreSQL/pgvector container and named volume for Hindsight memory.
+- Durable JSON registry for drafts, sources, job IDs and content-free audit events.
+
+The registry intentionally avoids a second SQL schema for this small initial VM
+service. Atomic file replacement, fsync and an exclusive process lock protect its
+state. Do not run multiple replicas or Uvicorn workers against the same registry.
+The service holds no memory in `mlai-backend` and has no credentials for it.
+Before expanding beyond 2,000 sources, move the registry to a separately approved
+SQL schema and add pagination, retention and background scheduling capacity.
+
+## Administration
+
+The initial portal accepts pasted text and UTF-8 `.txt`/`.md` uploads up to 24,000
+characters. PDF/OCR, connectors and organization SSO are not implemented.
+Operators provision **named** admin tokens using `CONTEXT_ADMIN_TOKENS`, a JSON
+map of curator name to a distinct random token of at least 32 characters.
+Administrators enter their token into the portal; it is retained only in page
+memory, never browser storage or public Roo configuration. Use TLS or an SSH
+local tunnel; do not expose bearer tokens over cleartext public HTTP.
+
+1. Save a draft. Only authenticated admins can see drafts.
+2. Review the entire text and choose **Publish publicly**, explicitly confirming
+   it is suitable for anyone to read. Publication queues Hindsight extraction.
+3. The worker polls operations. Only completed ingestion with nonzero memories
+   becomes published. Empty extraction and failed jobs stay out of answers.
+4. Replace creates a new draft linked to its current published source. The old
+   source remains readable until the replacement is indexed. Publication swaps
+   visibility atomically and queues removal of the old index entries.
+5. Remove immediately tombstones the source and clears its local title/text.
+   Physical Hindsight cleanup waits for any retain operation to finish. Pending
+   cleanup remains blocked from retrieval, even if upstream is unavailable.
+
+A failed publication can be explicitly retried by the admin. Lost acknowledgements
+reuse the persisted Hindsight operation UUID, preventing duplicate jobs. Transient
+submission failures are bounded to three attempts, at five-second worker intervals;
+terminal upstream failures require review. Physical deletion retries indefinitely
+and exposes its safe error state in the portal. No fact-level edits are offered:
+replace a source instead, avoiding Hindsight reprocessing undoing fact curation.
+
+The portal uses a public library and authenticated administration. Endpoint writes
+always check the admin token; hiding a button is not authorization. Source content
+renders with `textContent`, and Slack quotes escape mentions and link markup.
+Only world/experience facts belonging to currently published registered documents
+are eligible for recall. Observations and unknown/private-bank IDs are excluded.
+Source eligibility is checked again after lookup and before Roo renders an answer.
+No retrieval or answer caches are used.
+
+## API
+
+| Route | Authority | Purpose |
+| --- | --- | --- |
+| `GET /` | Public | Library and admin portal shell |
+| `GET /v1/documents` | Public | Published source text, title and ID |
+| `POST /v1/recall` | Public | `{query}` to bounded source evidence |
+| `GET /v1/admin/documents` | Admin bearer | Drafts and job state |
+| `GET /v1/admin/audit` | Admin bearer | Last 200 content-free events |
+| `POST /v1/documents` | Admin bearer | `{title, content, replaces?}`, with `Idempotency-Key` |
+| `POST /v1/documents/{id}/publish` | Admin bearer | `{confirm_public:true}`; returns 202 |
+| `DELETE /v1/documents/{id}` | Admin bearer | Block immediately and queue purge; returns 202 |
+| `GET /health/live` | Public | Process liveness |
+| `GET /health/ready` | Public | Worker, existing public bank, release SHA |
+
+Reads require no admin credentials. Unknown input fields (including bank, roles
+or permissions), oversized input and malformed IDs fail closed. The bank is chosen
+server-side. Public Roo receives only `COMPANY_CONTEXT_URL` and a timeout.
+
+## Deployment path
+
+[Compose](../infra/docker-compose.company-context.yml) uses project
+`roo-company-context` and independent `context-registry` / `context-postgres`
+volumes. Only the Company Context API joins `roo-admin-gateway`; PostgreSQL and
+Hindsight publish no host ports. The portal binds to `127.0.0.1:8090`. Use an SSH
+tunnel for the initial portal. A public HTTPS hostname and an ingress rate limit
+must be provisioned before exposing the API directly to the internet.
+
+[Company Context CI/deploy](../.github/workflows/company-context.yml) tests and
+builds on service changes. Deployment is an explicit manual dispatch from main,
+protected by the `company-context-production` GitHub environment. It uses the
+existing `DO_HOST`, `DO_USERNAME`, `DO_SSH_KEY` secrets and the shared production
+concurrency group. It never applies database migrations.
+
+The independent workflow deploys only `roo-company-context`. Existing Public Roo
+and Admin Brain deployments remain enabled and are not switched over by this
+release. Production Roo integration is a separate cutover.
+
+On first deployment, [the bootstrap script](../company-context/scripts/deploy.sh):
+
+1. Creates a dedicated mode-600 production environment with new database/admin
+   credentials. It uses the existing production Roo provider key on the VM; no
+   development credentials are uploaded. An operator can provision `context.env`
+   in advance to use a separate production provider key.
+2. Pins the reviewed Hindsight image and verifies all 125 migration checksums.
+3. Starts only the dedicated PostgreSQL service. Initializes the schema only if
+   that database has no public tables; an existing schema must already match the
+   reviewed head. It never upgrades another database or an unknown existing schema.
+4. Starts Company Context and Hindsight, creates the empty public bank, then
+   verifies the exact release SHA and readiness. No documents are ingested.
+
+The VM must have Docker Compose, the existing `roo-admin-gateway` network and at
+least 768 MiB of available memory for a first installation. Startup migrations
+remain disabled. The bootstrap applies only the reviewed schema to a new empty
+Company Context database; later schema upgrades require a separately reviewed
+release. The provider, database and administrator credentials remain on the VM.
+
+The portal remains bound to `127.0.0.1:8090`; exposing a public HTTPS hostname is
+separate from deploying the service. Backups and broader production acceptance
+checks must be completed before onboarding company data.
+
+## Recovery and limits
+
+Back up both named volumes off-VM, encrypted. A consistent backup needs the service
+paused while the registry is captured; use a PostgreSQL-consistent database backup.
+Keep deletion records beyond backup retention. Before serving a restored snapshot,
+merge later tombstones, replay upstream deletes, then verify published sources.
+Never restore a pre-deletion registry directly into a serving service.
+
+For rollback, point the dedicated Compose project at its previous release with the
+same volumes and pinned Hindsight digest, restart just that project, and verify
+readiness. Do not roll Public Roo back to the old free-chat/private-relay behavior
+as a workaround. If Hindsight needs a new schema, image rollback alone is insufficient.
+
+Monitor disk/backup age, processing/deleting rows, safe errors and provider spend.
+The current worker serializes ingestion; large files, OCR and bulk connectors are
+out of scope. Rate limiting and an identity provider should precede a broadly
+exposed portal. The initial admin token map is managed by operators, not Slack
+role claims. Fact extraction and model relevance decisions are probabilistic;
+quote validation prevents invented output text but is not proof of relevance.
+
+## Offline checks
+
+```bash
+python -m pytest company-context/tests -q
+```
+
+From `roo-standalone`, with Python 3.11 and synthetic environment values:
+
+```bash
+SLACK_BOT_TOKEN=test SLACK_SIGNING_SECRET=test OPENAI_API_KEY=test \
+FOUNDER_TOOLS_LINK_ORIGINS=https://mlai.au \
+python -m pytest ../tests/roo/test_company_context.py -q
+```
+
+Install `pytest`, `pytest-asyncio` and `pyyaml` alongside the service requirements
+for the service test suite. All new tests use fake memory/model adapters. No service boot, provider ingestion,
+production query, database migration or deployment is needed for these checks.
