@@ -4187,6 +4187,29 @@ class MLAIBackendClient:
         self._raise_for_status_or_backend_unavailable(response)
         return response.json()
 
+    async def get_native_boost_route(
+        self, *, workspace_id: str, channel_id: str, root_message_ts: str, poster_slack_id: str,
+    ) -> str | None:
+        """Read the durable Chat routing decision before classifying a Slack root."""
+        response = await self._request(
+            "GET", f"{self._points_base}/boost-posts/native-slack-route/",
+            params={
+                "workspace_id": workspace_id,
+                "channel_id": channel_id,
+                "root_message_ts": root_message_ts,
+                "poster_slack_id": poster_slack_id,
+            },
+            timeout=5.0,
+            circuit_breaker=True,
+        )
+        self._raise_for_status_or_backend_unavailable(response)
+        route = response.json()["route"]
+        if route == "pending":
+            raise MLAIBackendNativeMirrorPendingError("The native boost is still being linked to Slack")
+        if route not in (None, "paid", "recap"):
+            raise MLAIBackendUnavailableError("The backend returned an unknown native boost route")
+        return route
+
     async def confirm_boost_mirror_removal(self, admission_id: int, submission_key: str) -> None:
         """Request durable Chat cleanup after Slack confirms a rejected root is gone."""
         response = await self._request(
