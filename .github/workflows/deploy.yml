@@ -169,6 +169,8 @@ jobs:
           python -m pytest ../tests/roo/test_agent_router_v2_wiring.py -q
           python -m pytest ../tests/roo/test_agent_routing.py -q
           python -m pytest ../tests/roo/test_contextual_addressing.py -q
+          # Speak-or-stay-quiet gate and its fake-community replay; offline.
+          python -m pytest ../tests/roo/test_ambient.py -q
           python -m pytest ../tests/roo/test_event_discounts.py -q
           python -m pytest ../tests/roo/test_routing_eval_gate.py -q
           python -m compileall -q roo bridge
