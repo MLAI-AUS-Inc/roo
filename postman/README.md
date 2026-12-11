@@ -25,12 +25,12 @@ Slack-dependent skills. Background automations are disabled by this override.
 ## Import and configure
 
 1. In Postman, choose **Import** and select
-   [Roo-Local.postman_collection.json](Roo-Local.postman_collection.json).
+   [roo-dev-local.postman_collection.json](roo-dev-local.postman_collection.json).
 2. Open the collection's **Variables** tab.
 3. Set `mention_api_key` locally to `INTERNAL_MENTION_API_KEY` from `roo-standalone/.env`.
 4. Keep `roo_base_url` as `http://127.0.0.1:8088` and `backend_base_url` as
    `http://127.0.0.1:8001`.
-5. Send **Roo readiness**, then **Agent — greeting**. Both should return 200.
+5. Send **Roo readiness** to confirm Roo is reachable.
 6. Set `prompt` and send **Agent — custom prompt** to try your own request.
 
 `slack_user_id` defaults to `U_TEST` for a basic greeting. Replace it with a
@@ -40,6 +40,27 @@ and `thread_ts` to a request when that feature needs Slack context.
 Agent requests use bearer authentication automatically and set
 `post_reply: false`, returning the reply to Postman. Skills can still perform
 external actions, so use development services and harmless prompts.
+
+## Test Company Context
+
+Use the **Company Context — direct retrieval** folder:
+
+1. Keep `company_context_base_url` as `http://127.0.0.1:8090`.
+2. Send **Brain — readiness**, then **Brain — published sources**.
+3. Set `knowledge_query` to a question answered by your published test source.
+4. Send **Brain — recall published knowledge** and inspect `evidence`.
+
+For the local MLAI History test, try “Who created MLAI and in what year?”
+This returns the uploaded test source, not an independently verified history.
+Direct requests need no admin or Roo token. Only published sources are retrievable.
+
+To test through Roo, set `prompt` to the same question and send **Agent — custom
+prompt** using your local `mention_api_key`. Roo adds routing and grounded answer
+generation, so its development provider credentials must also be valid. The
+production brain has separate data; local uploads are not copied there.
+
+Re-import an older collection and check that an active Postman environment is not
+overriding the collection URLs.
 
 ## Troubleshoot and stop
 

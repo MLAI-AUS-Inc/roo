@@ -52,13 +52,13 @@ def _settings():
     )
 
 
-def test_router_catalogue_contains_admin_metadata_but_public_executor_does_not():
+def test_public_router_catalogue_excludes_retired_admin_brain():
     agent = _agent()
 
     assert [skill.name for skill in agent.skills] == ["mlai-points"]
     assert [
         skill.name for skill in agent._routing_skills_for_slack_context(channel_id="G1")
-    ] == ["mlai-points", "admin-brain"]
+    ] == ["mlai-points"]
 
 
 def test_points_task_stays_on_public_execution_path(monkeypatch):
@@ -100,7 +100,7 @@ def test_points_task_stays_on_public_execution_path(monkeypatch):
     assert captured["skill"].name == "mlai-points"
 
 
-def test_internal_memory_task_selected_by_router_reaches_admin_relay(monkeypatch):
+def test_retired_admin_route_cannot_reach_relay_from_public_router(monkeypatch):
     agent = _agent()
     captured = {}
 
@@ -133,9 +133,9 @@ def test_internal_memory_task_selected_by_router_reaches_admin_relay(monkeypatch
         )
     )
 
-    assert result["skill_used"] == "admin-brain"
-    assert result["data"]["routed_surface"] == "admin"
-    assert captured["text"] == "What did the committee decide about the venue?"
+    assert result["skill_used"] is None
+    assert not captured
+    assert "unavailable" in result["message"].lower()
 
 
 def test_admin_task_uses_content_free_eligibility_then_internal_dispatch(monkeypatch):

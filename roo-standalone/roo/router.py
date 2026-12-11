@@ -5,7 +5,7 @@ Each skill becomes a tool whose description is generated from its SKILL.md
 whose parameters are the skill's `actions:` enum plus the union of per-action
 params. Two extra tools make "no skill" a first-class choice:
 
-- respond_in_chat   general conversation / Q&A — no skill applies
+- respond_in_chat   public company-knowledge Q&A — no action skill applies
 - ask_clarification genuinely ambiguous between skills — ask one short question
 
 Trust boundary: the system prompt contains only bot-generated metadata
@@ -42,8 +42,12 @@ Pick exactly ONE tool for the user's message.
 Rules:
 - Route on what the user wants DONE, not on vocabulary. A message containing \
 "article", "task" or "csv" is not automatically a skill request.
-- Use respond_in_chat for general conversation, opinions, summaries of shared \
-content, translations, explanations, and anything no skill is clearly for.
+- Use respond_in_chat for questions about MLAI, its projects, policies, decisions, \
+people and history, and anything no action skill is clearly for. This route only \
+answers from published public company knowledge and abstains when evidence is absent. \
+It is not a general-purpose chatbot. Never route company questions to admin-brain.
+- Unrelated general-knowledge requests such as dinner recipes use respond_in_chat;
+  do not repurpose an action skill merely to answer those questions.
 - Use ask_clarification ONLY when the message clearly needs a skill but you \
 cannot choose between two specific skills. If the skill is clear and only a \
 detail is missing, pick the skill anyway — skills ask for missing details \
@@ -215,7 +219,7 @@ def _chat_tool() -> Dict[str, Any]:
         "function": {
             "name": RESPOND_IN_CHAT,
             "description": (
-                "Answer conversationally when no executable skill applies. "
+                "Query public MLAI knowledge; abstain without evidence. "
                 "Agenda requests use resource=committee_agenda."
             ),
             "parameters": {

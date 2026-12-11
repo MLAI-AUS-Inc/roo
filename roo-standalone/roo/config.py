@@ -7,7 +7,7 @@ import hmac
 import re
 from typing import ClassVar, Literal, Optional
 from urllib.parse import urlparse
-from pydantic import model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -161,6 +161,9 @@ class Settings(BaseSettings):
     ROO_ENABLED_SKILLS: str = ""
     ROO_ALLOWED_CHANNEL_IDS: str = ""
     ROO_ALLOWED_DM_USER_IDS: str = ""
+    # Public read-only evidence service. Never an Admin brain credential.
+    COMPANY_CONTEXT_URL: str = ""
+    COMPANY_CONTEXT_TIMEOUT_SECONDS: float = Field(default=15.0, ge=1, le=60)
     ORG_BRAIN_ENABLED: bool = False
     ORG_BRAIN_ACTIONS_ENABLED: bool = False
     ORG_BRAIN_API_KEY: Optional[str] = None
@@ -388,6 +391,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_contextual_responses(self):
+        if self.COMPANY_CONTEXT_URL and backend_authority(self.COMPANY_CONTEXT_URL) is None:
+            raise ValueError("COMPANY_CONTEXT_URL must be an HTTP(S) root URL without credentials")
         internal_admin = bool(
             self.ROO_SURFACE == "admin" and self.ROO_ADMIN_INTERNAL_ONLY
         )

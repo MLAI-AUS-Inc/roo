@@ -1,0 +1,68 @@
+name: roo-company-context
+services:
+  company-context:
+    build:
+      context: ../company-context
+    environment:
+      CONTEXT_ADMIN_TOKENS: ${CONTEXT_ADMIN_TOKENS:?Set named administrator tokens}
+      CONTEXT_RELEASE_SHA: ${CONTEXT_RELEASE_SHA:-development}
+      HINDSIGHT_BANK_ID: mlai-public-context
+      CONTEXT_DATA_DIR: /data
+      HINDSIGHT_URL: http://hindsight:8888
+    # The UI is available through an SSH tunnel until a TLS hostname is provisioned.
+    ports:
+      - "127.0.0.1:8090:8010"
+    volumes:
+      - context-registry:/data
+    networks:
+      - default
+      - roo-admin-gateway
+    restart: unless-stopped
+    stop_grace_period: 45s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8010/health/ready', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+  hindsight:
+    image: ${HINDSIGHT_IMAGE:?Set a reviewed Hindsight image digest}
+    environment:
+      HINDSIGHT_API_DATABASE_URL: ${HINDSIGHT_API_DATABASE_URL:?Set the dedicated memory database URL}
+      HINDSIGHT_API_LLM_API_KEY: ${HINDSIGHT_API_LLM_API_KEY:?Set a development or production provider key}
+      HINDSIGHT_API_LLM_MODEL: ${HINDSIGHT_API_LLM_MODEL:-gpt-6-luna}
+      HINDSIGHT_API_EMBEDDINGS_PROVIDER: ${HINDSIGHT_API_EMBEDDINGS_PROVIDER:-openai}
+      HINDSIGHT_API_EMBEDDINGS_OPENAI_MODEL: ${HINDSIGHT_API_EMBEDDINGS_OPENAI_MODEL:-text-embedding-3-small}
+      HINDSIGHT_API_EMBEDDINGS_OPENAI_DIMENSIONS: ${HINDSIGHT_API_EMBEDDINGS_OPENAI_DIMENSIONS:-384}
+      HINDSIGHT_API_RERANKER_PROVIDER: ${HINDSIGHT_API_RERANKER_PROVIDER:-rrf}
+      HINDSIGHT_API_RUN_MIGRATIONS_ON_STARTUP: "false"
+      HINDSIGHT_API_WORKER_ID: mlai-public-context
+      HINDSIGHT_API_DB_POOL_MIN_SIZE: "1"
+      HINDSIGHT_API_DB_POOL_MAX_SIZE: "10"
+    # Explicit API entrypoint avoids the all-in-one embedded DB startup path.
+    entrypoint: ["hindsight-api"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    stop_grace_period: 75s
+  postgres:
+    image: ${POSTGRES_IMAGE:-pgvector/pgvector:pg16}
+    environment:
+      POSTGRES_DB: context
+      POSTGRES_USER: context
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a dedicated database password}
+    volumes:
+      - context-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U context -d context"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+volumes:
+  context-registry:
+  context-postgres:
+networks:
+  roo-admin-gateway:
+    external: true
+    name: roo-admin-gateway

@@ -31,18 +31,13 @@ def context():
     )
 
 
-def test_general_response_keeps_history_out_of_system(monkeypatch):
+def test_general_response_does_not_send_slack_history_to_public_knowledge(monkeypatch):
     value = agent()
-    model = AsyncMock(return_value=SimpleNamespace(content="Safe reply"))
-    monkeypatch.setattr("roo.agent.chat", model)
+    lookup = AsyncMock(return_value="Published reply")
+    monkeypatch.setattr("roo.company_context.grounded_response", lookup)
     asyncio.run(value._general_response("Current message", request_context=context()))
-    messages = model.call_args.args[0]
-    system = "\n".join(m["content"] for m in messages if m["role"] == "system")
-    users = "\n".join(m["content"] for m in messages if m["role"] == "user")
-    assert "F11_HISTORY_SENTINEL" not in system
-    assert "F11_HISTORY_SENTINEL" in users
-    assert "100.000003" in users and "C1" in users
-    assert "point them to that skill's home channel" not in system
+    assert lookup.call_args.args == ("Current message",)
+    assert "F11_HISTORY_SENTINEL" not in str(lookup.call_args)
 
 
 def test_conflict_fails_before_mention_cleaning_or_other_slack_reads(monkeypatch):
@@ -64,20 +59,12 @@ def test_fallback_prompt_distinguishes_catalog_channels_from_verified_destinatio
     value = agent()
     value.skills = [Skill("example", "Example", "", Path("."),
                           exclusive_channels=["catalog-only-channel"])]
-    model = AsyncMock(return_value=SimpleNamespace(content="Synthetic reply"))
-    monkeypatch.setattr("roo.agent.chat", model)
+    lookup = AsyncMock(return_value="Published reply")
+    monkeypatch.setattr("roo.company_context.grounded_response", lookup)
     ctx = replace(context(), channel_metadata=ChannelMetadata(status=status))
     asyncio.run(value._general_response("Where should I post?", request_context=ctx))
-    messages = model.call_args.args[0]
-    system = "\n".join(m["content"] for m in messages if m["role"] == "system")
-    packet = json.loads(messages[1]["content"].split("\n", 1)[1])
-    assert "catalog-only-channel" in system  # Display metadata remains available.
-    assert "No verified alternative destination is supplied" in system
-    assert "Catalog channel names do not verify a referral destination" in system
-    assert "explicitly state that limitation" in system
-    assert packet["channel_metadata"]["status"] == status
-    assert packet["channel_metadata"]["name"] is None
-    assert packet["identity"]["channel_id"] == "C1"
+    assert lookup.call_args.args == ("Where should I post?",)
+    assert "catalog-only-channel" not in str(lookup.call_args)
 
 
 def test_agent_routes_and_executes_same_context_without_victor(monkeypatch):
@@ -155,13 +142,12 @@ def test_two_interleaved_requests_keep_separate_context(monkeypatch):
     async def route(*args, **kwargs):
         await asyncio.sleep(0)
         return RouteDecision(skill=None)
-    async def model(messages, **kwargs):
+    async def response(text, *args, **kwargs):
         await asyncio.sleep(0)
-        payload = json.loads(messages[1]["content"].split("\n", 1)[1])
-        identity = payload["identity"]
-        return SimpleNamespace(content=f"{identity['channel_id']}:{identity['requester_id']}")
+        identity = kwargs["request_context"]
+        return f"{identity.channel_id}:{identity.requester_id}"
     monkeypatch.setattr(value, "_route_v2", route)
-    monkeypatch.setattr("roo.agent.chat", model)
+    monkeypatch.setattr(value, "_general_response", response)
     monkeypatch.setattr("roo.agent.get_thread_messages", lambda *args: [])
     monkeypatch.setattr("roo.slack_client.get_bot_user_id", lambda: "UBOT")
     async def exercise():
@@ -230,7 +216,7 @@ def test_channel_priority_policy_survives_without_raw_metadata_in_system(monkeyp
     assert "CHANNEL_SENTINEL" not in seen["system"]
 
 
-def test_public_admin_relay_receives_context_without_replacing_actor_authority(monkeypatch):
+def test_public_request_cannot_select_retired_admin_skill(monkeypatch):
     from roo.skills.loader import Skill
     value = agent()
     value.skills = [Skill("admin-brain", "Read-only Admin route", "", Path("."))]
@@ -241,13 +227,14 @@ def test_public_admin_relay_receives_context_without_replacing_actor_authority(m
     async def relay(**kwargs):
         seen.update(kwargs)
         return {"message": "Unavailable", "skill_used": "admin-brain"}
+    monkeypatch.setattr("roo.company_context.grounded_response", AsyncMock(return_value="Published answer"))
     monkeypatch.setattr(value, "_route_v2", route)
     monkeypatch.setattr(value, "_execute_unified_admin_brain", relay)
     monkeypatch.setattr("roo.agent.get_thread_messages", lambda *args: [])
     monkeypatch.setattr("roo.slack_client.get_bot_user_id", lambda: "UBOT")
     asyncio.run(value.handle_mention("Read memory", "U1", channel_id="C1", thread_ts="100.000001",
                                     request_context=ctx))
-    assert seen.get("request_context") is ctx
+    assert not seen
 
 
 def test_legacy_admin_relay_retains_bounded_denial_response(monkeypatch):
@@ -329,36 +316,19 @@ def test_fallback_model_receives_current_channel_identity(monkeypatch):
 
     captured = {}
 
-    async def fake_chat(messages, **kwargs):
-        captured["messages"] = messages
-        return SimpleNamespace(content="Synthetic reply.")
+    async def lookup(text, **kwargs):
+        captured["question"] = text
+        return "Published reply."
 
     monkeypatch.setattr(agent, "_route_v2", no_agenda_route)
-    monkeypatch.setattr("roo.agent.chat", fake_chat)
-
-    asyncio.run(
-        agent.handle_mention(
-            text="Add this to next Thursday's committee meeting agenda.",
-            user_id="UF01TEST",
-            channel_id="CF01TEST",
-            thread_ts="1700000000.123456",
-            current_message_ts="1700000000.123456",
-            slack_team_id="TF01TEST",
-            event_id="EvF01TEST",
-        )
-    )
-
-    system_prompt = next(
-        message["content"]
-        for message in captured["messages"]
-        if message["role"] == "system"
-    )
-
-    descriptive_context = "\n".join(message["content"] for message in captured["messages"]
-                                     if message["role"] == "user")
-    assert "CF01TEST" in descriptive_context
-    assert "1700000000.123456" in descriptive_context
-    assert "CF01TEST" not in system_prompt
+    monkeypatch.setattr("roo.company_context.grounded_response", lookup)
+    asyncio.run(agent.handle_mention(
+        text="Add this to next Thursday's committee meeting agenda.",
+        user_id="UF01TEST", channel_id="CF01TEST", thread_ts="1700000000.123456",
+        current_message_ts="1700000000.123456", slack_team_id="TF01TEST", event_id="EvF01TEST",
+    ))
+    assert captured["question"] == "Add this to next Thursday's committee meeting agenda."
+    assert "CF01TEST" not in captured["question"]
 
 
 @pytest.mark.parametrize("model_reply", [
@@ -388,8 +358,8 @@ def test_general_path_enforces_destination_policy_without_agenda_hint(monkeypatc
     monkeypatch.setattr("roo.slack_client.get_bot_user_id", lambda: "UBOT")
     monkeypatch.setattr("roo.agent.get_thread_messages", lambda *args: [])
     monkeypatch.setattr(value, "_route_v2", AsyncMock(return_value=RouteDecision(skill=None)))
-    model = AsyncMock(return_value=SimpleNamespace(content=model_reply))
-    monkeypatch.setattr("roo.agent.chat", model)
+    model = AsyncMock(return_value=model_reply)
+    monkeypatch.setattr("roo.company_context.grounded_response", model)
     request = "Add to the committee agenda: 20% of tickets versus sponsorship with a booth."
 
     result = asyncio.run(value.handle_mention(
@@ -421,7 +391,7 @@ def test_general_reply_guard_keeps_known_location_without_inventing_metadata(
 
     ctx = build_request_context(channel_id=channel_id, channel_metadata=ChannelMetadata(status=status))
     model_reply = "Send your question to #invented-support."
-    monkeypatch.setattr("roo.agent.chat", AsyncMock(return_value=SimpleNamespace(content=model_reply)))
+    monkeypatch.setattr("roo.company_context.grounded_response", AsyncMock(return_value=model_reply))
     reply = asyncio.run(agent()._general_response("Where can I ask?", request_context=ctx))
     assert reply != model_reply
     assert location in reply
@@ -448,7 +418,7 @@ def test_general_reply_guard_keeps_known_location_without_inventing_metadata(
     "Put both options in   your draft.",
 ])
 def test_general_reply_without_destination_advice_is_preserved(monkeypatch, model_reply):
-    monkeypatch.setattr("roo.agent.chat", AsyncMock(return_value=SimpleNamespace(content=model_reply)))
+    monkeypatch.setattr("roo.company_context.grounded_response", AsyncMock(return_value=model_reply))
     reply = asyncio.run(agent()._general_response("Help me draft a discussion item.", request_context=context()))
     assert reply == model_reply
 
@@ -493,7 +463,7 @@ def test_location_answer_does_not_resume_an_unrelated_historical_agenda(monkeypa
         requester_id="U1", channel_id="C1", current_message_ts="100.000003",
         history=[{"user": "U1", "ts": "100.000001", "text": "Add the old topic to the agenda"}],
     )
-    monkeypatch.setattr("roo.agent.chat", AsyncMock(return_value=SimpleNamespace(content="We're in <#C1>.")))
+    monkeypatch.setattr("roo.company_context.grounded_response", AsyncMock(return_value="We're in <#C1>."))
     reply = asyncio.run(agent()._general_response("What channel are we in?", request_context=ctx))
     assert "We're already in <#C1>" in reply
     assert "agenda" not in reply and "old topic" not in reply
@@ -519,7 +489,7 @@ def test_general_path_blocks_prose_referrals_to_channels_shown_in_context(monkey
     value = agent()
     monkeypatch.setattr(value, "_skills_for_slack_context", lambda **kwargs: [SimpleNamespace(
         name="watt-the-hack", description="Hackathon help", exclusive_channels=["watt-the-hack"])])
-    monkeypatch.setattr("roo.agent.chat", AsyncMock(return_value=SimpleNamespace(content=model_reply)))
+    monkeypatch.setattr("roo.company_context.grounded_response", AsyncMock(return_value=model_reply))
     reply = asyncio.run(value._general_response("Where should I ask?", request_context=ctx))
     assert reply != model_reply
     assert "We're already in <#C1>" in reply
@@ -563,7 +533,7 @@ def test_ordinary_prose_is_not_mistaken_for_a_referral(monkeypatch, model_reply)
     from roo.request_context import ChannelMetadata
 
     ctx = build_request_context(channel_id="C1", channel_metadata=ChannelMetadata(status="available", name="general"))
-    monkeypatch.setattr("roo.agent.chat", AsyncMock(return_value=SimpleNamespace(content=model_reply)))
+    monkeypatch.setattr("roo.company_context.grounded_response", AsyncMock(return_value=model_reply))
     assert asyncio.run(agent()._general_response("Help me plan.", request_context=ctx)) == model_reply
 
 
@@ -591,7 +561,7 @@ def committee_context():
     "Please post your question about the booth in committee.", "Submit the sponsorship idea to committee.",
 ])
 def test_single_word_current_channel_referral_is_blocked(monkeypatch, model_reply):
-    monkeypatch.setattr("roo.agent.chat", AsyncMock(return_value=SimpleNamespace(content=model_reply)))
+    monkeypatch.setattr("roo.company_context.grounded_response", AsyncMock(return_value=model_reply))
     reply = asyncio.run(agent()._general_response("Where should I ask?", request_context=committee_context()))
     assert reply != model_reply
     assert "We're already in <#C1>" in reply
@@ -606,7 +576,7 @@ def test_skill_and_event_names_without_referral_cue_are_preserved(monkeypatch, m
     value = agent()
     monkeypatch.setattr(value, "_skills_for_slack_context", lambda **kwargs: [SimpleNamespace(
         name="watt-the-hack", description="Hackathon help", exclusive_channels=["watt-the-hack"])])
-    monkeypatch.setattr("roo.agent.chat", AsyncMock(return_value=SimpleNamespace(content=model_reply)))
+    monkeypatch.setattr("roo.company_context.grounded_response", AsyncMock(return_value=model_reply))
     assert asyncio.run(value._general_response("Tell me more.", request_context=committee_context())) == model_reply
 
 
@@ -653,7 +623,7 @@ def test_router_clarification_screens_skill_and_current_channel_names(monkeypatc
     "Post it on the events channel.",
 ])
 def test_channel_and_dm_referrals_are_still_blocked(monkeypatch, model_reply):
-    monkeypatch.setattr("roo.agent.chat", AsyncMock(return_value=SimpleNamespace(content=model_reply)))
+    monkeypatch.setattr("roo.company_context.grounded_response", AsyncMock(return_value=model_reply))
     reply = asyncio.run(agent()._general_response("Where should I ask?", request_context=context()))
     assert reply != model_reply
     assert "We're already in <#C1>" in reply

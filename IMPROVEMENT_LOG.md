@@ -553,3 +553,131 @@ are labelled as such.
   Chat award suites passed with synthetic accounts.
 - Reloaded bind-mounted NGINX configuration when the route files change so the
   private command and public isolation checks see the exact deployed proxy.
+
+- 2026-12-10. Added the Company Context Brain architecture and phased delivery
+  plan, separating the proposed Hindsight upload/curation service from existing
+  Admin organizational memory. Checked current service/deployment boundaries and
+  upstream Hindsight documentation; validated local plan links and whitespace.
+  Documentation only; no runtime, migration or deployment changes.
+
+- 2026-12-10. Implemented the separate public Company Context service with
+  Hindsight retention/recall, admin-only text/Markdown publication, durable job
+  state, replacement/removal and a curator portal. Public Roo general Q&A now
+  returns validated source quotations or abstains; its private brain route and
+  automatic Admin deployment are retired. Added isolated Compose and a protected
+  deployment workflow, with startup migrations disabled and a documented upstream
+  schema review inventory. Offline checks: 340 tests passed across service,
+  grounding/context, routing, surface and catalog suites; skill lint, Compose
+  rendering, JS syntax, YAML, local links and whitespace checks passed. Docker
+  image build was unavailable because the local daemon is stopped. No migration,
+  provider ingestion, live deployment or private-corpus import was performed.
+
+- 2026-12-10. Applied the explicitly approved Hindsight schema to the new local
+  `roo-company-context` Docker PostgreSQL database only. All 125 image migration
+  files matched the reviewed inventory; pinned image digest
+  `sha256:a17b3b74d1daef8f74c09ec6b1e4a99b6b671106d7f296e06946982888972c93`.
+  Verified schema head `d4f8b2e6a1c9`, pgvector 0.8.2, pg_trgm 1.6, 30 public
+  tables and zero banks. PostgreSQL is healthy; existing databases were not
+  modified. Generated ignored mode-600 local credentials. No API/ingestion
+  service was started and no provider requests or production changes were made.
+
+- 2026-12-11. Built the local Company Context Docker image and configured slim
+  Hindsight provider/embedding settings (384 dimensions, RRF reranking). All 16
+  service/deployment tests passed; whitespace checks passed. Credentialed startup
+  was rejected by automatic approval review pending explicit authorization for
+  OpenAI provider calls. API and ingestion worker were not started.
+
+- 2026-12-11. After explicit authorization for development OpenAI calls, started
+  local Company Context API, ingestion worker and Hindsight worker; initialized
+  the empty `mlai-public-context` bank. API readiness and portal HTTP checks pass;
+  no sources were uploaded. OpenAI startup verification reports an expired key
+  (HTTP 401), so provider-dependent ingestion needs a replacement development
+  key. No production service or existing Roo/backend database was changed.
+
+- 2026-12-11. Recreated local Hindsight after the user replaced the development
+  provider key. OpenAI/gpt-6-luna startup connection verification now succeeds;
+  worker polling resumed, Company Context readiness passes, and the portal
+  returns HTTP 200. No documents were ingested during verification.
+
+- 2026-12-11. Set local Roo `COMPANY_CONTEXT_URL=http://company-context:8010`,
+  rebuilt the previously outdated image, and recreated only local Roo with its
+  existing Postman overrides. Verified the grounded client is present, settings
+  contain the URL, Company Context is reachable, and Roo readiness returns 200.
+  Existing coworking v3 schema passed read-only validation; no migration, Slack
+  message or model request was used for verification.
+
+- 2026-12-11. Reworked the Company Context README around MLAI benefits and the
+  shared knowledge-service vision: multiple sources/consumers, permission tiers
+  and personal AI-agent access through MCP. Distinguished implemented public
+  curation/Roo lookup from future work. Moved technical operations to a linked
+  guide and removed local initialization history from the README; existing
+  improvement-log entries preserve that history. Validated new documentation links and
+  whitespace; documentation only, with no external service calls.
+
+- 2026-12-11. Refined the Company Context README to focus on the service's
+  purpose, capabilities and roadmap. Replaced backend-comparison prose with a
+  short footer proposing retirement of the older Company Admin Brain once
+  replacement capabilities are validated. Local links and whitespace checked;
+  documentation only.
+
+- 2026-12-11. Added a styled Mermaid architecture diagram to the Company Context
+  README covering incoming sources, admin publication, Hindsight/PostgreSQL,
+  backend Django identity, Roo, the management portal and future personal-agent
+  MCP access. Distinguished implemented paths from planned connectors/auth/access
+  tiers; validated documentation links and whitespace. Documentation only.
+
+- 2026-12-11. Updated the README architecture diagram to present the desired
+  service architecture with consistent connections, backend identity, MCP access
+  and tiered permissions, removing rollout-status labels and the status legend.
+  Checked diagram labels, local links and whitespace; documentation only.
+
+- 2026-12-11. Restored the existing Admin Brain production workflow's automatic
+  post-public-release trigger and original success/manual-dispatch condition.
+  Retirement is deferred to an explicit validated production cutover. Updated
+  the static deployment regression check; no workflow was dispatched.
+
+- 2026-12-11. Prepared a service-only Company Context production deployment with
+  verified-image bootstrap for a dedicated empty database, isolated production
+  credentials, memory preflight and exact-release readiness. Restored the old
+  Admin Brain workflow and removed premature automatic Roo cutover settings.
+  Service/deployment tests: 16 passed; deployment shell syntax and whitespace
+  passed. Production rollout status is recorded separately after execution.
+
+- 2026-12-11. Deployed the independent Company Context service through merged
+  service-only PR #374 and workflow run 48711602085 at release
+  `60cdee5d8ad519d927db9c0c249810a157846d05`. All PR checks passed; the dispatched
+  workflow repeated service tests/image build, verified all 125 migration files,
+  initialized only the new dedicated production database/public bank, and verified
+  exact-release readiness. API, Hindsight and PostgreSQL containers are running;
+  PostgreSQL is healthy. Existing Public Roo and Admin Brain deployments/routing
+  were not changed. Portal stays VM-local at 127.0.0.1:8090; no company data was
+  ingested and production provider end-to-end ingestion remains unverified.
+
+- 2026-12-11. Verified the user's local MLAI History source is published with one
+  memory; a direct recall question retrieved its source text. Restored the stopped
+  localhost Postman proxy on 8088, added Company Context readiness/source/recall
+  requests on 8090, repaired escaped-newline JSON request bodies, and corrected
+  collection filename links. Collection validation and both host readiness checks
+  passed. No Slack messages were sent or additional sources ingested.
+
+- 2026-12-11. Diagnosed local Postman agent failures: requests reach Roo, but
+  its configured router model call returns HTTP 401 with `expired_secret_key`.
+  A harmless tool-selection diagnostic confirmed the expired provider credential;
+  Company Context retrieval is not reached. A replacement development key is
+  required before agent retrieval can be verified end to end.
+
+- 2026-12-11. Verified local Roo retrieval after credential replacement:
+  `/api/mention` returned HTTP 200 and quoted the published MLAI History test
+  source for "Who created MLAI and in what year?", with `post_reply=false`.
+  A greeting correctly abstained; an empty prompt reproduced the generic
+  Company Context unavailable response. No Slack message was posted.
+
+- 2026-12-11. Prepared Roo's public Company Context integration for review.
+  Verified 487 distinct offline tests across service/deployment, grounding,
+  context/trust boundaries, routing/catalog, Admin isolation and mention/reply
+  suites (separate pytest processes where required). Four live development
+  routing/retrieval cases passed: the uploaded test history returned its exact
+  source quote; missing venue/invoice knowledge and a dinner recipe abstained.
+  Aligned live routing evals with Public Roo's filtered skill catalog. Synthetic
+  Compose rendering, deployment shell syntax, collection JSON and whitespace
+  checks passed. No skills were executed and no Slack messages were posted.

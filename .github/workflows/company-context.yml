@@ -1,0 +1,67 @@
+name: Company Context
+on:
+  pull_request:
+    paths: ['company-context/**', 'roo-standalone/roo/company_context.py', 'roo-standalone/roo/agent.py', 'roo-standalone/roo/router.py', 'roo-standalone/roo/config.py', 'tests/roo/test_company_context.py', 'infra/docker-compose.company-context.yml', '.github/workflows/company-context.yml']
+  push:
+    branches: [main]
+    paths: ['company-context/**', 'infra/docker-compose.company-context.yml', '.github/workflows/company-context.yml']
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Deploy the independent Company Context service; initialize its dedicated empty database on first deployment
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r company-context/requirements.txt pytest pytest-asyncio pyyaml
+      - run: python -m pytest company-context/tests -q
+      - name: Validate isolated Compose without starting a database
+        env:
+          CONTEXT_ADMIN_TOKENS: '{"ci":"synthetic-admin-token-with-32-characters"}'
+          HINDSIGHT_IMAGE: images.hindsight.ai/hindsight-api:1.3.1
+          HINDSIGHT_API_DATABASE_URL: postgresql://context:test@postgres/context
+          HINDSIGHT_API_LLM_API_KEY: test
+          POSTGRES_PASSWORD: test
+        run: docker compose -f infra/docker-compose.company-context.yml config --quiet
+      - run: bash -n company-context/scripts/deploy.sh
+      - run: docker build -t company-context:${{ github.sha }} company-context
+  deploy:
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy && github.ref == 'refs/heads/main'
+    needs: checks
+    runs-on: ubuntu-latest
+    environment: company-context-production
+    concurrency:
+      group: roo-production-deploy
+      cancel-in-progress: false
+    steps:
+      - name: Deploy exact checked release on the VM
+        uses: appleboy/ssh-action@v1.0.3
+        env:
+          RELEASE_SHA: ${{ github.sha }}
+        with:
+          host: ${{ secrets.DO_HOST }}
+          username: ${{ secrets.DO_USERNAME }}
+          key: ${{ secrets.DO_SSH_KEY }}
+          envs: RELEASE_SHA
+          script: |
+            set -eu
+            root=/srv/roo-company-context
+            mkdir -p "$root/releases"
+            release="$root/releases/$RELEASE_SHA"
+            if [ ! -d "$release/.git" ]; then
+              git clone https://github.com/MLAI-AUS-Inc/roo.git "$release"
+            fi
+            cd "$release"
+            git fetch origin main
+            git merge-base --is-ancestor "$RELEASE_SHA" origin/main
+            git checkout --detach "$RELEASE_SHA"
+            test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+            bash company-context/scripts/deploy.sh

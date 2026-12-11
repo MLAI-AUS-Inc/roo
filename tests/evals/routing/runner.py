@@ -149,6 +149,7 @@ def build_agent():
     from roo.skills.loader import load_skills
 
     agent = object.__new__(RooAgent)
+    agent._surface = "public"
     with redirect_stdout(io.StringIO()):
         agent.skills = load_skills(REPO_ROOT / "skills")
     agent.skill_executor = None
@@ -207,7 +208,7 @@ async def _predict_v2_async(agent, case: RoutingCase) -> Prediction:
 
     decision = await router_v2.route(
         clean,
-        skills=agent.skills,
+        skills=agent._skills_for_slack_context(channel_id=None, channel_name=case.channel),
         channel_name=case.channel,
         thread_history=[],
         thread_hint=_thread_context(case),
