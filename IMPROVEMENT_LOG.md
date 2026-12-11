@@ -4,6 +4,11 @@ A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
 
+## 2026-12-11
+
+- Added an opt-in native boost route lookup for the shared Slack boost room.
+  Offline tests cover paid mirrors, reviewed recaps and a pending bridge link.
+
 ## 2026-12-08
 
 - #boost-my-socials posts that were not a recognised MLAI event recap were left

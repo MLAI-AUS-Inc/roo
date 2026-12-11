@@ -437,6 +437,12 @@ production, set them as repository variables and deploy Public Roo. Both
 settings default to empty. Keep `EVENT_PHOTO_DATA_DIR` on the persistent Roo data
 volume so reviews, routing decisions and queued awards survive restarts.
 
+After the backend exposes the native Slack-route endpoint, enable
+`EVENT_PHOTO_NATIVE_ROUTE_ENABLED` on Public Roo. Roo checks the original Chat
+decision before classifying a Slack mirror. An approved native event recap stays
+in the Chat review flow. A paid native mirror uses its existing charge for Slack
+engagement. Slack retries while the bridge link is pending.
+
 The **Check boost routing** workflow inspects a specific member's root post on
 the deployed classifier and checks three comparison cases. Its separate
 `request-review` mode can submit that post to the normal admin review after
