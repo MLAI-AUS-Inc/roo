@@ -25,6 +25,29 @@ are labelled as such.
 
 ## 2026-12-07
 
+- Mixed-group confirmations include opening-time guidance for profile attendees.
+  Queued replies explain how each attendee gets their details, delayed receipts
+  label counts as a snapshot, and availability distinguishes empty desks from
+  bookable days. Tests cover immediate and delayed delivery, refusal privacy,
+  and compatibility with availability responses that omit the booking flag.
+
+- Shared batch attendee key handling across Roo's API client and retry store.
+  The backend resolves attendees before booking and reuses the same key format
+  for receipts. Passed 471 Roo checks and 50 backend booking API tests.
+
+- Roo sends mixed Slack and MLAI Chat groups through one backend transaction.
+  Retries preserve every attendee and the operation ID. Roo sends private
+  receipts for Slack attendees and confirms recovered profile groups to the
+  requester. Passed 543 focused Roo checks and 49 backend booking API tests
+  covering opener selection, ledger rollback, replay, and legacy Slack batches.
+
+- The initial review fix rejected mixed coworking groups before creating
+  bookings, charges, or retry intents. Batch
+  confirmations keep each attendee's cost in their private receipt, including
+  when the requester attends. Passed 595 focused Roo tests across booking,
+  points, backend-client, and delivery suites. Two allowance-routing failures
+  in the broader points suite also reproduce on `origin/main`.
+
 - Added tagged volunteer-time claims behind `ROO_POINTS_CLAIMS_ENABLED`
   (default off). One bounded model read decides whether the activity and time
   are clear; Roo asks only for what is missing, with buttons that MLAI Chat can
@@ -72,7 +95,20 @@ are labelled as such.
   and agent tests cover bounded failure codes, chat hints and resource handling.
   A regression test keeps editing advice intact across sentence boundaries.
 
+## 2026-12-01
+
+- Roo explains who opens the coworking space and where early arrivals can ask
+  about opening time. Confirmations sent by DM link back to the booking channel
+  when available. The 91 focused booking, retry, and private delivery tests passed.
+
 ## 2026-11-30
+
+- Roo explains the Stone & Chalk access rule in immediate and queued refusals
+  and adds the arrival reminder when the backend flags a booking.
+  Checked with the focused coverage, date parsing, and backend-client tests.
+
+- Fixed coworking refusal dates to use Slack bold formatting. Verified the
+  single-booking and batch refusal text in the focused Roo tests.
 
 - Verified Chat awards accept a purpose after the amount, such as “24 points to
   try coworking.” Award tests cover the canonical beneficiary and exclude people
