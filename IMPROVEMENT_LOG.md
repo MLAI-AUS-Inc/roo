@@ -681,3 +681,13 @@ are labelled as such.
   Aligned live routing evals with Public Roo's filtered skill catalog. Synthetic
   Compose rendering, deployment shell syntax, collection JSON and whitespace
   checks passed. No skills were executed and no Slack messages were posted.
+
+- 2026-12-11. Organized Company Context HTTP code under `context_service/api`
+  with separate health, portal, document, admin and recall routers by URL prefix.
+  Extracted request schemas, shared authentication/registry helpers and ingestion
+  worker; updated the Docker entry point and operations layout reference. The
+  19 service/deployment and 23 Roo grounding tests passed, including protected
+  admin reads, health failures, publication/removal and portal assets. Docker
+  build and a network-disabled image entry-point/asset check passed. Existing
+  endpoint paths and authorization behavior remain unchanged; no runtime restart,
+  database migration or deployment was performed.

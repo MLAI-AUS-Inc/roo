@@ -8,7 +8,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from context_service.app import create_app, process_once
+from context_service.api.app import create_app
+from context_service.worker import process_once
 from context_service.hindsight import Hindsight
 from context_service.storage import Registry
 
@@ -85,6 +86,31 @@ def test_only_named_admins_can_mutate_and_drafts_are_not_public(service):
     assert not service.memory.retained
     assert service.client.post(f"/v1/documents/{document['id']}/publish", headers=AUTH, json={'confirm_public':False}).status_code == 422
     assert service.client.delete(f"/v1/documents/{document['id']}").status_code == 401
+
+
+@pytest.mark.parametrize('path', ['/v1/admin/documents', '/v1/admin/audit'])
+def test_admin_reads_remain_protected(service, path):
+    denied = service.client.get(path)
+    assert denied.status_code == 401
+    assert denied.headers['WWW-Authenticate'] == 'Bearer'
+    assert service.client.get(path, headers={'Authorization': 'Bearer wrong'}).status_code == 401
+    response = service.client.get(path, headers=AUTH)
+    assert response.status_code == 200
+    assert response.json()['items'] == []
+
+
+def test_health_reports_backend_and_worker_failures(service):
+    assert service.client.get('/health/live').json() == {'status': 'ok'}
+    assert service.client.get('/health/ready').status_code == 200
+    async def unavailable(*args):
+        raise RuntimeError('sensitive-provider-error')
+    service.memory.request = unavailable
+    response = service.client.get('/health/ready')
+    assert response.status_code == 503
+    assert response.json() == {'detail': 'Hindsight public bank not ready'}
+    service.app.state.worker = SimpleNamespace(done=lambda: True)
+    assert service.client.get('/health/ready').json() == {'detail': 'Context worker unavailable'}
+    assert service.client.get('/health/live').status_code == 200
 
 
 def test_publish_grounded_evidence_and_delete(service):
@@ -219,6 +245,8 @@ def test_portal_escapes_content_and_never_persists_token(service):
     js = service.client.get('/portal.js').text
     assert 'textContent' in js and 'innerHTML' not in js
     assert 'localStorage' not in js and 'sessionStorage' not in js
+    css = service.client.get('/portal.css')
+    assert css.status_code == 200 and css.headers['Content-Type'].startswith('text/css')
     assert "script-src 'self'" in service.client.get('/').headers['Content-Security-Policy']
 
 
