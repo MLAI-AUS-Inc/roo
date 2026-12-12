@@ -1,6 +1,6 @@
 {
   "info": {
-    "name": "Roo \u2014 Local Development",
+    "name": "Roo — Local Development",
     "description": "Local Roo via the Postman NGINX proxy (port 8088), plus backend readiness (port 8001). Set mention_api_key to INTERNAL_MENTION_API_KEY from roo-standalone/.env. No credentials are included. Agent requests return replies over HTTP with post_reply=false; skills can still invoke external services. Slack-dependent skills require valid development identities and credentials.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
@@ -28,6 +28,16 @@
     {
       "key": "prompt",
       "value": "Hello! Please reply with a short greeting only.",
+      "type": "string"
+    },
+    {
+      "key": "company_context_base_url",
+      "value": "http://127.0.0.1:8090",
+      "type": "string"
+    },
+    {
+      "key": "knowledge_query",
+      "value": "Who created MLAI and in what year?",
       "type": "string"
     }
   ],
@@ -81,7 +91,7 @@
       ]
     },
     {
-      "name": "Agent \u2014 greeting",
+      "name": "Agent — greeting",
       "request": {
         "method": "POST",
         "header": [
@@ -126,7 +136,7 @@
       ]
     },
     {
-      "name": "Agent \u2014 custom prompt",
+      "name": "Agent — custom prompt",
       "request": {
         "method": "POST",
         "header": [
@@ -180,7 +190,7 @@
       ]
     },
     {
-      "name": "Auth check \u2014 missing token",
+      "name": "Auth check — missing token",
       "request": {
         "method": "POST",
         "header": [
@@ -218,7 +228,7 @@
       ]
     },
     {
-      "name": "Validation check \u2014 invalid body",
+      "name": "Validation check — invalid body",
       "request": {
         "method": "POST",
         "header": [
@@ -259,6 +269,78 @@
               "pm.test(\"HTTP 400\", function () { pm.response.to.have.status(400); });"
             ]
           }
+        }
+      ]
+    },
+    {
+      "name": "Company Context — direct retrieval",
+      "description": "Test published local knowledge independently of Roo. No admin token required.",
+      "item": [
+        {
+          "name": "Brain — readiness",
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "noauth"
+            },
+            "url": "{{company_context_base_url}}/health/ready"
+          }
+        },
+        {
+          "name": "Brain — published sources",
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "noauth"
+            },
+            "url": "{{company_context_base_url}}/v1/documents"
+          }
+        },
+        {
+          "name": "Brain — recall published knowledge",
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{company_context_base_url}}/v1/recall",
+            "body": {
+              "mode": "raw",
+              "raw": "{{knowledge_body}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set(\"knowledge_body\", JSON.stringify({query: pm.variables.get(\"knowledge_query\")}));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Returns evidence array\", function () { pm.expect(pm.response.json().evidence).to.be.an(\"array\"); });"
+                ]
+              }
+            }
+          ]
         }
       ]
     }

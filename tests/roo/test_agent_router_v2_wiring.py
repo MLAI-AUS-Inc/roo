@@ -608,31 +608,26 @@ def test_phase2_unsupported_hint_respects_implicit_suppression(monkeypatch):
 def test_phase2_renderer_uses_fixed_context_not_model_reason(monkeypatch, reason):
     agent = _phase2_agent(monkeypatch)
     captured = []
-
-    async def chat(messages, **kwargs):
-        captured.extend(messages)
-        return SimpleNamespace(content="existing reply")
-
-    monkeypatch.setattr("roo.agent.chat", chat)
+    async def lookup(text, **kwargs):
+        captured.append(text)
+        return "Published reply"
+    monkeypatch.setattr("roo.company_context.grounded_response", lookup)
     result = asyncio.run(agent._general_response("hello", fallback_reason=reason))
-    assert result == "existing reply"
+    assert result == "Published reply"
+    assert captured == ["hello"]
     assert PHASE2_SECRET not in repr(captured)
-    if reason == "unsupported_capability":
-        assert "do not describe this as a temporary outage" in captured[0]["content"]
 
 
 def test_phase2_chat_provider_failure_does_not_log_exception_text(monkeypatch, capsys):
+    from roo.company_context import UNAVAILABLE
     agent = _phase2_agent(monkeypatch)
-
+    # No configured knowledge service must never invoke the general model.
     async def chat(*args, **kwargs):
-        raise TimeoutError(PHASE2_SECRET)
-
+        pytest.fail("No free-chat fallback")
     monkeypatch.setattr("roo.agent.chat", chat)
     result = asyncio.run(agent._general_response("hello"))
-    assert result == "G'day! Sorry, I'm having a bit of trouble at the moment. Mind trying again? 🦘"
-    output = capsys.readouterr().out
-    assert PHASE2_SECRET not in result + output
-    assert "provider_timeout" in output
+    assert result == UNAVAILABLE
+    assert PHASE2_SECRET not in result + capsys.readouterr().out
 
 
 

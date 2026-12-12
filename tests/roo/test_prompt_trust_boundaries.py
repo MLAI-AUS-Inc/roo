@@ -71,12 +71,14 @@ def assert_boundary(messages, ctx, attack):
 def test_general_responder_keeps_attack_data_out_of_policy(monkeypatch, poisoned_context):
     ctx, attack = poisoned_context
     value = bare_agent()
-    async def capture(messages, **kwargs):
-        assert_boundary(messages, ctx, attack)
-        return SimpleNamespace(content="Synthetic context-only answer")
-    monkeypatch.setattr("roo.agent.chat", capture)
+    async def lookup(text, **kwargs):
+        assert text == "Summarize the earlier proposal."
+        assert attack not in text
+        assert "request_context" not in kwargs
+        return "Published context-only answer"
+    monkeypatch.setattr("roo.company_context.grounded_response", lookup)
     result = asyncio.run(value._general_response("Summarize the earlier proposal.", request_context=ctx))
-    assert result == "Synthetic context-only answer"
+    assert result == "Published context-only answer"
     value.skill_executor.execute.assert_not_awaited()
 
 

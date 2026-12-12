@@ -18,6 +18,28 @@ The service holds no memory in `mlai-backend` and has no credentials for it.
 Before expanding beyond 2,000 sources, move the registry to a separately approved
 SQL schema and add pagination, retention and background scheduling capacity.
 
+## Code layout
+
+`company-context/context_service/api/` owns the HTTP API:
+
+```text
+api/
+├── app.py              # App factory, lifecycle, middleware and router registration
+├── dependencies.py     # Admin authentication and shared registry helpers
+├── schemas.py          # Validated request bodies
+└── routes/
+    ├── health.py       # /health/*
+    ├── portal.py       # / and /portal.js, /portal.css
+    ├── documents.py    # /v1/documents/*
+    ├── admin.py        # /v1/admin/*
+    └── recall.py       # /v1/recall
+```
+
+The Docker entry point is `context_service.api.app:app`. Ingestion and cleanup
+transitions live in `context_service/worker.py`; Hindsight access and registry
+persistence remain in `hindsight.py` and `storage.py`. All routers share the
+app's registry, mutation lock and backend through request state.
+
 ## Administration
 
 The initial portal accepts pasted text and UTF-8 `.txt`/`.md` uploads up to 24,000

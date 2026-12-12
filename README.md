@@ -20,6 +20,7 @@ quality work is recorded in the [improvement log](IMPROVEMENT_LOG.md).
 
 ```text
 roo/
+├── company-context/         # Shared company knowledge service and curator portal
 ├── tests/                   # Application tests, bridge tests, and evals
 ├── infra/                   # Dockerfile, Compose files, and NGINX
 ├── roo-standalone/
@@ -57,6 +58,13 @@ reviewed invoice/payment evidence, are described in the
 [hours and purchased-hours guide](docs/studio-client-balance.md).
 
 The [30 September company-brain review](docs/company-brain/2026-09-30-review-and-plan.md) preserves a dated, aggregate-only inspection and a proposed delivery plan. It is historical context and does not authorize changes to either runtime.
+
+[Company Context Brain](company-context/README.md) is the shared company-knowledge
+service: admin-curated public context for Roo today, with a vision for more data
+sources, permission tiers and access from other AI agents through MCP. See its
+[operations guide](docs/company-context-operations.md) and
+[design plan](plans/company-context-brain.md). It is distinct from the existing
+Admin organizational-memory integration.
 
 ## Requirements
 
@@ -96,7 +104,7 @@ uvicorn roo.main:app --reload
 For offline and live model evaluations, see the [eval guide](tests/EVALS.md)
 and run `./tests/run_evals.sh --help` from the repository root.
 
-Import [the local Postman collection](postman/Roo-Local.postman_collection.json).
+Import [the local Postman collection](postman/roo-dev-local.postman_collection.json).
 Set its `mention_api_key` variable locally to `INTERNAL_MENTION_API_KEY` from
 `roo-standalone/.env`. It includes readiness, greeting, custom prompt, and authentication
 checks; the collection contains no credentials.
@@ -307,10 +315,12 @@ Slack authority, workspace validation and the backend-first rollout.
 See [skill development and validation](docs/skill-development.md) for the
 metadata-only linter, structured load reports, and explicit executor registry.
 
-The general chat fallback system prompt lives in
-[`roo-standalone/roo/prompts/system_prompt.md`](roo-standalone/roo/prompts/system_prompt.md).
-Roo fills `{skill_list}` from the available skills. It supplies attributed Slack
-history and channel metadata in a separate user message.
+Questions without an action skill use [public Company Context](company-context/README.md).
+The [grounding prompt](roo-standalone/roo/company_context.py) selects exact passages
+from admin-published sources. Missing evidence produces an abstention; service
+failure produces an unavailable reply. There is no general-knowledge or private
+Admin brain fallback, and Slack history is not submitted as company evidence.
+The former general-chat prompt is retained only as historical reference.
 
 When response policy allows an outage reply, router failures return
 `data.outcome="unavailable"` with one safe `data.reason_code`: `provider_timeout`, `provider_transport_error`,
@@ -324,17 +334,17 @@ contract.
 Valid `respond_in_chat` calls may supply `reason_code="general_chat"` or
 `"unsupported_capability"`. Missing, unknown and non-string codes become
 `general_chat`; legacy free-text reasons are ignored. The capability hint adds
-fixed renderer guidance and `data.fallback_reason="unsupported_capability"`,
-without marking the task unavailable or enabling any skill. Ordinary chat keeps
-its existing `data=None` contract. The hint cannot bypass Admin routing or
-implicit-response suppression.
+`data.fallback_reason="unsupported_capability"`, without marking the task
+unavailable or enabling any skill. Both codes use the same Company Context
+grounding rules. Ordinary grounded answers keep the existing `data=None`
+contract. The hint cannot bypass implicit-response suppression.
 
 This is an interim routing hint, not a verified `unsupported` TaskOutcome.
 A deterministic task disposition needs an agreed capability/applicability
 decision and an F02-compatible outcome contract to distinguish capability limits,
 permissions, missing input and live availability; an outcome enum alone cannot
-verify that distinction. General chat rendering can itself fail and retains its existing
-failure reply. Durable task identity and authorised retry semantics remain
+verify that distinction. Company Context failures return the knowledge-unavailable
+reply. Durable task identity and authorised retry semantics remain
 separate, unfinished F03 work; these error codes do not provide them.
 
 Runtime skills are directories under `roo-standalone/skills`. Inspect the
