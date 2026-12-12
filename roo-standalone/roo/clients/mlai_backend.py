@@ -4210,6 +4210,34 @@ class MLAIBackendClient:
             raise MLAIBackendUnavailableError("The backend returned an unknown native boost route")
         return route
 
+    async def boost_slack_removals(self) -> list[dict[str, str]]:
+        response = await self._request(
+            "POST", f"{self._points_base}/boost-posts/native-slack-removals/",
+            json={"operation": "claim"}, timeout=5.0, circuit_breaker=True,
+        )
+        self._raise_for_status_or_backend_unavailable(response)
+        return response.json()["jobs"]
+
+    async def confirm_native_boost_slack_removal(self, event_id: str, slack_ts: str) -> None:
+        response = await self._request(
+            "POST", f"{self._points_base}/boost-posts/native-slack-removals/",
+            json={"event_id": event_id, "slack_ts": slack_ts}, timeout=5.0, circuit_breaker=True,
+        )
+        self._raise_for_status_or_backend_unavailable(response)
+
+    async def queue_boost_moderation_alert(
+        self, *, workspace_id: str, channel_id: str, root_message_ts: str, reason: str,
+    ) -> None:
+        response = await self._request(
+            "POST", f"{self._points_base}/boost-posts/moderation-alerts/",
+            json={"workspace_id": workspace_id, "channel_id": channel_id,
+                  "root_message_ts": root_message_ts, "reason": reason},
+            timeout=5.0, circuit_breaker=True,
+        )
+        self._raise_for_status_or_backend_unavailable(response)
+        if response.json().get("status") != "queued":
+            raise ValueError("Backend did not confirm the moderation incident")
+
     async def confirm_boost_mirror_removal(self, admission_id: int, submission_key: str) -> bool:
         """Request cleanup and return true only after Chat absence is verified."""
         response = await self._request(
