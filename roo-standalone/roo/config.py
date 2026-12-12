@@ -905,14 +905,37 @@ _TOOL_CALLING_PROVIDERS = {"openai", "gemini"}
 
 
 def _model_matches(provider: str, model: str) -> bool:
-    # shortcut: prefix check only catches cross-provider mistakes, not unknown
-    # names within a provider; upgrade to provider model listing if CI gets a dev key.
-    model = model.strip().lower()
+    """Check model families and known incompatibilities without contacting providers."""
+    slug = model.strip().lower()
+    if slug.startswith("ft:"):
+        fine_tune = slug.split(":", 2)
+        if provider != "openai" or len(fine_tune) != 3 or not fine_tune[2]:
+            return False
+        slug = fine_tune[1]
     if provider == "gemini":
-        return model.startswith("gemini")
+        return slug.startswith("gemini-") and not re.search(
+            r"-(embedding|image|tts|live|native-audio|computer-use|decision)(-|$)", slug
+        )
     if provider == "anthropic":
-        return model.startswith("claude")
-    return not model.startswith(("gemini", "claude"))
+        return slug.startswith("claude-") and slug not in {
+            "claude-3-5-sonnet-20240620",
+            "claude-3-5-sonnet-20241022",
+        }
+    return (
+        bool(re.match(r"^(gpt-(?:3\.5|[456])|o[134])(?:[.o-]|$)", slug))
+        and slug not in {"o1-preview", "o1-mini"}
+        and not re.search(r"-(audio|realtime|transcribe|tts|image|instruct|search-preview|pro)(-|$)", slug)
+    )
+
+
+def contextual_llm_provider(settings: Settings, model: Optional[str] = None) -> str:
+    """Keep explicit contextual model overrides on their compatible endpoint."""
+    model = (model or settings.ROO_CONTEXTUAL_MODEL or "").strip()
+    if model:
+        for provider in ("openai", "gemini"):
+            if _model_matches(provider, model):
+                return provider
+    return settings.ROUTER_PROVIDER.strip().lower()
 
 
 def validate_llm_roles(settings: Settings) -> list[str]:
@@ -942,7 +965,15 @@ def validate_llm_roles(settings: Settings) -> list[str]:
         if not has_key(router):
             errors.append(f"router: ROUTER_PROVIDER={router} needs {_PROVIDER_KEYS[router]}")
         check_model("router", "ROUTER_MODEL", router, settings.ROUTER_MODEL)
-        check_model("contextual addressing", "ROO_CONTEXTUAL_MODEL", router, settings.ROO_CONTEXTUAL_MODEL)
+    contextual_model = (settings.ROO_CONTEXTUAL_MODEL or "").strip()
+    if contextual_model:
+        contextual_provider = contextual_llm_provider(settings)
+        if contextual_provider in _TOOL_CALLING_PROVIDERS:
+            check_model("contextual addressing", "ROO_CONTEXTUAL_MODEL", contextual_provider, contextual_model)
+            if contextual_provider != router and not has_key(contextual_provider):
+                errors.append(
+                    f"contextual addressing: ROO_CONTEXTUAL_MODEL needs {_PROVIDER_KEYS[contextual_provider]}"
+                )
 
     responder: Optional[str]
     if settings.LLM_PROVIDER:
@@ -957,7 +988,7 @@ def validate_llm_roles(settings: Settings) -> list[str]:
         if responder is None and settings.LLM_MODEL:
             errors.append("responder: LLM_MODEL is set but no LLM API key is configured")
     if responder:
-        check_model("responder", "LLM_MODEL", responder, settings.LLM_MODEL)
+        check_model("responder", "LLM_MODEL", responder, (settings.LLM_MODEL or "").strip())
 
     # Vision and specialists are hardwired to OpenAI via get_llm_client("openai").
     from .linear_inference import LINEAR_PROJECT_REASONING_MODEL, LINEAR_SKILL_MODEL

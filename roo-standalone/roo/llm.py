@@ -10,9 +10,10 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Optional, List, Dict, Any, Callable, Type, TypeVar
 from enum import Enum
+from functools import lru_cache
 import base64
 
-from .config import get_settings
+from .config import contextual_llm_provider, get_settings
 
 logger = logging.getLogger(__name__)
 
@@ -177,7 +178,7 @@ class OpenAIClient(BaseLLMClient):
         """Send chat completion request."""
         model = kwargs.get("model", self.model)
         # Newer OpenAI models (gpt-5+, o-series) have different param requirements
-        is_reasoning_model = model.startswith(("gpt-5", "gpt-6", "o1", "o3"))
+        is_reasoning_model = model.startswith(("gpt-5", "gpt-6", "o1", "o3", "o4"))
         max_tokens_key = "max_completion_tokens" if is_reasoning_model else "max_tokens"
         create_kwargs = {
             "model": model,
@@ -190,7 +191,7 @@ class OpenAIClient(BaseLLMClient):
             create_kwargs["temperature"] = kwargs.get("temperature", 0.7)
         if "extra_body" in kwargs:
             create_kwargs["extra_body"] = kwargs["extra_body"]
-        if "reasoning_effort" in kwargs:
+        if "reasoning_effort" in kwargs and (is_reasoning_model or model.startswith("gemini-")):
             create_kwargs["reasoning_effort"] = kwargs["reasoning_effort"]
         elif model == "gpt-6-luna":
             # Short chat replies share the output budget with reasoning tokens.
@@ -222,7 +223,7 @@ class OpenAIClient(BaseLLMClient):
         (callers retry once, then fall back).
         """
         model = kwargs.get("model", self.model)
-        if model.startswith("gpt-6"):
+        if model.startswith(("gpt-5", "gpt-6")):
             # Responses defaults tools to strict. Roo's routing schemas include
             # optional arguments and validate the selected tool locally.
             response_kwargs = {
@@ -240,7 +241,7 @@ class OpenAIClient(BaseLLMClient):
             if call is None:
                 raise ToolCallParseError("model_tool_call_missing")
         else:
-            is_reasoning_model = model.startswith(("gpt-5", "o1", "o3"))
+            is_reasoning_model = model.startswith(("o1", "o3", "o4"))
             max_tokens_key = "max_completion_tokens" if is_reasoning_model else "max_tokens"
             # Reasoning models spend completion tokens on internal reasoning before
             # emitting the tool call — give them headroom or they return nothing.
@@ -255,10 +256,7 @@ class OpenAIClient(BaseLLMClient):
             }
             if not is_reasoning_model:
                 create_kwargs["temperature"] = kwargs.get("temperature", 0.2)
-            # gpt-5.x rejects function tools + reasoning_effort on /v1/chat/completions
-            # (API error 400: "use /v1/responses instead"), so only forward the knob
-            # for models that accept the combination.
-            if "reasoning_effort" in kwargs and not model.startswith("gpt-5"):
+            if "reasoning_effort" in kwargs and (is_reasoning_model or model.startswith("gemini-")):
                 create_kwargs["reasoning_effort"] = kwargs["reasoning_effort"]
 
             if kwargs.get("safety_identifier"):
@@ -430,7 +428,7 @@ class OpenAIClient(BaseLLMClient):
 class AnthropicClient(BaseLLMClient):
     """Client for Anthropic Claude API."""
     
-    def __init__(self, api_key: str, model: str = "claude-3-5-sonnet-20241022", **request_options):
+    def __init__(self, api_key: str, model: str = "claude-sonnet-4-6", **request_options):
         from anthropic import AsyncAnthropic
         
         self.model = model
@@ -476,7 +474,7 @@ class AnthropicClient(BaseLLMClient):
 # Default configurations
 DEFAULT_CONFIGS = {
     LLMProvider.GEMINI: {
-        "model": "gemini-2.5-flash",
+        "model": "gemini-3.5-flash-lite",
         "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
     },
     LLMProvider.OPENAI: {
@@ -484,7 +482,7 @@ DEFAULT_CONFIGS = {
         "base_url": None,
     },
     LLMProvider.ANTHROPIC: {
-        "model": "claude-3-5-sonnet-20241022",
+        "model": "claude-sonnet-4-6",
         "base_url": None,
     },
 }
@@ -577,6 +575,34 @@ def get_router_client() -> BaseLLMClient:
             max_retries=settings.ROUTER_MAX_RETRIES,
         )
     return _router_client
+
+
+@lru_cache(maxsize=4)
+def _build_contextual_client(
+    provider: str, model: str, timeout: float, max_retries: int,
+) -> BaseLLMClient:
+    return get_llm_client(provider, model=model, timeout=timeout, max_retries=max_retries)
+
+
+def get_contextual_client(model: Optional[str] = None) -> BaseLLMClient:
+    settings = get_settings()
+    model = (model or settings.ROO_CONTEXTUAL_MODEL or "").strip()
+    provider = contextual_llm_provider(settings, model)
+    if not model or (
+        provider == settings.ROUTER_PROVIDER.strip().lower()
+        and model == settings.ROUTER_MODEL.strip()
+    ):
+        return get_router_client()
+    return _build_contextual_client(
+        provider, model, settings.ROUTER_TIMEOUT_SECONDS, settings.ROUTER_MAX_RETRIES,
+    )
+
+
+async def contextual_chat_tools(
+    messages: List[Dict[str, str]], tools: List[Dict[str, Any]], **kwargs
+) -> ToolCall:
+    client = get_contextual_client(kwargs.pop("model", None))
+    return await client.chat_tools(messages, tools, **kwargs)
 
 
 async def chat(messages: List[Dict[str, str]], **kwargs) -> LLMResponse:

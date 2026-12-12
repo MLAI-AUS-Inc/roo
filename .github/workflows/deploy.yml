@@ -607,7 +607,7 @@ jobs:
             # migration before any new application process can report ready.
             docker compose --env-file .env -f ../infra/docker-compose.yml build roo
             docker compose --env-file .env -f ../infra/docker-compose.yml run -T --rm --no-deps roo python -c \
-              'from roo.config import get_settings, validate_runtime_security; settings = get_settings(); assert settings.BOOST_POST_ENFORCEMENT_REQUIRED; validate_runtime_security(settings)' </dev/null
+              'from roo.config import get_settings, validate_llm_roles, validate_runtime_security; settings = get_settings(); assert settings.BOOST_POST_ENFORCEMENT_REQUIRED; validate_runtime_security(settings); validate_llm_roles(settings)' </dev/null
 
             if [ "$COWORKING_INTENTS_V3_MIGRATION_APPROVED" = "true" ]; then
               # Stop every process that can write the shared SQLite volume

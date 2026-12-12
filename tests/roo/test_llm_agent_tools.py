@@ -254,11 +254,11 @@ def test_missing_tool_exception_never_contains_raw_model_content():
                     content=raw_secret,
                     tool_calls=[],
                 ))],
-                model="gpt-5.6-terra",
+                model="gpt-4o-mini",
             )
 
     client = OpenAIClient.__new__(OpenAIClient)
-    client.model = "gpt-5.6-terra"
+    client.model = "gpt-4o-mini"
     client.client = SimpleNamespace(
         chat=SimpleNamespace(completions=FakeCompletions())
     )
@@ -299,14 +299,15 @@ def test_malformed_tool_exception_never_contains_raw_arguments_or_name():
     assert raw_secret not in str(captured.value)
 
 
-def test_gpt6_router_selects_one_tool_without_executing_it():
-    response = SimpleNamespace(model="gpt-6.2-sol", output=[
+@pytest.mark.parametrize("model", ["gpt-5.6-sol", "gpt-6.2-sol"])
+def test_reasoning_router_selects_one_tool_without_executing_it(model):
+    response = SimpleNamespace(model=model, output=[
         SimpleNamespace(type="reasoning"),
         SimpleNamespace(type="function_call", name="route", arguments='{"action":"lookup"}'),
     ])
     fake = FakeResponses([response])
     client = OpenAIClient.__new__(OpenAIClient)
-    client.model = "gpt-6.2-sol"
+    client.model = model
     client.client = SimpleNamespace(responses=fake)
     schema = {"type": "object", "properties": {"action": {"type": "string"}}}
     messages = [{"role": "user", "content": "lookup"}]
@@ -315,7 +316,7 @@ def test_gpt6_router_selects_one_tool_without_executing_it():
     ], reasoning_effort="medium", safety_identifier="example"))
     assert (result.name, result.arguments) == ("route", {"action": "lookup"})
     assert fake.calls == [{
-        "model": "gpt-6.2-sol", "input": messages, "store": False,
+        "model": model, "input": messages, "store": False,
         "tools": [{"type": "function", "name": "route", "parameters": schema, "strict": False}],
         "tool_choice": "required", "parallel_tool_calls": False, "max_output_tokens": 4096,
         "reasoning": {"effort": "medium"}, "safety_identifier": "example",

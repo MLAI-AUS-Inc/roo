@@ -4,6 +4,14 @@ A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
 
+## 2026-12-12
+
+- F10 review follow-up: coworking report summaries use the same router client as
+  report intent extraction. Startup and deployment preflight validate provider
+  settings, and contextual model overrides keep their compatible endpoint.
+  Offline tests cover incompatible models, active defaults, endpoint selection,
+  and separate request timeouts and retry limits.
+
 ## 2026-12-11
 
 - Added an opt-in native boost route lookup for the shared Slack boost room.
