@@ -9,14 +9,77 @@ import pytest
 from roo.skills.contracts import SkillRequest, SkillExecutorInterface, EventSkillExecutorInterface
 from roo.skills.executor import SkillExecutor
 from roo.skills.loader import Skill
+from roo.skills.action_validation import validate_action_params
 from roo.skills.registry import EXECUTORS, EVENT_EXECUTORS
 from roo.skills.executors.prompt import PromptExecutor
 from roo.skills.executors.tone_of_voice import ToneOfVoiceExecutor
+from roo.skills.contracts import ContentFactoryCallbackContext
+from roo.skills.executors.content_factory import ContentFactoryExecutor
 
 
 def request(name='test', **overrides):
     return SkillRequest(skill=Skill(name, 'Description', 'Style rules', Path('.')),
                         text='Original text', user_id='UHUMAN', **overrides)
+
+
+def test_action_validation_enforces_required_admin_fields_and_array_items():
+    repo_root = Path(__file__).resolve().parents[2]
+    from roo.skills.loader import load_skill_from_directory
+
+    reconciliation = load_skill_from_directory(
+        repo_root / "roo-standalone/skills/reconciliation_report",
+        import_client=False,
+    )
+    admin_actions = load_skill_from_directory(
+        repo_root / "roo-standalone/skills/admin_actions",
+        import_client=False,
+    )
+    assert reconciliation is not None and admin_actions is not None
+
+    with pytest.raises(ValueError, match="Missing required parameter"):
+        validate_action_params(
+            reconciliation,
+            {
+                "action": "decide_reconciliation_rule_candidate",
+                "candidate_version": "v1",
+                "decision": "promote",
+            },
+            strict=True,
+        )
+
+    with pytest.raises(ValueError, match="array item"):
+        validate_action_params(
+            admin_actions,
+            {"action": "draft_gmail", "to": ["valid@example.com", 42]},
+            strict=True,
+        )
+
+    with pytest.raises(ValueError, match="Undeclared action parameter"):
+        validate_action_params(
+            admin_actions,
+            {"action": "draft_gmail", "subject": "Draft", "unexpected": "value"},
+            strict=True,
+        )
+
+    action, params = validate_action_params(
+        reconciliation,
+        {
+            "action": "decide_reconciliation_rule_candidate",
+            "candidate_id": "candidate-1",
+            "candidate_version": "v1",
+            "decision": "promote",
+            "reason": "Reviewed",
+        },
+        strict=True,
+    )
+    assert action == "decide_reconciliation_rule_candidate"
+    assert params["reason"] == "Reviewed"
+
+    legacy_skill = Skill("legacy", "Description", "", Path("."))
+    assert validate_action_params(legacy_skill, {"legacy_option": "kept"}, strict=True) == (
+        None,
+        {"legacy_option": "kept"},
+    )
 
 
 @pytest.mark.parametrize('name', sorted(EXECUTORS))
@@ -119,3 +182,355 @@ class MissingExecute(SkillExecutorInterface):
 def test_interface_cannot_be_instantiated_without_execute():
     with pytest.raises(TypeError, match='abstract'):
         MissingExecute()
+
+@pytest.mark.asyncio
+async def test_f04_executor_rejects_invalid_action_parameters():
+    skill = Skill(
+        name="f04-test",
+        description="Test skill",
+        content="",
+        path=Path("."),
+        actions=[
+            {
+                "name": "update",
+                "params": {
+                    "percentage": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 100,
+                    }
+                },
+            },
+            {
+                "name": "read",
+                "params": {},
+            },
+        ],
+    )
+
+    fake = SimpleNamespace(
+        execute=AsyncMock(return_value="Executed")
+    )
+    coordinator = SkillExecutor(executors={"f04-test": fake})
+
+    invalid_cases = [
+        {"action": "update", "percentage": "invalid"},
+        {"action": "update", "percentage": -1},
+        {"action": "update", "percentage": 101},
+        {"action": "read", "percentage": 50},
+        {"action": "unknown"},
+    ]
+
+    for params in invalid_cases:
+        fake.execute.reset_mock()
+
+        result = await coordinator.execute(
+            skill,
+            "Perform action",
+            "UHUMAN",
+            param_overrides=params,
+        )
+
+        assert not result.success
+        fake.execute.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_f04_executor_accepts_valid_action_parameters():
+    skill = Skill(
+        name="f04-test",
+        description="Test skill",
+        content="",
+        path=Path("."),
+        actions=[
+            {
+                "name": "update",
+                "params": {
+                    "percentage": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 100,
+                    }
+                },
+            }
+        ],
+    )
+
+    fake = SimpleNamespace(
+        execute=AsyncMock(return_value="Executed")
+    )
+    coordinator = SkillExecutor(executors={"f04-test": fake})
+
+    result = await coordinator.execute(
+        skill,
+        "Perform action",
+        "UHUMAN",
+        param_overrides={
+            "action": "update",
+            "percentage": 50,
+        },
+    )
+
+    assert result.success
+    delivered = fake.execute.call_args.args[0]
+    assert delivered.params == {
+        "action": "update",
+        "percentage": 50,
+    }
+    fake.execute.assert_awaited_once()\
+
+@pytest.mark.asyncio
+async def test_f04_rejects_undeclared_content_factory_parameters():
+    skill = Skill(
+        name="content-factory",
+        description="Test content factory callback",
+        content="",
+        path=Path("."),
+        actions=[
+            {
+                "name": "publish_pr",
+                "params": {
+                    "domain": {"type": "string"},
+                },
+            }
+        ],
+    )
+
+    fake = SimpleNamespace(
+        execute=AsyncMock(return_value="Published")
+    )
+    coordinator = SkillExecutor(executors={"content-factory": fake})
+
+    result = await coordinator.execute(
+        skill,
+        "Publish the approved article",
+        "UHUMAN",
+        param_overrides={
+            "action": "publish_pr",
+            "domain": "example.com",
+            "job_id": "job-123",
+            "confirmed": True,
+        },
+    )
+
+    assert not result.success
+    assert result.error == "invalid_action_parameters"
+    fake.execute.assert_not_awaited()
+
+@pytest.mark.asyncio
+async def test_f04_content_factory_thread_follow_up_preserves_job_id():
+    skill = Skill(
+        name="content-factory",
+        description="Test content factory thread follow-up",
+        content="",
+        path=Path("."),
+        actions=[
+            {
+                "name": "publish_pr",
+                "params": {
+                    "domain": {"type": "string"},
+                    "job_id": {"type": "string"},
+                },
+            }
+        ],
+    )
+
+    fake = SimpleNamespace(
+        execute=AsyncMock(return_value="Published")
+    )
+    coordinator = SkillExecutor(executors={"content-factory": fake})
+
+    result = await coordinator.execute(
+        skill,
+        "Publish it as a PR",
+        "UHUMAN",
+        param_overrides={
+            "action": "publish_pr",
+            "domain": "example.com",
+            "job_id": "job-123",
+        },
+    )
+
+    assert result.success
+    delivered = fake.execute.call_args.args[0]
+    assert delivered.params["job_id"] == "job-123"
+    fake.execute.assert_awaited_once()
+
+@pytest.mark.asyncio
+async def test_f04_rejects_untrusted_confirmation_flag():
+    skill = Skill(
+        name="content-factory",
+        description="Content Factory",
+        content="",
+        path=Path("."),
+        actions=[
+            {
+                "name": "write",
+                "params": {
+                    "domain": {"type": "string"},
+                    "topic": {"type": "string"},
+                },
+            }
+        ],
+    )
+
+    fake = SimpleNamespace(
+        execute=AsyncMock(return_value="Article generated")
+    )
+    coordinator = SkillExecutor(
+        executors={"content-factory": fake}
+    )
+
+    result = await coordinator.execute(
+        skill,
+        "Write an article",
+        "UHUMAN",
+        param_overrides={
+            "action": "write",
+            "domain": "example.com",
+            "topic": "AI",
+            "confirmed": True,
+        },
+    )
+
+    assert result.success is False
+    assert result.error == "invalid_action_parameters"
+    fake.execute.assert_not_awaited()
+
+@pytest.mark.parametrize(
+    ("requester_id", "channel_id", "thread_ts"),
+    [
+        ("UOTHER", "C123", "111.222"),
+        ("UHUMAN", "COTHER", "111.222"),
+        ("UHUMAN", "C123", "999.999"),
+    ],
+)
+def test_f04_callback_context_rejects_identity_mismatch(
+    requester_id, channel_id, thread_ts
+):
+    callback = ContentFactoryCallbackContext(
+        requester_id=requester_id,
+        channel_id=channel_id,
+        thread_ts=thread_ts,
+        confirmed=True,
+    )
+
+    with pytest.raises(ValueError, match="Callback .* mismatch"):
+        SkillRequest(
+            skill=Skill(
+                name="content-factory",
+                description="Test",
+                content="",
+                path=Path("."),
+            ),
+            text="Write an article",
+            user_id="UHUMAN",
+            channel_id="C123",
+            thread_ts="111.222",
+            callback_context=callback,
+        )
+
+@pytest.mark.asyncio
+async def test_f04_executor_forwards_authorized_callback_context():
+    skill = Skill(
+        name="content-factory",
+        description="Content Factory",
+        content="",
+        path=Path("."),
+        actions=[
+            {
+                "name": "write",
+                "params": {
+                    "domain": {"type": "string"},
+                },
+            }
+        ],
+    )
+
+    fake = SimpleNamespace(
+        execute=AsyncMock(return_value="Continued")
+    )
+    coordinator = SkillExecutor(
+        executors={"content-factory": fake}
+    )
+
+    callback = ContentFactoryCallbackContext(
+        requester_id="UHUMAN",
+        channel_id="C123",
+        thread_ts="111.222",
+        confirmed=True,
+    )
+
+    result = await coordinator.execute(
+        skill,
+        "Write an article",
+        "UHUMAN",
+        channel_id="C123",
+        thread_ts="111.222",
+        param_overrides={
+            "action": "write",
+            "domain": "example.com",
+        },
+        callback_context=callback,
+    )
+
+    assert result.success
+    delivered = fake.execute.call_args.args[0]
+    assert delivered.callback_context is callback
+    assert delivered.params == {
+        "action": "write",
+        "domain": "example.com",
+    }
+
+@pytest.mark.asyncio
+async def test_f04_content_factory_consumes_separate_callback_context(monkeypatch):
+    executor = ContentFactoryExecutor()
+    captured = {}
+
+    async def fake_execute_content_factory(
+        skill, text, params, user_id, channel_id, thread_ts,
+        thread_history, *, request_context=None
+    ):
+        captured.update(params)
+        return "Continued"
+
+    monkeypatch.setattr(
+        executor,
+        "_execute_content_factory",
+        fake_execute_content_factory,
+    )
+
+    callback = ContentFactoryCallbackContext(
+        requester_id="UHUMAN",
+        channel_id="C123",
+        thread_ts="111.222",
+        confirmed=True,
+    )
+
+    request_obj = SkillRequest(
+        skill=Skill(
+            name="content-factory",
+            description="Test",
+            content="",
+            path=Path("."),
+        ),
+        text="Write an article",
+        user_id="UHUMAN",
+        channel_id="C123",
+        thread_ts="111.222",
+        params={
+            "action": "write",
+            "domain": "example.com",
+        },
+        callback_context=callback,
+    )
+
+    result = await executor.execute(request_obj)
+
+    assert result == "Continued"
+    assert captured["action"] == "write"
+    assert captured["domain"] == "example.com"
+    assert captured["confirmed"] is True
+
+    # The request's original action parameters remain unchanged.
+    assert "confirmed" not in request_obj.params

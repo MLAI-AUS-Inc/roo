@@ -19,6 +19,7 @@ unavailable response subject to its response-suppression policy. The fast
 path and delegation parsing stay in front of this router permanently.
 """
 from __future__ import annotations
+from .skills.action_validation import validate_action_params
 
 import json
 from dataclasses import dataclass, field
@@ -350,22 +351,7 @@ def _validate_tool_call(
             f"['{RESPOND_IN_CHAT}', '{ASK_CLARIFICATION}']"
         )
 
-    action = arguments.get("action")
-    action_names = skill.action_names()
-    if action_names:
-        if action not in action_names:
-            raise ValueError(
-                f"invalid action {action!r} for {skill.name}; valid: {action_names}"
-            )
-    else:
-        action = None
-
-    declared = set(_action_param_properties(skill))
-    params = {
-        key: value
-        for key, value in arguments.items()
-        if key != "action" and key in declared and value not in (None, "", [])
-    }
+    action, params = validate_action_params(skill, arguments)
     return RouteDecision(skill=skill.name, action=action, params=params)
 
 

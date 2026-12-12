@@ -10,10 +10,6 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str((Path(__file__).resolve().parents[2] / "roo-standalone")))
 sys.modules.setdefault("frontmatter", SimpleNamespace(load=lambda *args, **kwargs: None))
-fake_executor_module = types.ModuleType("roo.skills.executor")
-fake_executor_module.SkillExecutor = type("SkillExecutor", (), {})
-fake_executor_module.SkillResult = type("SkillResult", (), {})
-sys.modules.setdefault("roo.skills.executor", fake_executor_module)
 
 from roo.agent import RooAgent
 from roo.router import RouteDecision
@@ -343,7 +339,6 @@ def test_v2_on_content_factory_thread_post_fill(monkeypatch):
     assert captured["param_overrides"] == {
         "action": "publish_pr",
         "domain": "birdpsychology.com.au",
-        "job_id": "job-42",
     }
 
 

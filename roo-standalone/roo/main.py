@@ -43,10 +43,13 @@ from .content_factory_progress import (
 from .content_factory_identity import (
     CONTENT_FACTORY_STALE_ACTION_TEXT,
     ContentFactoryIdentityResolutionError,
+    ResolvedContentFactoryIdentity,
     build_content_factory_identity_payload as _content_factory_identity_payload,
     clean_slack_user_id as _clean_slack_user_id,
     is_delegated_content_factory_request as _is_delegated_content_factory_request,
     resolve_content_factory_action_identity,
+    resolve_content_factory_callback_location,
+    verify_content_factory_publish_job,
 )
 from .points_request_approval import (
     APPROVAL_REACTION_NAMES,
@@ -1784,6 +1787,7 @@ class _ContentFactoryActionContext:
     reply_thread_ts: Optional[str]
     requested_by_slack_user_id: str
     effective_slack_user_id: str
+    identity: ResolvedContentFactoryIdentity
 
 
 def _content_factory_thread_context(
@@ -1799,6 +1803,22 @@ def _content_factory_thread_context(
     return thread_context if isinstance(thread_context, dict) else None
 
 
+def _content_factory_declared_action_params() -> set[str]:
+    """Return Content Factory parameters declared by its loaded action schema."""
+    agent = get_agent()
+    skill = next(
+        (item for item in getattr(agent, "skills", []) if item.name == "content-factory"),
+        None,
+    )
+    if skill is None or not skill.action_names():
+        raise ValueError("Content Factory action schema is unavailable")
+    return {
+        name
+        for action in skill.actions
+        for name in (action.get("params") or {})
+    }
+
+
 def _resolve_content_factory_action_context(
     *,
     payload: dict[str, Any],
@@ -1806,6 +1826,7 @@ def _resolve_content_factory_action_context(
     acting_slack_user_id: Optional[str],
     denial_text: str,
     stale_action_text: str = CONTENT_FACTORY_STALE_ACTION_TEXT,
+    require_source_message_context: bool = False,
 ) -> tuple[Optional[_ContentFactoryActionContext], Optional[JSONResponse]]:
     message = payload.get("message", {})
     msg_channel = payload.get("channel", {}).get("id")
@@ -1817,6 +1838,17 @@ def _resolve_content_factory_action_context(
         or message.get("thread_ts")
         or msg_ts
     )
+    if require_source_message_context:
+        try:
+            reply_channel, reply_thread_ts = resolve_content_factory_callback_location(
+                value_data=resolved_value_data,
+                channel_id=msg_channel,
+                thread_ts=message.get("thread_ts") or msg_ts,
+            )
+        except ContentFactoryIdentityResolutionError as exc:
+            return None, _content_factory_action_denied_response(str(exc))
+        if not acting_slack_user_id:
+            return None, _content_factory_action_denied_response(stale_action_text)
     thread_context = _content_factory_thread_context(
         reply_channel or msg_channel,
         reply_thread_ts,
@@ -1831,6 +1863,9 @@ def _resolve_content_factory_action_context(
         return None, _content_factory_action_denied_response(
             str(exc) or stale_action_text
         )
+
+    if require_source_message_context and identity.is_delegated and identity.source != "thread_context":
+        return None, _content_factory_action_denied_response(stale_action_text)
 
     owner_error = _enforce_content_factory_action_owner(
         acting_slack_user_id=acting_slack_user_id,
@@ -1848,6 +1883,7 @@ def _resolve_content_factory_action_context(
             reply_thread_ts=reply_thread_ts,
             requested_by_slack_user_id=identity.requested_by_slack_user_id,
             effective_slack_user_id=identity.effective_slack_user_id,
+            identity=identity,
         ),
         None,
     )
@@ -3216,7 +3252,7 @@ async def slack_events(
 ):
     """
     Slack Events API webhook.
-    
+
     Handles:
     - url_verification challenges
     - app_mention events
@@ -3227,7 +3263,7 @@ async def slack_events(
         payload = await request.json()
     except json.JSONDecodeError:
         raise HTTPException(status_code=400, detail="Invalid JSON")
-    
+
     # Handle URL verification challenge
     if payload.get("type") == "url_verification":
         print("✅ Slack URL verification challenge")
@@ -3263,7 +3299,7 @@ async def slack_events(
             return _slack_event_response(request, work_pending=True)
         print("↩️ Ignoring completed duplicate signed Slack event request")
         return JSONResponse(status_code=200, content={})
-    
+
     # Handle events
     event = payload.get("event", {}) or {}
     event_type = event.get("type")
@@ -3329,7 +3365,7 @@ async def slack_events(
             print(f"🔒 Admin Roo ignored unsupported Slack event type: {event_type}")
             await _complete_slack_event_receipt(request)
             return JSONResponse(status_code=200, content={})
-    
+
     print(f"📨 Received Slack event: {event_type}")
 
     # Quests disabled for now
@@ -3339,7 +3375,7 @@ async def slack_events(
     #     asyncio.create_task(handle_quests(event))
     # except Exception as e:
     #     print(f"⚠️ Quest processing failed: {e}")
-    
+
     if event_type == "app_mention":
         routed_event = _with_slack_delivery_context(event, payload)
         _start_slack_event_task(
@@ -3419,7 +3455,7 @@ async def slack_events(
             else:
                 await _complete_slack_event_receipt(request)
             return JSONResponse(status_code=200, content={})
-    
+
     # Only the reward handler receives these verified bot-authored replies.
     # All other bot traffic retains the normal filtering and addressing gates.
     if _is_chat_link_love_candidate(event, settings):
@@ -3492,7 +3528,7 @@ async def slack_events(
                         )
                     )
                 return _slack_event_response(request, work_pending=True)
-        
+
         is_dm = event.get("channel_type") == "im"
         if is_dm:
             event_files = event.get("files") if isinstance(event.get("files"), list) else []
@@ -3668,7 +3704,11 @@ async def _invoice_ack(event: dict, text: str):
         pass
 
 
-async def _handle_mention(event: dict):
+async def _handle_mention(
+    event: dict,
+    *,
+    callback_context=None,
+):
     """Bind trusted Slack envelope identity to one routed task."""
     context = BackendActorContext(
         slack_team_id=str(event.get("_slack_team_id") or ""),
@@ -3685,10 +3725,17 @@ async def _handle_mention(event: dict):
         ),
     )
     with use_backend_actor_context(context):
-        return await _handle_mention_with_context(event)
+        return await _handle_mention_with_context(
+            event,
+            callback_context=callback_context,
+        )
 
 
-async def _handle_mention_with_context(event: dict):
+async def _handle_mention_with_context(
+    event: dict,
+    *,
+    callback_context=None,
+):
     """Handle one Slack message that has passed the addressing gate."""
     retry_bridge_award = False
     thread_award_outcome = None
@@ -3699,7 +3746,7 @@ async def _handle_mention_with_context(event: dict):
         thread_ts = event.get("thread_ts") or event.get("ts")
         param_overrides = event.get("param_overrides")
         event_files = event.get("files") if isinstance(event.get("files"), list) else None
-        
+
         print(
             "\n🦘 ROO MENTION: "
             f"destination_type={slack_destination_type(channel_id)}"
@@ -3713,7 +3760,7 @@ async def _handle_mention_with_context(event: dict):
             and await _maybe_handle_manual_jobs_trigger(event)
         ):
             return
-        
+
         agent = get_agent()
         result = await agent.handle_mention(
             text=text,
@@ -3727,9 +3774,8 @@ async def _handle_mention_with_context(event: dict):
             contextual_candidate_reason=event.get("contextual_candidate_reason"),
             contextual_session_workflow=event.get("contextual_session_workflow"),
             contextual_session_state=event.get("contextual_session_state"),
-            contextual_session_reference_id=event.get(
-                "contextual_session_reference_id"
-            ),
+            contextual_session_reference_id=event.get("contextual_session_reference_id"),
+            callback_context=callback_context,
             slack_team_id=get_backend_actor_context().slack_team_id,
             event_id=get_backend_actor_context().event_id,
             verified_bridge_context=event.get("_verified_bridge_context"),
@@ -3787,7 +3833,7 @@ async def _handle_mention_with_context(event: dict):
             "post_response": response,
             "thread_ts": thread_ts,
         }
-        
+
     except Exception as e:
         print(f"❌ Error handling mention error_type={e.__class__.__name__}")
         from .points_awards import ChatAwardRetryableError
@@ -3816,7 +3862,7 @@ async def _handle_mention_with_context(event: dict):
                 except Exception:
                     pass  # The original command remains retryable either way.
             raise
-        
+
         try:
             post_message(
                 channel=event.get("channel"),
@@ -3837,16 +3883,16 @@ async def _resume_intent(user_id: str, intent: dict):
         text = intent.get("text")
         channel_id = intent.get("channel")
         thread_ts = intent.get("ts")
-        
+
         print(
             "🔄 Resuming intent "
             f"destination_type={slack_destination_type(channel_id)} "
             f"text={redact_log_text(text, max_length=50)}"
         )
-        
+
         if channel_id:
             post_message(channel_id, "✅ You're connected! Resuming your request...", thread_ts)
-        
+
         agent = get_agent()
         result = await agent.handle_mention(
             text=text,
@@ -3854,7 +3900,7 @@ async def _resume_intent(user_id: str, intent: dict):
             channel_id=channel_id,
             thread_ts=thread_ts
         )
-        
+
         if result.get("message") and not result.get("suppress_post"):
             post_kwargs = {
                 "channel": channel_id,
@@ -4142,9 +4188,9 @@ async def slack_commands(
                 "read-only pilot."
             ),
         }
-    
+
     print(f"📨 Slash command: {command} {text} from {user_id}")
-    
+
     if command == "/roo" and "connect type" in text:  # Handle other connects?
         pass
 
@@ -4152,23 +4198,23 @@ async def slack_commands(
     if "connect github" in text.lower():
         settings = get_settings()
         from .clients.mlai_backend import MLAIBackendClient
-        
+
         try:
             client = MLAIBackendClient(
                 base_url=settings.MLAI_BACKEND_URL,
                 api_key=settings.ROO_API_KEY or settings.MLAI_API_KEY
             )
-            
+
             # Get Auth URL
             auth_response = await client.get_github_auth_url(user_id)
             auth_url = auth_response.get("auth_url")
-            
+
             if not auth_url:
                 return {
                     "response_type": "ephemeral",
                     "text": "Sorry mate, I couldn't get the authorization URL. Please try again later."
                 }
-                
+
             return {
                 "response_type": "ephemeral",
                 "blocks": [
@@ -4197,14 +4243,14 @@ async def slack_commands(
                     }
                 ]
             }
-            
+
         except Exception as e:
             print(f"Failed to handle connect github command: {e}")
             return {
                 "response_type": "ephemeral",
                 "text": "Sorry mate, ran into a snag getting the connection link."
             }
-    
+
     return {
         "response_type": "ephemeral",
         "text": f"Command '{command} {text}' received! (Not yet implemented)"
@@ -6912,14 +6958,49 @@ async def slack_actions(
     payload_json = form.get("payload")
     if not payload_json:
         return JSONResponse(status_code=400, content={"error": "Missing payload"})
-        
+
     try:
         payload = json.loads(payload_json)
     except (json.JSONDecodeError, TypeError):
         return JSONResponse(status_code=400, content={"error": "Invalid JSON"})
     if not isinstance(payload, dict):
         return JSONResponse(status_code=400, content={"error": "Invalid payload"})
+
+    actions = payload.get("actions")
+    first_action = actions[0] if isinstance(actions, list) and actions else {}
+    if isinstance(first_action, dict) and first_action.get("action_id") == "publish_content_pr":
+        if _is_duplicate_slack_request(request):
+            return JSONResponse(status_code=200, content={})
+        asyncio.create_task(_run_publish_content_pr_action(request, payload))
+        return JSONResponse(status_code=200, content={})
+
     return await _handle_slack_action_payload(request, payload)
+
+
+async def _run_publish_content_pr_action(request: Request, payload: dict) -> None:
+    """Process signed publish clicks after the HTTP acknowledgement is sent."""
+    try:
+        response = await _handle_slack_action_payload(request, payload)
+        if not isinstance(response, JSONResponse):
+            return
+        try:
+            content = json.loads(response.body)
+        except (json.JSONDecodeError, TypeError):
+            return
+        if content.get("response_type") != "ephemeral" or not content.get("text"):
+            return
+        channel_id = (payload.get("channel") or {}).get("id")
+        user_id = (payload.get("user") or {}).get("id")
+        if channel_id and user_id:
+            await asyncio.to_thread(
+                post_ephemeral,
+                channel=channel_id,
+                user=user_id,
+                text=content["text"],
+            )
+    except Exception as exc:
+        # Background failures must not leak payloads, credentials, or exception text.
+        print(f"⚠️ Background Content Factory publish action failed ({exc.__class__.__name__})")
 
 
 async def _handle_slack_action_payload(request: Request, payload: dict):
@@ -7255,7 +7336,7 @@ async def _handle_slack_action_payload(request: Request, payload: dict):
     actions = payload.get("actions", [])
     if not actions:
         return JSONResponse(status_code=200, content={})
-        
+
     action_id = actions[0].get("action_id")
     from .points_claims import ACTION_ID_PATTERN, handle_action as handle_points_claim_action
 
@@ -7268,7 +7349,7 @@ async def _handle_slack_action_payload(request: Request, payload: dict):
     # Interactive messages structure is slightly different for TS
     message = payload.get("message", {})
     thread_ts = message.get("thread_ts") or message.get("ts")
-    
+
     if action_id == "confirm_article_price":
         return await _handle_article_price_confirmation(payload, user_id)
 
@@ -7643,7 +7724,7 @@ async def _handle_slack_action_payload(request: Request, payload: dict):
 
         asyncio.create_task(process_linear_meeting_action_batch())
         return JSONResponse(status_code=200, content={})
-    
+
     if action_id == "resume_scan":
         value = actions[0].get("value", "")
         try:
@@ -7680,12 +7761,12 @@ async def _handle_slack_action_payload(request: Request, payload: dict):
         value = actions[0].get("value", "")
         try:
             value_data = json.loads(value) if value else {}
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, TypeError):
+            value_data = {}
+        if not isinstance(value_data, dict):
             value_data = {}
 
         original_text = value_data.get("text")
-        original_channel_id = value_data.get("channel_id") or channel_id
-        original_thread_ts = value_data.get("thread_ts") or thread_ts
         param_overrides = value_data.get("params") or {}
         if not isinstance(param_overrides, dict):
             param_overrides = {}
@@ -7704,20 +7785,45 @@ async def _handle_slack_action_payload(request: Request, payload: dict):
             value_data=value_data,
             acting_slack_user_id=user_id,
             denial_text="⚠️ Only the user who requested this article can continue it.",
+            require_source_message_context=True,
         )
         if action_error is not None:
             return action_error
 
-        resumed_params = {**param_overrides, "confirmed": True}
+        from .skills.contracts import ContentFactoryCallbackContext
+
+        try:
+            declared_params = _content_factory_declared_action_params()
+        except Exception:
+            return _content_factory_action_denied_response(CONTENT_FACTORY_STALE_ACTION_TEXT)
+
+        # Only declared action arguments re-enter model routing. Runtime state
+        # from the button is carried in the trusted callback context below.
+        resumed_params = {
+            key: value
+            for key, value in param_overrides.items()
+            if key in declared_params
+        }
+        client_request_id = str(param_overrides.get("client_request_id") or "").strip() or None
+
+        callback_context = ContentFactoryCallbackContext(
+            requester_id=user_id,
+            channel_id=action_context.reply_channel,
+            thread_ts=action_context.reply_thread_ts,
+            confirmed=True,
+            effective_slack_user_id=action_context.effective_slack_user_id,
+            client_request_id=client_request_id,
+        )
 
         asyncio.create_task(_handle_mention(
             {
                 "user": user_id,
                 "text": original_text,
-                "channel": original_channel_id or action_context.reply_channel,
-                "thread_ts": original_thread_ts or action_context.reply_thread_ts,
+                "channel": action_context.reply_channel,
+                "thread_ts": action_context.reply_thread_ts,
                 "param_overrides": resumed_params,
-            }
+            },
+            callback_context=callback_context,
         ))
         return JSONResponse(status_code=200, content={})
 
@@ -7725,19 +7831,19 @@ async def _handle_slack_action_payload(request: Request, payload: dict):
         value = actions[0].get("value", "")
         try:
             value_data = json.loads(value) if value else {}
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, TypeError):
+            value_data = {}
+        if not isinstance(value_data, dict):
             value_data = {}
 
         job_id = str(value_data.get("job_id") or "").strip()
         domain = value_data.get("domain")
-        value_channel_id = value_data.get("channel_id")
-        value_thread_ts = value_data.get("thread_ts")
-
         action_context, action_error = _resolve_content_factory_action_context(
             payload=payload,
             value_data=value_data,
             acting_slack_user_id=user_id,
             denial_text="⚠️ Only the user who requested this article can publish it as a PR.",
+            require_source_message_context=True,
         )
         if action_error is not None:
             return action_error
@@ -7750,13 +7856,70 @@ async def _handle_slack_action_payload(request: Request, payload: dict):
         reply_thread_ts = action_context.reply_thread_ts
 
         if not job_id:
-            if reply_channel:
-                post_message(
-                    channel=reply_channel,
-                    thread_ts=reply_thread_ts,
-                    text="⚠️ I couldn't determine which completed article bundle to publish from this button. Please use the original content-ready thread."
-                )
-            return JSONResponse(status_code=200, content={})
+            return _content_factory_action_denied_response(CONTENT_FACTORY_STALE_ACTION_TEXT)
+
+        # The button job is a claim, never evidence of workflow ownership.
+        # Do not use cached active_job_id: it may identify a child publish run.
+        try:
+            from .clients.mlai_backend import MLAIBackendClient
+
+            settings = get_settings()
+            client = MLAIBackendClient(
+                base_url=settings.MLAI_BACKEND_URL,
+                api_key=settings.ROO_API_KEY or settings.MLAI_API_KEY,
+            )
+            resolution = await verify_content_factory_publish_job(
+                client,
+                identity=action_context.identity,
+                job_id=job_id,
+                channel_id=reply_channel,
+                thread_ts=reply_thread_ts,
+                domain=domain,
+            )
+        except ContentFactoryIdentityResolutionError as exc:
+            return _content_factory_action_denied_response(str(exc))
+        except Exception:
+            return _content_factory_action_denied_response(
+                "I couldn't verify this article's original workflow. Nothing was published. Try again later."
+            )
+        if resolution["resolution"] == "in_progress":
+            return _content_factory_action_denied_response(
+                "This article already has a publishing run in progress. Check the original article thread for updates."
+            )
+        domain = normalize_content_factory_domain(resolution["domain"])
+
+        publish_fingerprint = hashlib.sha256(
+            json.dumps(
+                [
+                    "content_factory_publish_pr",
+                    requested_by_slack_user_id,
+                    reply_channel,
+                    reply_thread_ts,
+                    job_id,
+                ],
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+        try:
+            receipt_store = get_slack_receipt_store(
+                str(settings.SLACK_RECEIPTS_DB_PATH)
+            )
+            receipt_claimed = receipt_store.claim(
+                publish_fingerprint,
+                ttl_seconds=max(
+                    600,
+                    int(getattr(settings, "SLACK_RECEIPT_TTL_SECONDS", 600) or 600),
+                ),
+            )
+        except Exception as exc:
+            print(f"⚠️ Could not reserve Content Factory publish action ({exc.__class__.__name__})")
+            return _content_factory_action_denied_response(
+                "I couldn't safely reserve this publishing action. Nothing was published. Try again later."
+            )
+        if not receipt_claimed:
+            return _content_factory_action_denied_response(
+                "This publish action is already being processed. Check the original article thread for updates."
+            )
 
         _remember_content_thread_context(
             reply_channel,
@@ -7799,31 +7962,28 @@ async def _handle_slack_action_payload(request: Request, payload: dict):
         except Exception as e:
             print(f"⚠️ Failed to update publish-content-pr message: {e}")
 
+        from .skills.contracts import ContentFactoryCallbackContext
+
+        callback_context = ContentFactoryCallbackContext(
+            requester_id=user_id,
+            channel_id=reply_channel,
+            thread_ts=reply_thread_ts,
+            job_id=job_id,
+            effective_slack_user_id=effective_slack_user_id,
+        )
+
         asyncio.create_task(_handle_mention(
             {
                 "user": user_id,
                 "text": "publish this article as a PR",
                 "channel": reply_channel,
                 "thread_ts": reply_thread_ts,
-                "param_overrides": (
-                    {
-                        "action": "publish_pr",
-                        "job_id": job_id,
-                        "domain": domain,
-                        "requested_by_slack_user_id": requested_by_slack_user_id or user_id,
-                        "effective_slack_user_id": effective_slack_user_id or user_id,
-                    }
-                    if _is_delegated_content_factory_request(
-                        requested_by_slack_user_id,
-                        effective_slack_user_id,
-                    )
-                    else {
-                        "action": "publish_pr",
-                        "job_id": job_id,
-                        "domain": domain,
-                    }
-                ),
-            }
+                "param_overrides": {
+                    "action": "publish_pr",
+                    "domain": domain,
+                },
+            },
+            callback_context=callback_context,
         ))
         return JSONResponse(status_code=200, content={})
 

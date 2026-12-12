@@ -22,6 +22,7 @@ from .admin_dispatch import AdminDispatchClient, AdminDispatchUnavailable
 from .backend_identity import BackendIdentityError, get_backend_actor_context
 from .clients.mlai_backend import MLAIBackendClient, MLAIBackendUnavailableError
 from .config import get_settings
+from .content_factory_identity import resolve_content_factory_identity_context
 from .content_intent import (
     extract_content_factory_delegation,
     extract_domain,
@@ -414,17 +415,15 @@ class RooAgent:
                     **self._v2_param_overrides(v2_decision, thread_context),
                     **effective_param_overrides,
                 }
-            if skill.name == "content-factory":
-                effective_param_overrides = {
-                    **effective_param_overrides,
-                }
-                if is_delegated_content_factory_request:
-                    effective_param_overrides = {
-                        "requested_by_slack_user_id": requested_by_slack_user_id,
-                        "effective_slack_user_id": effective_slack_user_id,
-                        **effective_param_overrides,
-                    }
             execution_kwargs = dict(kwargs)
+            execution_kwargs.pop("callback_context", None)
+            execution_kwargs.pop("content_factory_identity", None)
+            if skill.name == "content-factory" and is_delegated_content_factory_request:
+                execution_kwargs["content_factory_identity"] = resolve_content_factory_identity_context(
+                    requester_slack_user_id=user_id,
+                    requested_by_slack_user_id=requested_by_slack_user_id,
+                    effective_slack_user_id=effective_slack_user_id,
+                )
             execution_thread_history = thread_history
             if skill.name in {"mlai-data-query", "linear-channel-issues"}:
                 # Only the Linear channel reader needs paginated history to
@@ -470,6 +469,11 @@ class RooAgent:
                 thread_history=execution_thread_history,
                 param_overrides=effective_param_overrides or None,
                 request_context=request_context,
+                callback_context=(
+                    kwargs.get("callback_context")
+                    if skill.name == "content-factory"
+                    else None
+                ),
                 **execution_kwargs
             )
             return {
@@ -942,8 +946,8 @@ class RooAgent:
         ):
             if thread_context.get("domain") and not params.get("domain"):
                 params["domain"] = thread_context["domain"]
-            if decision.action == "publish_pr" and thread_context.get("active_job_id"):
-                params.setdefault("job_id", thread_context["active_job_id"])
+            # Resolve the source bundle in the backend. active_job_id can be a
+            # child publishing run and is not an authoritative source job.
         return params
 
 

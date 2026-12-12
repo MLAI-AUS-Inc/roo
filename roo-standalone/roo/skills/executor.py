@@ -7,6 +7,8 @@ from .registry import EXECUTORS
 from ..points_awards import ChatAwardRetryableError
 from ..request_context import RequestContext, validate_identity
 from ..backend_identity import get_backend_actor_context
+from .action_validation import validate_action_params
+from .contracts import ContentFactoryCallbackContext
 
 class SkillExecutor:
     def __init__(self, executors=None):
@@ -37,6 +39,7 @@ class SkillExecutor:
         thread_history: Optional[List[dict]] = None,
         param_overrides: Optional[dict] = None,
         request_context: Optional[RequestContext] = None,
+        callback_context: Optional[ContentFactoryCallbackContext] = None,
         **kwargs
     ) -> SkillResult:
         """
@@ -64,6 +67,29 @@ class SkillExecutor:
             # LLM parameter-extraction call was removed in Phase 4 of the
             # routing redesign — executors parse remaining details from the text.
             params = dict(param_overrides or {})
+            if callable(getattr(skill, "action_names", None)) and skill.action_names():
+                try:
+                    action, validated_params = validate_action_params(
+                        skill,
+                        params,
+                        strict=True,
+                    )
+                    params = {"action": action, **validated_params}
+                except ValueError:
+                    if skill.name == "studio-invoices":
+                        from ..invoice_commands import HELP
+
+                        return SkillResult(
+                            success=False,
+                            message=HELP,
+                            error="invalid_action_parameters",
+                        )
+
+                    return SkillResult(
+                        success=False,
+                        message="The requested action has invalid parameters.",
+                        error="invalid_action_parameters",
+                    )
             if skill.name == "studio-client-balance":
                 params = {key: value for key, value in params.items()
                           if key in {"action", "month", "months", "client"}}
@@ -83,6 +109,7 @@ class SkillExecutor:
                 channel_id=channel_id, thread_ts=thread_ts,
                 thread_history=thread_history, metadata=kwargs,
                 request_context=request_context,
+                callback_context=callback_context,
             ))
             
             # Skill executors can return a dict with "message" + "blocks" for rich responses
