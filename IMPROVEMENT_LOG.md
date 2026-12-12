@@ -558,3 +558,27 @@ are labelled as such.
   Chat award suites passed with synthetic accounts.
 - Reloaded bind-mounted NGINX configuration when the route files change so the
   private command and public isolation checks see the exact deployed proxy.
+
+- 2026-12-09. Ported the isolated Hermes task worker from the October draft
+  onto main as a separate, disabled process (`roo.proactive`, `roo.hermes`,
+  `roo-standalone/hermes`, Compose files under `infra`). Slack admission, the
+  operator browser sidecar and the October planning notes were left out; Public
+  and Admin Roo are untouched. Moved the pin to Hermes 1.0.0 and rewrote the
+  start-up shim for its redesigned ACP entry point; the runner now selects the
+  workspace-only edit mode. A new lab (`hermes/lab/lab.sh`) built the images
+  and ran one scripted task end to end, which found and fixed two broker image
+  faults (unsearchable `/opt/roo`, nginx temp paths on a read-only root).
+  Checks: 121 offline worker tests; lab 16 of 16 from a clean start. The XFS
+  quota and nftables host checks were stubbed in the lab and remain unproven.
+- 2026-12-09. Ran the Hermes worker against the backend's own code on a
+  throwaway database (owner-approved; `hermes/lab/real/run.sh`). The contract
+  held unchanged: one job to a stored file, lease recovery after a killed
+  controller, revocation mid-task and credential separation. It found one
+  fault: when the backend refused a model call for an exhausted budget, Hermes
+  1.0.0 still answered `end_turn`, so the task was recorded as completed with
+  the provider error as its result. The start-up shim now attaches Hermes' own
+  verdict on the turn and the runner completes a task only on an explicit
+  "completed". The stand-in lab gained a second task whose model calls are
+  refused, and now answers 403 on the model route like the backend. Checks:
+  127 offline worker tests; stand-in lab 17 of 17; real-backend lab 27 of 27,
+  three runs from a clean start.
