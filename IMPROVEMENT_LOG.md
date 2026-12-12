@@ -11,10 +11,13 @@ are labelled as such.
   "@Roo" uses the booking fast path, and `mlai-points:book_coworking` joins the
   implicit allowlist; untagged requests naming another member stay blocked. A
   dateless self-booking from `COWORKING_CLOSING_HOUR` (17:00 local) books the
-  next day; explicit dates and admin check-ins are unchanged. Chat-completions
+  next day; explicit dates and admin check-ins are unchanged. An untagged
+  thread reply ("me too") with no date from the message or router asks which
+  day instead of using that default. Chat-completions
   calls no longer send `reasoning_effort` to gpt-4 models. Validation: offline
   Windows run with synthetic credentials matched origin/main's failure set (464
-  environment failures) with 34 added passing tests; 16 hermetic end-to-end
+  environment failures) with 34 added passing tests, plus 8 for the
+  thread-reply date guard; 16 hermetic end-to-end
   scenarios pass (13 fail on main); developer Slack checks on an earlier
   revision routed tagged and untagged free-text bookings with `gpt-4.1-mini`.
   Unverified live: "me too" thread replies, router dates after closing and

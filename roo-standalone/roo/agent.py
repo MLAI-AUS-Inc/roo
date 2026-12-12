@@ -252,6 +252,10 @@ class RooAgent:
             and not self._is_implicit_action_allowed("mlai-points", fast_action)
         ):
             return self._implicit_action_blocked("mlai-points", fast_action)
+        if fast_action == "book_coworking" and self._implicit_reply_booking_needs_date(
+            implicit_addressing, clean_text, {}, thread_ts, kwargs.get("current_message_ts"),
+        ):
+            return self._ask_booking_date()
         fast_result = await self._try_fast_path(clean_text, user_id, channel_id, thread_ts,
                                                 request_context=request_context)
         if fast_result:
@@ -384,6 +388,11 @@ class RooAgent:
                 or not self._is_implicit_action_allowed(skill.name, v2_decision.action)
             ):
                 return self._implicit_action_blocked(skill.name, v2_decision.action)
+            if v2_decision.action == "book_coworking" and self._implicit_reply_booking_needs_date(
+                implicit_addressing, clean_text, v2_decision.params,
+                thread_ts, kwargs.get("current_message_ts"),
+            ):
+                return self._ask_booking_date()
             if skill.name == "admin-brain" and self._surface == "public":
                 self._remember_selected_skill(
                     skill.name,
@@ -820,6 +829,34 @@ class RooAgent:
                 "action": action,
             },
             "suppress_post": True,
+        }
+
+    def _implicit_reply_booking_needs_date(
+        self, implicit: bool, text: str, params: Optional[dict],
+        thread_ts: Optional[str], message_ts: Optional[str],
+    ) -> bool:
+        """An untagged thread reply ("me too") may be about another day: never guess it."""
+        if not (implicit and thread_ts and message_ts and thread_ts != message_ts):
+            return False
+        if (params or {}).get("date"):
+            return False
+        from .coworking_dates import CoworkingDateError, resolve_coworking_date
+        from .utils import get_current_date
+        try:
+            return resolve_coworking_date(
+                None, text, today=get_current_date(), default_to_today=False,
+            ) is None
+        except CoworkingDateError:
+            return False  # the executor already asks about unclear dates
+
+    def _ask_booking_date(self) -> Dict[str, Any]:
+        return {
+            "message": (
+                "Which day should I book you in for? "
+                "Reply with the day, e.g. `book me in for Thursday`."
+            ),
+            "skill_used": "mlai-points",
+            "data": {"action": "book_coworking", "date_required": True},
         }
 
     def _extract_domain(self, text: str) -> Optional[str]:

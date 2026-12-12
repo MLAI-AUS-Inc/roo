@@ -650,6 +650,100 @@ async def test_untagged_booking_cannot_check_in_other_members(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "text, params, message_ts, executes",
+    [
+        # "me too" in a thread about another day must not fall back to the closing-hour default.
+        ("me too", {}, "2.0", False),
+        ("same please", {}, "2.0", False),
+        ("me too", {"date": "2026-12-17"}, "2.0", True),
+        ("me too for thursday", {}, "2.0", True),
+        ("can I come in?", {}, "1.0", True),  # top-level keeps the default
+    ],
+)
+async def test_untagged_thread_reply_booking_asks_for_missing_date(
+    monkeypatch, text, params, message_ts, executes
+):
+    agent = object.__new__(agent_module.RooAgent)
+    agent.skills = [Skill(name="mlai-points", description="points", content="", path=Path("."))]
+    agent._thread_skill_context = {}
+    executed = []
+
+    class CaptureExecutor:
+        async def execute(self, **kwargs):
+            executed.append(kwargs)
+            return SimpleNamespace(message="ok", data=None, blocks=None, suppress_post=False)
+
+    agent.skill_executor = CaptureExecutor()
+
+    async def fake_route(self, *args, **kwargs):
+        return RouteDecision(skill="mlai-points", action="book_coworking", params=params)
+
+    monkeypatch.setattr(agent_module.RooAgent, "_route_v2", fake_route)
+    monkeypatch.setattr(agent_module, "get_thread_messages", lambda *a, **k: [])
+    monkeypatch.setattr("roo.slack_client.get_bot_user_id", lambda: "UROO")
+    monkeypatch.setattr(
+        agent_module,
+        "get_settings",
+        lambda: SimpleNamespace(
+            implicit_action_allowlist=frozenset({"mlai-points:book_coworking"})
+        ),
+    )
+
+    result = await agent.handle_mention(
+        text=text, user_id="UMEMBER", channel_id="C1", thread_ts="1.0",
+        current_message_ts=message_ts, implicit_addressing=True,
+    )
+
+    assert bool(executed) is executes
+    if not executes:
+        assert "Which day" in result["message"]
+        assert not result.get("suppress_post")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "text, message_ts, booked",
+    [
+        ("book me in", "2.0", False),
+        ("book me in tomorrow", "2.0", True),
+        ("book me in", "1.0", True),
+    ],
+)
+async def test_untagged_thread_reply_fast_path_booking_asks_for_missing_date(
+    monkeypatch, text, message_ts, booked
+):
+    agent = object.__new__(agent_module.RooAgent)
+    agent.skills = []
+    agent._thread_skill_context = {}
+    calls = []
+
+    async def fake_execute_fast_points(user_id, action, **kwargs):
+        calls.append(kwargs["date"])
+        return {"message": "ok", "data": {"action": action}}
+
+    monkeypatch.setattr(agent, "_execute_fast_points", fake_execute_fast_points)
+    monkeypatch.setattr(agent_module, "get_thread_messages", lambda *a, **k: [])
+    monkeypatch.setattr("roo.slack_client.get_bot_user_id", lambda: "UROO")
+    monkeypatch.setattr(
+        agent_module,
+        "get_settings",
+        lambda: SimpleNamespace(
+            implicit_action_allowlist=frozenset({"mlai-points:book_coworking"})
+        ),
+    )
+
+    result = await agent.handle_mention(
+        text=text, user_id="UMEMBER", channel_id="C1", thread_ts="1.0",
+        current_message_ts=message_ts, implicit_addressing=True,
+    )
+
+    assert bool(calls) is booked
+    if not booked:
+        assert "Which day" in result["message"]
+
+
+@pytest.mark.asyncio
 async def test_implicit_topup_continuation_reaches_existing_executor(monkeypatch):
     agent = object.__new__(agent_module.RooAgent)
     agent.skills = [
