@@ -366,6 +366,7 @@ async def test_slack_removal_reaches_chat_after_roo_restart_without_a_callback(t
             reports.append((admission_id, submission_key))
             if len(reports) == 1:
                 raise httpx.ReadTimeout("Lost bridge acknowledgement")
+            return len(reports) == 3
 
     def delete_fn(**kwargs):
         deletes.append(kwargs)
@@ -384,8 +385,13 @@ async def test_slack_removal_reaches_chat_after_roo_restart_without_a_callback(t
     [result] = await process_due_boost_posts_once(
         store=BoostPostAdmissionStore(path), client=client, delete_fn=delete_fn
     )
+    assert result["status"] == "mirror_removal_pending"
+    now += module.DELETE_RETRY_SECONDS
+    [result] = await process_due_boost_posts_once(
+        store=BoostPostAdmissionStore(path), client=client, delete_fn=delete_fn
+    )
     assert result["status"] == "deleted"
-    assert reports == [(13, outcome["admission"]["submission_key"])] * 2
+    assert reports == [(13, outcome["admission"]["submission_key"])] * 3
     assert len(deletes) == len(client.calls) == 1
 
 

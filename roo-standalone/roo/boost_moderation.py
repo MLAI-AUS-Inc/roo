@@ -769,6 +769,28 @@ class BoostPostAdmissionStore:
                 (_now(), _now(), int(admission_id)),
             )
 
+    def due_blocked_alerts(self, channel_id: str, *, limit: int) -> list[dict[str, Any]]:
+        self._ensure_schema()
+        with self._connect() as conn:
+            return [dict(row) for row in conn.execute(
+                """
+                SELECT * FROM boost_post_admissions
+                WHERE channel_id = ? AND status = 'blocked' AND next_attempt_at > 0 AND next_attempt_at <= ?
+                ORDER BY next_attempt_at, id LIMIT ?
+                """,
+                (channel_id, _now(), limit),
+            )]
+
+    def mark_blocked_alert_queued(self, admission_id: int) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE boost_post_admissions SET next_attempt_at = ?
+                WHERE id = ? AND status = 'blocked'
+                """,
+                (0, admission_id),
+            )
+
     def due_deletions(self, channel_id: str, *, limit: int) -> list[dict[str, Any]]:
         """Read rejected roots due for another removal attempt."""
         self._ensure_schema()
@@ -1235,13 +1257,15 @@ async def _report_boost_mirror_removal(
         return store.get_by_id(admission_id)
     backend = client or MLAIBackendClient()
     try:
-        await backend.confirm_boost_mirror_removal(
+        removed = await backend.confirm_boost_mirror_removal(
             int(_backend_result(admission)["admission_id"]), str(admission["submission_key"])
         )
     except Exception as exc:  # A lost acknowledgement leaves the outbox item due for retry.
         print(f"BOOST_POST_MIRROR_REMOVAL_RETRY admission_id={admission_id} error_type={type(exc).__name__}")
         return store.get_by_id(admission_id)
-    return store.complete_mirror_removal(admission_id)
+    if removed is True:
+        return store.complete_mirror_removal(admission_id)
+    return store.get_by_id(admission_id)
 
 
 def _post_recheck_feedback(
@@ -1680,6 +1704,38 @@ def mark_boost_root_removed(
     return (store or get_boost_post_store()).mark_removed(channel_id, root_message_ts)
 
 
+async def _remove_native_slack_copies(client, channel_id):
+    from .slack_client import get_message
+    from .slack_moderation import delete_boost_root_as_moderator
+
+    backend = client or MLAIBackendClient()
+    try:
+        jobs = await backend.boost_slack_removals()
+        for job in jobs:
+            outcome = await asyncio.to_thread(
+                delete_boost_root_as_moderator, channel_id=channel_id,
+                message_ts=job["ts"], reason_code="native_boost_rejected",
+            )
+            if outcome.ok and await asyncio.to_thread(
+                get_message, channel_id, job["ts"], raise_on_error=True,
+            ) is None:
+                await backend.confirm_native_boost_slack_removal(job["event_id"], job["ts"])
+    except Exception as error:
+        print(f"BOOST_NATIVE_SLACK_REMOVAL_RETRY error_type={type(error).__name__}")
+
+
+async def _queue_moderation_alert(admission, client) -> bool:
+    try:
+        await (client or MLAIBackendClient()).queue_boost_moderation_alert(
+            workspace_id=admission["workspace_id"], channel_id=admission["channel_id"],
+            root_message_ts=admission["root_message_ts"], reason=admission["status"],
+        )
+    except Exception as error:
+        print(f"BOOST_MODERATION_ALERT_RETRY admission_id={admission['id']} error_type={type(error).__name__}")
+        return False
+    return True
+
+
 async def process_due_boost_posts_once(
     *,
     store: BoostPostAdmissionStore | None = None,
@@ -1714,6 +1770,18 @@ async def process_due_boost_posts_once(
         for admission in store.due_mirror_removals(settings.BOOST_LINK_LOVE_CHANNEL_ID, limit=limit):
             moderated = await _report_boost_mirror_removal(admission, store=store, client=client)
             results.append({"status": str(moderated["status"]), "admission": moderated})
+    if getattr(settings, "BOOST_POST_ENFORCEMENT_REQUIRED", False):
+        await _remove_native_slack_copies(client, settings.BOOST_LINK_LOVE_CHANNEL_ID)
+        for admission in store.due_blocked_alerts(settings.BOOST_LINK_LOVE_CHANNEL_ID, limit=limit):
+            if await _queue_moderation_alert(admission, client):
+                store.mark_blocked_alert_queued(admission["id"])
+        for result in results:
+            admission = result["admission"]
+            if admission["status"] == "delete_failed" or (
+                admission["status"] == "mirror_removal_pending"
+                and _now() - (admission.get("deleted_at") or _now()) >= 120
+            ):
+                await _queue_moderation_alert(admission, client)
     return results
 
 

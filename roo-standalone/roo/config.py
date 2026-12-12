@@ -244,6 +244,7 @@ class Settings(BaseSettings):
     BOOST_LINK_LOVE_RETRY_POLL_SECONDS: float = 15.0
     BOOST_LINK_LOVE_MAX_RETRY_ATTEMPTS: int = 5
     BOOST_LINK_LOVE_MAX_ROOT_AGE_DAYS: int = 7
+    BOOST_POST_ENFORCEMENT_REQUIRED: bool = False
     BOOST_POST_MODERATION_ENABLED: bool = False
     BOOST_POST_AUTO_DELETE_ENABLED: bool = False
     BOOST_POST_ENFORCEMENT_CUTOFF_TS: str = ""
@@ -537,6 +538,15 @@ class Settings(BaseSettings):
             raise ValueError("BOOST_POST_RETRY_POLL_SECONDS must be between 1 and 300")
         if not 1 <= self.BOOST_POST_MAX_RETRY_ATTEMPTS <= 20:
             raise ValueError("BOOST_POST_MAX_RETRY_ATTEMPTS must be between 1 and 20")
+        if self.is_production and self.ROO_SURFACE == "public" and self.BOOST_POST_ENFORCEMENT_REQUIRED:
+            if not (
+                self.BOOST_POST_MODERATION_ENABLED
+                and self.BOOST_POST_AUTO_DELETE_ENABLED
+                and self.EVENT_PHOTO_NATIVE_ROUTE_ENABLED
+                and boost_channel_id == self.EVENT_PHOTO_SLACK_CHANNEL_ID == "C09BQAWJ66R"
+                and moderator_team_id == self.EVENT_PHOTO_SLACK_TEAM_ID == "T05N9C1QSJC"
+            ):
+                raise ValueError("Public Roo production requires enforced moderation for #boost-my-socials")
         if self.BOOST_POST_MODERATION_ENABLED:
             if self.ROO_SURFACE != "public":
                 raise ValueError("Boost-post moderation is available only on Public Roo")

@@ -559,6 +559,7 @@ jobs:
             upsert_env "EVENT_PHOTO_SLACK_TEAM_ID" "${EVENT_PHOTO_SLACK_TEAM_ID:-}"
             upsert_env "EVENT_PHOTO_SLACK_CHANNEL_ID" "${EVENT_PHOTO_SLACK_CHANNEL_ID:-}"
             upsert_env "EVENT_PHOTO_NATIVE_ROUTE_ENABLED" "${EVENT_PHOTO_NATIVE_ROUTE_ENABLED:-false}"
+            upsert_env "BOOST_POST_ENFORCEMENT_REQUIRED" "true"
             upsert_env "ROO_ENVIRONMENT" "production"
             upsert_env "ROO_RELEASE_SHA" "$RELEASE_SHA"
             # Retired features no longer consume these keys. Preserve the shared
@@ -604,6 +605,8 @@ jobs:
             # Build first, then run or validate the explicitly approved schema
             # migration before any new application process can report ready.
             docker compose --env-file .env -f ../infra/docker-compose.yml build roo
+            docker compose --env-file .env -f ../infra/docker-compose.yml run -T --rm --no-deps roo python -c \
+              'from roo.config import get_settings, validate_runtime_security; settings = get_settings(); assert settings.BOOST_POST_ENFORCEMENT_REQUIRED; validate_runtime_security(settings)' </dev/null
 
             if [ "$COWORKING_INTENTS_V3_MIGRATION_APPROVED" = "true" ]; then
               # Stop every process that can write the shared SQLite volume

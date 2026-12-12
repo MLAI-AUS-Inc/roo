@@ -4210,18 +4210,48 @@ class MLAIBackendClient:
             raise MLAIBackendUnavailableError("The backend returned an unknown native boost route")
         return route
 
-    async def confirm_boost_mirror_removal(self, admission_id: int, submission_key: str) -> None:
-        """Request durable Chat cleanup after Slack confirms a rejected root is gone."""
+    async def boost_slack_removals(self) -> list[dict[str, str]]:
+        response = await self._request(
+            "POST", f"{self._points_base}/boost-posts/native-slack-removals/",
+            json={"operation": "claim"}, timeout=5.0, circuit_breaker=True,
+        )
+        self._raise_for_status_or_backend_unavailable(response)
+        return response.json()["jobs"]
+
+    async def confirm_native_boost_slack_removal(self, event_id: str, slack_ts: str) -> None:
+        response = await self._request(
+            "POST", f"{self._points_base}/boost-posts/native-slack-removals/",
+            json={"event_id": event_id, "slack_ts": slack_ts}, timeout=5.0, circuit_breaker=True,
+        )
+        self._raise_for_status_or_backend_unavailable(response)
+
+    async def queue_boost_moderation_alert(
+        self, *, workspace_id: str, channel_id: str, root_message_ts: str, reason: str,
+    ) -> None:
+        response = await self._request(
+            "POST", f"{self._points_base}/boost-posts/moderation-alerts/",
+            json={"workspace_id": workspace_id, "channel_id": channel_id,
+                  "root_message_ts": root_message_ts, "reason": reason},
+            timeout=5.0, circuit_breaker=True,
+        )
+        self._raise_for_status_or_backend_unavailable(response)
+        if response.json().get("status") != "queued":
+            raise ValueError("Backend did not confirm the moderation incident")
+
+    async def confirm_boost_mirror_removal(self, admission_id: int, submission_key: str) -> bool:
+        """Request cleanup and return true only after Chat absence is verified."""
         response = await self._request(
             "POST",
             f"{self._points_base}/boost-posts/admissions/{admission_id}/mirror-removal/",
-            json={"submission_key": submission_key},
+            json={"submission_key": submission_key, "verify": True},
             timeout=10.0,
             circuit_breaker=True,
         )
         self._raise_for_status_or_backend_unavailable(response)
-        if response.json().get("status") not in {"enqueued", "duplicate", "no_active_mirror"}:
+        result = response.json()
+        if result.get("status") not in {"enqueued", "duplicate", "no_active_mirror"}:
             raise ValueError("Unexpected boost mirror removal acknowledgement")
+        return result.get("mirror_status") == "confirmed"
 
     async def award_first_channel_post(
         self,
