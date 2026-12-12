@@ -681,3 +681,43 @@ def test_phase2_sdk_adapter_failure_reaches_agent(
     assert result["data"]["outcome"] == "unavailable"
     assert len(calls) == expected_calls
     assert PHASE2_SECRET not in repr(result) + capsys.readouterr().out
+
+
+def test_plain_text_roo_prefix_reaches_booking_fast_path(monkeypatch):
+    agent = _make_agent()
+    monkeypatch.setattr("roo.slack_client.get_bot_user_id", lambda: "U090FV0GTT4")
+
+    assert agent._clean_mention("@Roo book me in") == "book me in"
+    assert agent._clean_mention("roo, book tomorrow") == "book tomorrow"
+    assert agent._clean_mention("rooftop drinks?") == "rooftop drinks?"
+    assert agent._match_fast_path(agent._clean_mention("@Roo book me in")) == "book_coworking"
+
+
+@pytest.mark.parametrize(
+    "text, hour, expected",
+    [
+        ("book me in", 10, "2026-08-25"),
+        ("book me in", 18, "2026-08-26"),
+        ("book me in at 1pm", 18, "2026-08-26"),
+        ("book me in today", 18, "2026-08-25"),
+        ("book me in on 2026-09-01", 18, "2026-09-01"),
+        ("coworking book today", 18, "2026-08-25"),
+    ],
+)
+def test_generic_booking_without_date_rolls_over_after_closing(monkeypatch, text, hour, expected):
+    from datetime import datetime
+
+    agent = _make_agent()
+    calls = []
+
+    async def fake_execute_fast_points(user_id, action, **kwargs):
+        calls.append(kwargs["date"])
+        return {"message": "ok", "data": {"action": action}}
+
+    monkeypatch.setattr(agent, "_execute_fast_points", fake_execute_fast_points)
+    monkeypatch.setattr(agent, "_get_today", lambda: date(2026, 8, 25))
+    monkeypatch.setattr("roo.utils.get_current_datetime", lambda: datetime(2026, 8, 25, hour, 0))
+
+    asyncio.run(agent._try_fast_path(text, "U123"))
+
+    assert calls == [expected]

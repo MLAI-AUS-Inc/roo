@@ -4,7 +4,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from roo.coworking_dates import CoworkingDateError, resolve_coworking_date
+from roo.coworking_dates import (
+    CoworkingDateError, default_booking_date, resolve_coworking_date,
+)
 from roo.skills.executor import SkillExecutor
 
 
@@ -228,3 +230,11 @@ async def test_conflicting_weekday_stops_before_booking(executor):
     assert "weekday doesn't match" in result
     executor._book_coworking_with_intent.assert_not_awaited()
     executor._book_coworking_many_for_admin.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "hour, expected",
+    [(8, TODAY), (16, TODAY), (17, date(2026, 9, 14)), (23, date(2026, 9, 14))],
+)
+def test_dateless_self_booking_rolls_over_after_closing(hour, expected):
+    assert default_booking_date(TODAY, hour, 17) == expected

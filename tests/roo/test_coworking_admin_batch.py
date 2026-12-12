@@ -624,3 +624,23 @@ async def test_batch_private_notifications_survive_delivery_failure_and_restart(
     assert {message["client_msg_id"] for message in delivered} == set(failed_message_ids)
     assert all(restart_store.get(int(row["id"]))["notification_status"] == "delivered"
                for row in child_rows)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["book_coworking", "admin_checkin_coworking"])
+async def test_dateless_admin_checkin_after_closing_stays_today(monkeypatch, action):
+    # Only self-bookings roll to tomorrow after closing; admins check people in for today.
+    from datetime import date, datetime
+
+    monkeypatch.setattr("roo.utils.get_current_date", lambda: date(2026, 7, 4))
+    monkeypatch.setattr("roo.utils.get_current_datetime", lambda: datetime(2026, 7, 4, 18, 0))
+    client = FakeCoworkingClient(admin_details={"role": "committee"})
+
+    await _run_points_action(
+        client,
+        action=action,
+        text="book <@U1> <@U2> in",
+        params={"action": action},
+    )
+
+    assert client.batch_calls[0]["booking_date"] == "2026-07-04"
