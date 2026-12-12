@@ -1235,13 +1235,15 @@ async def _report_boost_mirror_removal(
         return store.get_by_id(admission_id)
     backend = client or MLAIBackendClient()
     try:
-        await backend.confirm_boost_mirror_removal(
+        removed = await backend.confirm_boost_mirror_removal(
             int(_backend_result(admission)["admission_id"]), str(admission["submission_key"])
         )
     except Exception as exc:  # A lost acknowledgement leaves the outbox item due for retry.
         print(f"BOOST_POST_MIRROR_REMOVAL_RETRY admission_id={admission_id} error_type={type(exc).__name__}")
         return store.get_by_id(admission_id)
-    return store.complete_mirror_removal(admission_id)
+    if removed is True:
+        return store.complete_mirror_removal(admission_id)
+    return store.get_by_id(admission_id)
 
 
 def _post_recheck_feedback(

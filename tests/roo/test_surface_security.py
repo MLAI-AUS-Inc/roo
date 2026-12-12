@@ -201,6 +201,35 @@ def test_boost_post_moderation_is_disabled_by_default_and_fails_closed():
     assert configured.BOOST_POST_AUTO_DELETE_ENABLED
 
 
+def test_mlai_public_production_requires_boost_enforcement_and_exact_mapping():
+    production = {
+        "ROO_ENVIRONMENT": "production",
+        "ROO_API_KEY": "synthetic-roo-key",
+        "BOOST_POST_ENFORCEMENT_REQUIRED": True,
+        "BOOST_POST_MODERATION_ENABLED": True,
+        "BOOST_POST_AUTO_DELETE_ENABLED": True,
+        "BOOST_LINK_LOVE_CHANNEL_ID": "C09BQAWJ66R",
+        "BOOST_POST_ENFORCEMENT_CUTOFF_TS": "1800000000.000000",
+        "EVENT_PHOTO_NATIVE_ROUTE_ENABLED": True,
+        "EVENT_PHOTO_SLACK_TEAM_ID": "T05N9C1QSJC",
+        "EVENT_PHOTO_SLACK_CHANNEL_ID": "C09BQAWJ66R",
+        "MLAI_BACKEND_URL": "https://api.mlai.au",
+        "SLACK_MODERATOR_USER_TOKEN": "xoxp-synthetic",
+        "SLACK_MODERATOR_USER_ID": "UADMIN123",
+        "SLACK_MODERATOR_TEAM_ID": "T05N9C1QSJC",
+    }
+    assert settings(**production).BOOST_POST_ENFORCEMENT_REQUIRED
+    for name, invalid in (
+        ("BOOST_POST_MODERATION_ENABLED", False),
+        ("BOOST_POST_AUTO_DELETE_ENABLED", False),
+        ("EVENT_PHOTO_NATIVE_ROUTE_ENABLED", False),
+        ("EVENT_PHOTO_SLACK_CHANNEL_ID", "COTHER"),
+        ("SLACK_MODERATOR_TEAM_ID", "TOTHER"),
+    ):
+        with pytest.raises(ValidationError, match="Public Roo production requires enforced moderation"):
+            settings(**{**production, name: invalid})
+
+
 @pytest.mark.parametrize(
     "overrides",
     (

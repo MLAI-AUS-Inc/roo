@@ -4210,18 +4210,20 @@ class MLAIBackendClient:
             raise MLAIBackendUnavailableError("The backend returned an unknown native boost route")
         return route
 
-    async def confirm_boost_mirror_removal(self, admission_id: int, submission_key: str) -> None:
-        """Request durable Chat cleanup after Slack confirms a rejected root is gone."""
+    async def confirm_boost_mirror_removal(self, admission_id: int, submission_key: str) -> bool:
+        """Request cleanup and return true only after Chat absence is verified."""
         response = await self._request(
             "POST",
             f"{self._points_base}/boost-posts/admissions/{admission_id}/mirror-removal/",
-            json={"submission_key": submission_key},
+            json={"submission_key": submission_key, "verify": True},
             timeout=10.0,
             circuit_breaker=True,
         )
         self._raise_for_status_or_backend_unavailable(response)
-        if response.json().get("status") not in {"enqueued", "duplicate", "no_active_mirror"}:
+        result = response.json()
+        if result.get("status") not in {"enqueued", "duplicate", "no_active_mirror"}:
             raise ValueError("Unexpected boost mirror removal acknowledgement")
+        return result.get("mirror_status") == "confirmed"
 
     async def award_first_channel_post(
         self,
