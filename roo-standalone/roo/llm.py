@@ -159,11 +159,11 @@ class BaseLLMClient(ABC):
 class OpenAIClient(BaseLLMClient):
     """Client for OpenAI API (also used for Gemini via compatibility layer)."""
     
-    def __init__(self, api_key: str, model: str, base_url: Optional[str] = None):
+    def __init__(self, api_key: str, model: str, base_url: Optional[str] = None, **request_options):
         from openai import AsyncOpenAI
         
         self.model = model
-        self.client = AsyncOpenAI(api_key=api_key, base_url=base_url)
+        self.client = AsyncOpenAI(api_key=api_key, base_url=base_url, **request_options)
 
     def _request_client(self, kwargs: Dict[str, Any]):
         """Apply explicit request bounds without changing unrelated callers."""
@@ -430,11 +430,11 @@ class OpenAIClient(BaseLLMClient):
 class AnthropicClient(BaseLLMClient):
     """Client for Anthropic Claude API."""
     
-    def __init__(self, api_key: str, model: str = "claude-3-5-sonnet-20241022"):
+    def __init__(self, api_key: str, model: str = "claude-3-5-sonnet-20241022", **request_options):
         from anthropic import AsyncAnthropic
         
         self.model = model
-        self.client = AsyncAnthropic(api_key=api_key)
+        self.client = AsyncAnthropic(api_key=api_key, **request_options)
     
     async def chat(self, messages: List[Dict[str, str]], **kwargs) -> LLMResponse:
         """Send chat completion request to Claude."""
@@ -490,7 +490,12 @@ DEFAULT_CONFIGS = {
 }
 
 
-def get_llm_client(provider: Optional[str] = None) -> BaseLLMClient:
+def get_llm_client(
+    provider: Optional[str] = None,
+    *,
+    model: Optional[str] = None,
+    **request_options,
+) -> BaseLLMClient:
     """
     Factory function to get an LLM client.
     
@@ -503,20 +508,25 @@ def get_llm_client(provider: Optional[str] = None) -> BaseLLMClient:
     """
     settings = get_settings()
     
-    # Auto-detect provider if not specified
+    # Auto-detect provider if not specified; LLM_MODEL applies to this default only.
     if provider is None:
         provider = settings.default_llm_provider
-    
-    provider_enum = LLMProvider(provider.lower())
+        model = model or settings.LLM_MODEL
+        request_options.setdefault("timeout", settings.LLM_TIMEOUT_SECONDS)
+        request_options.setdefault("max_retries", settings.LLM_MAX_RETRIES)
+
+    provider_enum = LLMProvider(provider.strip().lower())
     config = DEFAULT_CONFIGS[provider_enum]
+    model = (model or "").strip() or config["model"]
     
     if provider_enum == LLMProvider.GEMINI:
         if not settings.GOOGLE_API_KEY:
             raise ValueError("GOOGLE_API_KEY not configured")
         return OpenAIClient(
             api_key=settings.GOOGLE_API_KEY,
-            model=config["model"],
-            base_url=config["base_url"]
+            model=model,
+            base_url=config["base_url"],
+            **request_options,
         )
     
     if provider_enum == LLMProvider.OPENAI:
@@ -524,7 +534,8 @@ def get_llm_client(provider: Optional[str] = None) -> BaseLLMClient:
             raise ValueError("OPENAI_API_KEY not configured")
         return OpenAIClient(
             api_key=settings.OPENAI_API_KEY,
-            model=config["model"]
+            model=model,
+            **request_options,
         )
     
     if provider_enum == LLMProvider.ANTHROPIC:
@@ -532,7 +543,8 @@ def get_llm_client(provider: Optional[str] = None) -> BaseLLMClient:
             raise ValueError("ANTHROPIC_API_KEY not configured")
         return AnthropicClient(
             api_key=settings.ANTHROPIC_API_KEY,
-            model=config["model"]
+            model=model,
+            **request_options,
         )
     
     raise ValueError(f"Unknown provider: {provider}")
@@ -550,6 +562,23 @@ def get_default_client() -> BaseLLMClient:
     return _default_client
 
 
+_router_client: Optional[BaseLLMClient] = None
+
+
+def get_router_client() -> BaseLLMClient:
+    """Tool-calling client for ROUTER_PROVIDER, independent of the default client."""
+    global _router_client
+    if _router_client is None:
+        settings = get_settings()
+        _router_client = get_llm_client(
+            settings.ROUTER_PROVIDER,
+            model=settings.ROUTER_MODEL,
+            timeout=settings.ROUTER_TIMEOUT_SECONDS,
+            max_retries=settings.ROUTER_MAX_RETRIES,
+        )
+    return _router_client
+
+
 async def chat(messages: List[Dict[str, str]], **kwargs) -> LLMResponse:
     """Convenience function for quick chat completions."""
     client = get_default_client()
@@ -562,7 +591,7 @@ async def chat_tools(
     **kwargs,
 ) -> ToolCall:
     """Convenience function for tool-calling completions (router v2)."""
-    client = get_default_client()
+    client = get_router_client()
     return await client.chat_tools(messages, tools, **kwargs)
 
 

@@ -162,6 +162,17 @@ are labelled as such.
   blocking after five attempts. It posts no "approval is pending" thread reply
   for this case. Other 503 answers keep the existing retry budget. The boost
   moderation and backend client suites passed 120 tests.
+## 2026-11-28
+
+- F10: the router and contextual addressing use their own tool-calling client
+  (`ROUTER_PROVIDER`, default openai), so adding a Google key no longer sends
+  OpenAI router models to the Gemini endpoint. Optional `LLM_PROVIDER` and
+  `LLM_MODEL` make the responder explicit. Startup rejects router providers
+  without tool calling, missing role keys and models that belong to another
+  provider, and warns when OpenAI-only vision or specialist roles have no key.
+  Google-only deployments can select Gemini explicitly. The router and default
+  responder now use independent SDK timeouts and retry limits. The developer
+  environment template documents defaults and CI runs the provider-role suite.
 
 ## 2026-11-27
 

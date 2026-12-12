@@ -22,7 +22,7 @@ import httpx
 from fastapi import FastAPI, Request, HTTPException, Depends
 from fastapi.responses import JSONResponse
 
-from .config import get_settings, Settings, validate_runtime_security
+from .config import get_settings, Settings, validate_llm_roles, validate_runtime_security
 from .timesheet_commands import enqueue as enqueue_timesheet, enqueue_event as enqueue_timesheet_event
 from .invoice_commands import enqueue as enqueue_invoice, enqueue_event as enqueue_invoice_event
 from .agent import RooAgent, get_agent
@@ -631,7 +631,7 @@ async def _handle_contextual_slack_message(
         candidate_reason=candidate_reason,
         explicit_mention=explicit_mention,
         min_implicit_confidence=settings.ROO_CONTEXTUAL_MIN_CONFIDENCE,
-        model=(settings.ROO_CONTEXTUAL_MODEL or None),
+        model=((settings.ROO_CONTEXTUAL_MODEL or "").strip() or None),
         classifier_timeout_seconds=settings.ROO_CONTEXTUAL_CLASSIFIER_TIMEOUT_SECONDS,
     )
     shadow_mode = settings.ROO_CONTEXTUAL_SHADOW_MODE
@@ -2872,6 +2872,8 @@ async def lifespan(app: FastAPI):
     """Application lifespan handler for startup/shutdown."""
     settings = get_settings()
     validate_runtime_security(settings)
+    for warning in validate_llm_roles(settings):
+        print(f"⚠️ LLM config: {warning}")
     app.state.startup_complete = False
     coworking_retry_task: Optional[asyncio.Task] = None
     boost_post_retry_task: Optional[asyncio.Task] = None
@@ -2885,6 +2887,7 @@ async def lifespan(app: FastAPI):
     print(f"🦘 Roo Standalone starting...")
     print(f"   Surface: {settings.ROO_SURFACE}")
     print(f"   LLM Provider: {settings.default_llm_provider}")
+    print(f"   Router Provider: {settings.ROUTER_PROVIDER} ({settings.ROUTER_MODEL})")
     print(f"   Skills Dir: {settings.SKILLS_DIR}")
 
     # Initialize agent on startup

@@ -23,7 +23,7 @@ from ...coworking_booking_intents import build_coworking_operation_id, coworking
 from ...points_flex import build_points_flex_delete_blocks, build_points_flex_preview_blocks, get_points_flex_store, issue_points_flex_confirmation, issue_points_flex_deletion, parse_lifetime_earned
 from ...points_request_approval import build_points_request_metadata, build_points_request_record, remember_points_request_summary
 import calendar
-from ...llm import chat
+from ...llm import chat, get_router_client
 from datetime import date, datetime, timedelta, timezone
 from ...backend_identity import get_backend_actor_context
 from ...points_shortfall import public_points_error
@@ -1969,12 +1969,6 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
             return {}
 
 
-    def _coworking_report_llm_model(self) -> str:
-        try:
-            return get_settings().ROUTER_MODEL
-        except Exception:
-            return "gpt-6.2-sol"
-
 
     async def _extract_coworking_report_intent_with_llm(self, text: str, params: dict) -> dict:
         """Use the configured router model to extract flexible report hints."""
@@ -1982,7 +1976,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
             return {}
 
         try:
-            response = await chat(
+            response = await get_router_client().chat(
                 [
                     {
                         "role": "system",
@@ -2005,7 +1999,6 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
                         ),
                     },
                 ],
-                model=self._coworking_report_llm_model(),
                 max_tokens=320,
                 reasoning_effort="low",
             )

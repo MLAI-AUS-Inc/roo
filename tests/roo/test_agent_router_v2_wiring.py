@@ -672,7 +672,7 @@ def test_phase2_sdk_adapter_failure_reaches_agent(
     client = llm.OpenAIClient.__new__(llm.OpenAIClient)
     client.model = "gpt-6.2-sol"
     client.client = SimpleNamespace(responses=SimpleNamespace(create=create))
-    monkeypatch.setattr(llm, "_default_client", client)
+    monkeypatch.setattr(llm, "_router_client", client)
     monkeypatch.setattr("roo.config.get_settings", lambda: SimpleNamespace(ROUTER_MODEL="gpt-6.2-sol"))
     monkeypatch.setattr(agent, "_general_response", no_execution)
     agent.skill_executor.execute = no_execution
