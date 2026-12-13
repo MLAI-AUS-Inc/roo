@@ -31,6 +31,9 @@ jobs:
         run: docker build --network=none -t roo-hermes:ci -f hermes/Dockerfile .
       - name: Check real Docker network, broker and ACP handshake without credentials
         run: PYTHONPATH=. python3 ../tests/community/hermes_containers.py
+      - name: Report disposable broker startup failure
+        if: failure()
+        run: docker compose -f docker-compose.hermes-infrastructure.yml logs --tail=10 hermes-broker
       - name: Stop disposable broker
         if: always()
         run: docker compose -f docker-compose.hermes-infrastructure.yml down
