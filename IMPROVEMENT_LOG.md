@@ -6,6 +6,9 @@ are labelled as such.
 
 ## 2026-12-14
 
+- Added independent single-channel Hermes admission alongside public
+  conversations. Tested mismatched grants, worker outages, credential
+  removal and the fixed read-only readiness endpoint with synthetic data.
 - Made Points Flex compatible with the original table without an automatic
   upgrade. Verified concurrent claims, retries, thread conflicts, deletion,
   expiry and write failures on disposable fixtures with unchanged SQLite

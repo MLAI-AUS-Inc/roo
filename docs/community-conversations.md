@@ -56,8 +56,8 @@ intake, recall, style and untagged participation. The existing narrow
 requester pilot has a separate configuration.
 
 The workflow checks the effective scope before replacing the app and again
-after readiness. It refuses combined schema upgrades, a separate task or
-native grant, a model override or storage outside the persistent public data
+after readiness. It refuses combined schema upgrades, an unverified task
+grant, a native grant, a model override or storage outside the persistent public data
 volume during a Slack rollout. Existing databases are opened read-only to
 detect outdated columns before restart. The rollout does not import past
 history. A new grant starts with live events and bounded context reads.
