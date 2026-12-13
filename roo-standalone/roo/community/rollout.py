@@ -36,7 +36,12 @@ _LEGACY_COLUMNS = {
             "final_outcome",
         },
         "meeting_room_clarifications": {"choice_mode"},
-        "points_flex_shares": {"thread_ts"},
+        # The older layout uses immutable per-request thread bindings.
+        "points_flex_shares": {
+            "request_id", "slack_user_id", "channel_id", "expires_at", "status",
+            "locked_by", "locked_until", "message_ts", "last_error_code",
+            "created_at", "updated_at", "shared_at",
+        },
     },
     "SLACK_CONTEXTUAL_STATE_DB_PATH": {
         "contextual_conversation_sessions": {"workflow", "reference_id"},

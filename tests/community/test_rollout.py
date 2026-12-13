@@ -105,6 +105,23 @@ def test_release_checks_scope_before_and_after_start():
     assert source.index(check) < source.index("# Restart the app") < source.rindex(check)
 
 
+def test_existing_points_flex_accepts_only_compatible_layouts(tmp_path):
+    path = tmp_path / "disposable.db"
+    path.touch()
+    values = SimpleNamespace(**{key: str(path) for key in rollout._LEGACY_COLUMNS})
+    columns = ("request_id slack_user_id channel_id expires_at status locked_by locked_until "
+               "message_ts last_error_code created_at updated_at shared_at").split()
+    db = MagicMock()
+    db.execute.side_effect = lambda sql: list(enumerate(columns)) if "points_flex_shares" in sql else []
+    with patch.object(rollout.sqlite3, "connect", return_value=db):
+        rollout.existing_stores(values)
+        columns.append("thread_ts")
+        rollout.existing_stores(values)
+        columns.remove("slack_user_id")
+        with pytest.raises(RuntimeError, match="points_flex_shares"):
+            rollout.existing_stores(values)
+
+
 def test_live_diagnostics_only_publish_known_counters(capsys):
     from roo.community import diagnostics
 

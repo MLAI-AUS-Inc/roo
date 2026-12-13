@@ -6,6 +6,10 @@ are labelled as such.
 
 ## 2026-12-14
 
+- Made Points Flex compatible with the original table without an automatic
+  upgrade. Verified concurrent claims, retries, thread conflicts, deletion,
+  expiry and write failures on disposable fixtures with unchanged SQLite
+  schema versions and existing shares.
 - Scoped the Community Roo reader, style and reply policy to verified rooms.
   Added a single-channel public release setting, a separate joined-public
   setting, rollback to off and read-only checks for older database layouts.
