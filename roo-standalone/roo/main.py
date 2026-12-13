@@ -34,6 +34,11 @@ from .addressing import (
     decide_addressing,
 )
 from .conversation_sessions import get_contextual_conversation_store
+from .community import snapshot as conversation
+from .community import inbox, intake
+from .community import delivery as room_delivery
+from .community.controls import Controls, command as room_command
+from .community.hermes import admit_hermes
 from .content_factory_pricing import ArticleQuoteUnavailableError
 from .content_factory_progress import (
     CONTENT_FACTORY_REQUEST_SOURCE,
@@ -403,21 +408,57 @@ def _log_addressing_decision(
     print("ADDRESSING_DECISION " + json.dumps(payload, ensure_ascii=True, default=str))
 
 
-async def _get_addressing_history(event: dict[str, Any]) -> list[dict]:
-    channel_id = str(event.get("channel") or "")
-    thread_ts = str(event.get("thread_ts") or "")
-    message_ts = str(event.get("ts") or "")
-    if not channel_id:
-        return []
-    if thread_ts:
-        return await asyncio.to_thread(get_thread_messages, channel_id, thread_ts)
-    return await asyncio.to_thread(
-        get_recent_channel_messages,
-        channel_id,
-        before_ts=message_ts or None,
-        limit=8,
-        lookback_hours=1,
+def _community_room(settings: Settings, event: dict[str, Any]) -> intake.Room | None:
+    """The signed intake result is specific to this installation and event."""
+    room = event.get("_verified_room")
+    if (isinstance(room, intake.Room) and room.bot and event.get("_slack_event_id")
+            and event.get("type") in ("app_mention", "message")
+            and event.get("_slack_team_id") == event.get("team", room.workspace) == room.workspace
+            and event.get("channel") == room.channel and event.get("channel_type") in (None, "channel")
+            and not event.get("is_ext_shared_channel") and not event.get("_verified_bridge_context")
+            and intake.permitted(settings, room.workspace, room.channel)):
+        return room
+    return None
+
+
+def _task_channel_enabled(settings: Settings, event: dict[str, Any], team: str) -> bool:
+    """Task admission has a separate grant. Never intercept other conversations."""
+    return bool(
+        getattr(settings, "PROACTIVE_TASKS_ENABLED", False)
+        and settings.ROO_SURFACE == "public"
+        and team and team == event.get("_slack_team_id") == settings.PROACTIVE_EVENT_TEAM_ID
+        and event.get("channel_type") in (None, "channel") and not event.get("is_ext_shared_channel")
+        and event.get("channel") and event["channel"] in {
+            item.strip() for item in settings.PROACTIVE_EVENT_CHANNEL_IDS.split(",")
+        }
     )
+
+
+async def _get_addressing_history(event: dict[str, Any]) -> conversation.Snapshot | list[dict] | None:
+    settings = get_settings()
+    room = _community_room(settings, event)
+    if room is None:
+        # Original requester-specific pilot. Its classifier uses a short list
+        # and the agent still reads its ordinary thread independently.
+        channel_id = str(event.get("channel") or "")
+        thread_ts = str(event.get("thread_ts") or "")
+        if not channel_id:
+            return []
+        if thread_ts:
+            return await asyncio.to_thread(get_thread_messages, channel_id, thread_ts)
+        return await asyncio.to_thread(
+            get_recent_channel_messages, channel_id, before_ts=event.get("ts") or None,
+            limit=8, lookback_hours=1,
+        )
+    from .community.history import admitted, extend
+
+    if not await admitted(settings, room):
+        return None
+    snapshot = await conversation.read(
+        event, workspace=room.workspace, bot=room.bot,
+        thread_reader=get_thread_messages, channel_reader=get_recent_channel_messages,
+    )
+    return await extend(settings, room, snapshot, event.get("text", ""), requester=event.get("user"))
 
 
 def _linear_meeting_followup_decision(text: str) -> Optional[str]:
@@ -548,11 +589,17 @@ async def _maybe_handle_linear_meeting_followup(
     }
 
 
+@dataclass
+class _ContextDispatch:
+    started: bool = False
+
+
 async def _handle_contextual_slack_message(
     event: dict[str, Any],
     *,
     slack_team_id: str,
     trigger_source: str,
+    dispatch: _ContextDispatch | None = None,
 ) -> Optional[dict[str, Any]]:
     """Gate one pilot-channel message before handing it to the existing agent."""
 
@@ -568,6 +615,11 @@ async def _handle_contextual_slack_message(
     # Resolve the cached bot identity before claiming the logical receipt. If
     # this Slack call fails, an app_mention delivery can still use its fallback.
     bot_user_id = await asyncio.to_thread(get_bot_user_id)
+    room = _community_room(settings, event)
+    if room and trigger_source != "app_mention" and contains_bot_mention(
+        event.get("text"), bot_user_id, aliases=True
+    ):
+        return None  # The room's app_mention owns this turn.
     store = get_contextual_conversation_store(settings.SLACK_CONTEXTUAL_STATE_DB_PATH)
     claimed = await asyncio.to_thread(
         store.claim_message,
@@ -604,6 +656,20 @@ async def _handle_contextual_slack_message(
         thread_ts=thread_ts,
         session=session,
     )
+    if (room and not explicit_mention
+            and not settings.ROO_CONTEXTUAL_SHADOW_MODE):
+        # A multi-person conversation has no authority over an active workflow.
+        control = room_command(event.get("text", ""), room.bot)
+        if not control:
+            muted = await asyncio.to_thread(
+                Controls(settings, room.key).muted, thread_ts or message_ts, time.time())
+            if muted:
+                return None
+        if control or (session is None and (not candidate_reason or settings.ROO_ROOM_REFERENCES_ENABLED)):
+            if not thread_ts:
+                await asyncio.to_thread(store.break_channel_adjacency, team_id=team_id, channel_id=channel_id)
+            await room_delivery.slack_event(settings, room, event)
+            return None
     if not candidate_reason:
         _log_addressing_decision(
             event=event,
@@ -621,7 +687,10 @@ async def _handle_contextual_slack_message(
             )
         return None
 
-    history = await _get_addressing_history(event)
+    snapshot = await _get_addressing_history(event)
+    if snapshot is None:
+        return None
+    history = snapshot.prior if isinstance(snapshot, conversation.Snapshot) else snapshot
     address_decision = await decide_addressing(
         text=str(event.get("text") or ""),
         user_id=user_id,
@@ -633,6 +702,7 @@ async def _handle_contextual_slack_message(
         min_implicit_confidence=settings.ROO_CONTEXTUAL_MIN_CONFIDENCE,
         model=(settings.ROO_CONTEXTUAL_MODEL or None),
         classifier_timeout_seconds=settings.ROO_CONTEXTUAL_CLASSIFIER_TIMEOUT_SECONDS,
+        community=room is not None,
     )
     shadow_mode = settings.ROO_CONTEXTUAL_SHADOW_MODE
     _log_addressing_decision(
@@ -657,6 +727,8 @@ async def _handle_contextual_slack_message(
             )
         return None
 
+    if dispatch is not None:
+        dispatch.started = True
     followup_outcome = await _maybe_handle_linear_meeting_followup(
         event,
         session=session,
@@ -666,6 +738,8 @@ async def _handle_contextual_slack_message(
         outcome = followup_outcome
     else:
         routed_event = dict(event)
+        if room and isinstance(snapshot, conversation.Snapshot):
+            routed_event["_conversation_snapshot"] = snapshot
         routed_event["implicit_addressing"] = not explicit_mention
         routed_event["contextual_candidate_reason"] = candidate_reason
         routed_event["contextual_session_workflow"] = (
@@ -723,13 +797,20 @@ async def _handle_contextual_slack_message_safely(
 ) -> Optional[dict[str, Any]]:
     """Protect direct mentions from failures in the optional context layer."""
 
+    dispatch = _ContextDispatch()
     try:
         return await _handle_contextual_slack_message(
             event,
             slack_team_id=slack_team_id,
             trigger_source=trigger_source,
+            dispatch=dispatch,
         )
     except Exception as exc:
+        # A skill, post or session write may already have happened. Never
+        # dispatch the same request a second time as a context-free fallback.
+        if dispatch.started:
+            print(f"CONTEXT_DISPATCH_UNCONFIRMED error_type={type(exc).__name__}")
+            return None
         _log_addressing_decision(
             event=event,
             decision="respond" if trigger_source == "app_mention" else "ignore",
@@ -1070,6 +1151,22 @@ async def _handle_app_mention_with_room_choice(
             channel_type=event.get("channel_type"),
         ):
             return None
+    room = _community_room(settings, event)
+    if room and room_command(event.get("text", ""), room.bot):
+        await room_delivery.slack_event(settings, room, event)
+        return None
+    admission = None
+    if _task_channel_enabled(settings, event, slack_team_id):
+        admission = await admit_hermes(settings, event, slack_team_id=slack_team_id,
+                                       bot_user_id=room.bot if room else None)
+    if admission is not None:
+        if admission.text:
+            await asyncio.to_thread(
+                post_message, channel=event["channel"], text=admission.text,
+                thread_ts=event.get("thread_ts") or event["ts"], redact_logs=True,
+                client_msg_id=str(uuid5(NAMESPACE_URL, "hermes:" + str(event.get("_slack_event_id")))),
+            )
+        return None
     if await _handle_points_claim_reply(event, slack_team_id=slack_team_id, source="app_mention"):
         return None
     try:
@@ -1100,6 +1197,13 @@ async def _handle_public_message_with_room_choice(
     *,
     slack_team_id: str,
 ) -> Optional[dict[str, Any]]:
+    settings = get_settings()
+    room = _community_room(settings, event)
+    if room and contains_bot_mention(event.get("text"), room.bot, aliases=True):
+        return None  # app_mention owns this turn, including task and mute commands
+    if _task_channel_enabled(settings, event, slack_team_id) and await admit_hermes(
+            settings, event, slack_team_id=slack_team_id) is not None:
+        return None
     if await _handle_points_claim_reply(event, slack_team_id=slack_team_id, source="channel_message"):
         return None
     try:
@@ -1122,6 +1226,8 @@ async def _handle_public_message_with_room_choice(
             slack_team_id=slack_team_id,
             trigger_source="channel_message",
         )
+    if isinstance(room, intake.Room):
+        await room_delivery.slack_event(settings, room, event)
     return None
 
 
@@ -2882,6 +2988,7 @@ async def lifespan(app: FastAPI):
     jobs_scheduler_task: Optional[asyncio.Task] = None
     points_confirmation_task: Optional[asyncio.Task] = None
     manual_time_task: Optional[asyncio.Task] = None
+    room_inbox_task: Optional[asyncio.Task] = None
     print(f"🦘 Roo Standalone starting...")
     print(f"   Surface: {settings.ROO_SURFACE}")
     print(f"   LLM Provider: {settings.default_llm_provider}")
@@ -2957,6 +3064,8 @@ async def lifespan(app: FastAPI):
             )
     else:
         print("   Public Roo background workflows disabled on Admin surface")
+    if settings.ROO_SURFACE == "public" and getattr(settings, "ROO_NATIVE_GRANTS", ""):
+        room_inbox_task = asyncio.create_task(inbox.retry_loop(settings, room_delivery.native_event))
     app.state.startup_complete = True
 
     try:
@@ -2974,6 +3083,10 @@ async def lifespan(app: FastAPI):
             meeting_room_action_retry_task.cancel()
             with suppress(asyncio.CancelledError):
                 await meeting_room_action_retry_task
+        if room_inbox_task:
+            room_inbox_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await room_inbox_task
         await drain_slack_actions()
         if jobs_scheduler_task:
             jobs_scheduler_task.cancel()
@@ -3279,6 +3392,10 @@ async def slack_events(
         await _complete_slack_event_receipt(request)
         return JSONResponse(status_code=200, content={})
 
+    scope = await intake.observe(settings, payload)
+    if scope is not None:
+        event = {**event, "_verified_room": scope}
+
     if is_chat_dm_candidate(event):
         if getattr(settings, "ROO_SURFACE", "public") != "public":
             await _complete_slack_event_receipt(request)
@@ -3353,6 +3470,12 @@ async def slack_events(
 
     team = str(payload.get("team_id") or payload.get("team") or "").strip()
     if event_type == "reaction_added":
+        item = event.get("item") or {}
+        if (event.get("reaction") in ("-1", "thumbsdown") and event.get("user")
+                and item.get("type") == "message" and item.get("ts")
+                and intake.permitted(settings, team, item.get("channel"))):
+            controls = Controls(settings, f"{team}:{item['channel']}")
+            await asyncio.to_thread(controls.feedback, item["ts"], time.time())
         if event_photos.is_approval_reaction(event, settings, team):
             _start_slack_event_task(
                 request, _handle_event_photo_reaction(event, settings, team)
@@ -3509,16 +3632,21 @@ async def slack_events(
             )
             return _slack_event_response(request, work_pending=True)
 
-        if not event.get("subtype") and (
-            _is_contextual_channel_enabled(settings, event.get("channel"))
-            or (
-                (
-                    bool(getattr(settings, "MEETING_ROOM_BOOKING_ENABLED", False))
-                    or bool(getattr(settings, "ROO_POINTS_CLAIMS_ENABLED", False))
-                )
-                and bool(event.get("thread_ts"))
-            )
-        ):
+        workflow = _is_contextual_channel_enabled(settings, event.get("channel")) or (
+            (getattr(settings, "MEETING_ROOM_BOOKING_ENABLED", False)
+             or getattr(settings, "ROO_POINTS_CLAIMS_ENABLED", False))
+            and event.get("thread_ts")
+        )
+        if not event.get("subtype") and isinstance(scope, intake.Room) and not workflow:
+            # A signed observation has already been processed. Never solicit
+            # redeliveries while a best-effort conversational reply waits.
+            await _complete_slack_event_receipt(request)
+            if (settings.ROO_ROOM_REFERENCES_ENABLED or settings.ROO_ROOM_CONTRIBUTIONS_ENABLED
+                    or room_command(event.get("text", ""), scope.bot)):
+                start_slack_action(room_delivery.slack_event(
+                    settings, scope, _with_slack_delivery_context(event, payload)))
+            return _slack_event_response(request)
+        if not event.get("subtype") and workflow:
             _start_slack_event_task(
                 request,
                 _handle_public_message_with_room_choice(
@@ -3715,11 +3843,19 @@ async def _handle_mention_with_context(event: dict):
             return
         
         agent = get_agent()
+        room = _community_room(settings, event)
+        snapshot = event.get("_conversation_snapshot") if room else None
+        if room and not isinstance(snapshot, conversation.Snapshot) and event.get("type") == "app_mention":
+            snapshot = await _get_addressing_history(event)
+            if snapshot is None:
+                return None
         result = await agent.handle_mention(
             text=text,
             user_id=user_id,
             channel_id=channel_id,
             thread_ts=thread_ts,
+            **({"conversation_snapshot": snapshot, "community_room": room}
+               if room and isinstance(snapshot, conversation.Snapshot) else {}),
             param_overrides=param_overrides if isinstance(param_overrides, dict) else None,
             current_message_ts=event.get("ts"),
             event_files=event_files,
@@ -3749,6 +3885,28 @@ async def _handle_mention_with_context(event: dict):
 
         response = None
         if result.get("message") and not result.get("suppress_post"):
+            if (room and isinstance(snapshot, conversation.Snapshot)
+                    and (snapshot.recalled or not result.get("skill_used"))):
+                from .community.history import confirm_rows
+                try:
+                    async with asyncio.timeout(4):
+                        sources = snapshot.recalled
+                        if not result.get("skill_used"):
+                            # Include the signed question, even for an empty thread.
+                            # Batch with recent evidence from the same Slack window.
+                            trigger = dict(
+                                ts=event["ts"], thread_ts=thread_ts, user=user_id, text=text,
+                                role="member", provenance=("slack_thread" if thread_ts != event["ts"]
+                                                           else "slack_channel"),
+                            )
+                            sources = (*snapshot.delivery_rows(text, user_id), trigger)
+                        current = await asyncio.to_thread(confirm_rows, settings, room, sources)
+                except Exception as exc:
+                    print(f"ROOM_VALIDATION_UNAVAILABLE error_type={type(exc).__name__}")
+                    current = False
+                if not current:
+                    print("ROOM_RECALL_WITHDRAWN")
+                    return None
             post_kwargs = {
                 "channel": channel_id,
                 "text": result["message"],
@@ -3764,7 +3922,7 @@ async def _handle_mention_with_context(event: dict):
             if outcome_key:
                 post_kwargs["client_msg_id"] = str(uuid5(NAMESPACE_URL, outcome_key))
             try:
-                response = post_message(**post_kwargs)
+                response = await asyncio.to_thread(post_message, **post_kwargs)
             except Exception as exc:
                 slack_error = getattr(exc, "response", None)
                 if not outcome_key or slack_error is None or slack_error.get("error") != "duplicate_message":
@@ -4349,6 +4507,33 @@ def require_internal_public_roo(
             status_code=401,
             detail="Invalid internal mention credentials",
         )
+
+
+@app.post("/api/community-event")
+async def community_event(request: Request, settings: Settings = Depends(get_settings)):
+    """The backend identifies a source. It cannot inject a transcript or author."""
+    from .community.native import NativeUnavailable
+    require_internal_public_roo(request, settings, settings.ROO_NATIVE_EVENT_KEY)
+    body = await request.body()
+    if len(body) > 2048:
+        raise HTTPException(status_code=413, detail="Invalid event")
+    try:
+        payload = json.loads(body)
+        room_delivery.native_grant(settings, payload)
+        if (set(payload) == {"installation_id", "channel_id", "source_event_id"}
+                and isinstance(payload["source_event_id"], str)
+                and re.fullmatch(r"[a-f0-9]{64}", payload["source_event_id"])):
+            # Persist only identifiers before allowing the backend to advance.
+            # Inference and the human reply grace period run asynchronously.
+            await asyncio.to_thread(inbox.enqueue, settings, payload)
+            start_slack_action(inbox.run(settings, payload, room_delivery.native_event))
+            return {"status": "pending"}
+        result = await room_delivery.native_event(settings, payload)
+    except inbox.InboxUnavailable:
+        raise HTTPException(status_code=503, detail="Unable to accept room event") from None
+    except (ValueError, TypeError, NativeUnavailable, OSError):
+        raise HTTPException(status_code=422, detail="Unverified room event") from None
+    return {"status": result}
 
 
 @app.post("/api/chat-command")

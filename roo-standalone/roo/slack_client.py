@@ -366,6 +366,7 @@ def get_thread_messages(
                     "subtype": msg.get("subtype"),
                     "bot_id": msg.get("bot_id"),
                     "app_id": msg.get("app_id"),
+                    **({"edited": msg["edited"]} if msg.get("edited") else {}),
                     "is_bot": bool(msg.get("bot_id") or msg.get("bot_profile")),
                     **({} if authors_only else {"text": msg.get("text", ""), "files": msg.get("files", [])}),
                     **({
@@ -455,13 +456,15 @@ def get_recent_channel_messages(
 
 def _normalize_slack_message(message: Dict[str, Any]) -> Dict[str, Any]:
     return {
+        **({"edited": message["edited"]} if message.get("edited") else {}),
         "user": message.get("user", ""),
         "text": message.get("text", ""),
         "ts": message.get("ts", ""),
         "thread_ts": message.get("thread_ts"),
         "subtype": message.get("subtype"),
         "bot_id": message.get("bot_id"),
-        "is_bot": bool(message.get("bot_id")),
+        "app_id": message.get("app_id"),
+        "is_bot": bool(message.get("bot_id") or message.get("bot_profile")),
         "files": message.get("files", []),
         "reply_count": int(message.get("reply_count") or 0),
     }

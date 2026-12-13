@@ -4,6 +4,38 @@ A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
 
+## 2026-12-14
+
+- Scoped the Community Roo reader, style and reply policy to verified rooms.
+  Added a single-channel public release setting, a separate joined-public
+  setting, rollback to off and read-only checks for older database layouts.
+  Tested the rollout settings, isolation and synthetic Slack replies offline.
+- Checked current channel access before using history and rechecked the
+  question before sending a conversational answer. A failed preflight now
+  restores the previous checkout and image without restarting live services.
+  Added tests for withdrawn access, changed triggers, rollback and aggregate
+  diagnostics that keep raw Slack logs out of public release runs.
+
+## 2026-12-13
+
+- Shared one anchored Slack context across the classifier and answer. Added
+  scoped room history, multi-speaker follow-ups, native public Chat callbacks,
+  and separate private Hermes task admission. [Verification and limits](docs/community-conversations.md)
+  include replay, late edits, interrupted deliveries, and a synthetic week.
+  No production switch, database schema or membership changed.
+
+- Removed stock replies from room banter. A model can write a line from
+  recent public context and a second pass can veto it. Admin and sensitive
+  contexts get plain handling. [Replayed 24 synthetic conversations](tests/evals/community/)
+  with recorded responses and checked the writer and editor offline.
+- [Reviewed Community Roo](docs/community-roo-cloud-review.md) and added opt-in
+  humour, per-request chat model selection and distinct bot speaker labels.
+  Tested real routing and request construction with mocked transports.
+- Bound room decisions to fresh evidence and added local draft reservations,
+  durable revocation, registration watches and private help reminders. Offline
+  checks cover concurrent access, restarts, pagination, changed audiences and
+  late replies. No background listener, inference trial or delivery enabled.
+
 ## 2026-12-11
 
 - Added an opt-in native boost route lookup for the shared Slack boost room.

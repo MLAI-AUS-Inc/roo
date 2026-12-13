@@ -16,6 +16,12 @@ For the wider platform map, start with
 coding agents must read [`.agents/AGENTS.md`](.agents/AGENTS.md). Repository
 quality work is recorded in the [improvement log](IMPROVEMENT_LOG.md).
 
+See [Community Roo conversations](docs/community-conversations.md) for the
+Slack and MLAI Chat readers, room controls, model-led responses, private
+Hermes reviews and verification steps. The [initial cloud review](docs/community-roo-cloud-review.md)
+and [offline prototype](plans/2026-12-13-text-first-community-roo.md)
+record earlier design work. The new capabilities start disabled.
+
 ## Repository layout
 
 ```text
