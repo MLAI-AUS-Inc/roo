@@ -213,6 +213,9 @@ async def test_timeout_is_uncertain_without_retry(monkeypatch):
 class TestLauncher(DockerTaskLauncher):
     __test__ = False
 
+    async def verify_broker(self):
+        pass
+
     async def limit(self, machine):
         pass
 

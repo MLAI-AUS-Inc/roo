@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 from .config import WorkerConfig
@@ -44,13 +45,17 @@ class DockerTaskLauncher:
             raise RuntimeError("Docker lifecycle operation failed")
         return output
 
-    async def preflight(self):
-        if os.getuid() != self.config.runtime_uid or os.getgid() != self.config.runtime_gid:
-            raise ValueError("Run the controller as the configured dedicated runtime UID/GID")
+    async def verify_broker(self, *, allow_orphans=False):
+        """A poll signals readiness to the backend. Check the actual route first."""
         if (self.config.network, self.config.web_network) != tuple(SANDBOX_BRIDGES):
             raise ValueError("Sandbox network names must match the installed host firewall policy")
+        backend = urlsplit(self.config.backend_origin)
+        if backend.scheme != "https" or not backend.hostname or backend.port not in (None, 443):
+            raise ValueError("The broker requires an HTTPS backend on port 443")
+        broker_id = None
         networks = [self.config.network, self.config.web_network]
         for name in networks:
+            found = False
             network = json.loads(await self._command("network", "inspect", name))
             if len(network) != 1 or network[0].get("Internal") is not True:
                 raise ValueError("Hermes requires an internal Docker network")
@@ -63,8 +68,26 @@ class DockerTaskLauncher:
                                   and labels.get("com.docker.compose.service") == "hermes-broker")
                 own_orphan = (labels.get("au.mlai.hermes.managed") == "true"
                               and labels.get("au.mlai.hermes.worker") == self.config.worker_id)
-                if not infrastructure and not own_orphan:
+                if infrastructure:
+                    state = peer[0].get("State") or {}
+                    env = peer[0]["Config"].get("Env") or []
+                    hosts = [v for v in env if v.startswith("ROO_HERMES_BACKEND_HOST=")]
+                    if (found or broker_id not in (None, container_id)
+                            or state.get("Running") is not True
+                            or (state.get("Health") or {}).get("Status") != "healthy"
+                            or (peer[0].get("HostConfig") or {}).get("PortBindings")
+                            or hosts != ["ROO_HERMES_BACKEND_HOST=" + backend.hostname]):
+                        raise ValueError("Invalid or unhealthy Hermes broker")
+                    broker_id, found = container_id, True
+                elif not (allow_orphans and own_orphan and name == self.config.network):
                     raise ValueError("An unrelated container shares the task network")
+            if not found:
+                raise ValueError("Missing Hermes broker")
+
+    async def preflight(self):
+        if os.getuid() != self.config.runtime_uid or os.getgid() != self.config.runtime_gid:
+            raise ValueError("Run the controller as the configured dedicated runtime UID/GID")
+        await self.verify_broker(allow_orphans=True)
         boundary = await self._privileged_check("/usr/local/sbin/roo-hermes-network", "check")
         if boundary.get("networks") != SANDBOX_BRIDGES or boundary.get("host_input_drop") is not True:
             raise ValueError("Host network isolation could not be verified")

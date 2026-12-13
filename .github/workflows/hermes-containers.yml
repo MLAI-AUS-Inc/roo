@@ -1,0 +1,36 @@
+name: Hermes container checks
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/hermes-containers.yml'
+      - 'roo-standalone/hermes/**'
+      - 'roo-standalone/roo/hermes/**'
+      - 'roo-standalone/roo/proactive/**'
+      - 'roo-standalone/docker-compose.hermes-infrastructure.yml'
+      - 'tests/community/hermes_containers.py'
+
+permissions:
+  contents: read
+
+jobs:
+  containers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: roo-standalone
+    env:
+      ROO_HERMES_BACKEND_HOST: backend.invalid
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Start isolated broker with an invalid upstream
+        run: docker compose -f docker-compose.hermes-infrastructure.yml up --build --wait --wait-timeout 95
+      - name: Build pinned ACP image without publishing
+        run: docker build --network=none -t roo-hermes:ci -f hermes/Dockerfile .
+      - name: Check real Docker network, broker and ACP handshake without credentials
+        run: PYTHONPATH=. python3 ../tests/community/hermes_containers.py
+      - name: Stop disposable broker
+        if: always()
+        run: docker compose -f docker-compose.hermes-infrastructure.yml down
