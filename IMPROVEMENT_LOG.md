@@ -4,6 +4,25 @@ A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
 
+## 2026-12-13
+
+- F10: Reject Gemini Nano Banana models during startup and deployment preflight
+  validation. Offline regressions cover the router, contextual classifier, and
+  responder model settings.
+
+- F10 review follow-up: Preflight rejects retired GPT-3.5 models and invalid
+  vision or simulated-patient model settings. Structured OpenAI requests omit
+  reasoning controls for non-reasoning models. Tests cover the preflight
+  errors, valid vision overrides, and both structured Responses API paths.
+
+## 2026-12-12
+
+- F10 review follow-up: coworking report summaries use the same router client as
+  report intent extraction. Startup and deployment preflight validate provider
+  settings, and contextual model overrides keep their compatible endpoint.
+  Offline tests cover incompatible models, active defaults, endpoint selection,
+  and separate request timeouts and retry limits.
+
 ## 2026-12-11
 
 - Added an opt-in native boost route lookup for the shared Slack boost room.
@@ -162,6 +181,17 @@ are labelled as such.
   blocking after five attempts. It posts no "approval is pending" thread reply
   for this case. Other 503 answers keep the existing retry budget. The boost
   moderation and backend client suites passed 120 tests.
+## 2026-11-28
+
+- F10: the router and contextual addressing use their own tool-calling client
+  (`ROUTER_PROVIDER`, default openai), so adding a Google key no longer sends
+  OpenAI router models to the Gemini endpoint. Optional `LLM_PROVIDER` and
+  `LLM_MODEL` make the responder explicit. Startup rejects router providers
+  without tool calling, missing role keys and models that belong to another
+  provider, and warns when OpenAI-only vision or specialist roles have no key.
+  Google-only deployments can select Gemini explicitly. The router and default
+  responder now use independent SDK timeouts and retry limits. The developer
+  environment template documents defaults and CI runs the provider-role suite.
 
 ## 2026-11-27
 

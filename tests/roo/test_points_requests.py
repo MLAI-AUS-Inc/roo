@@ -3069,7 +3069,7 @@ def coworking_chart_uploads(monkeypatch, request):
         async def offline_chat(*args, **kwargs):
             raise RuntimeError("LLM disabled in report tests")
 
-        patch_skill_dependency(monkeypatch, 'chat', offline_chat)
+        patch_skill_dependency(monkeypatch, 'get_router_client', lambda: SimpleNamespace(chat=offline_chat))
     return uploads
 
 
@@ -3514,7 +3514,7 @@ async def test_coworking_report_last_week_compares_week_prior(monkeypatch):
     async def fail_chat(*args, **kwargs):
         raise RuntimeError("no llm in deterministic comparison test")
 
-    patch_skill_dependency(monkeypatch, 'chat', fail_chat)
+    patch_skill_dependency(monkeypatch, 'get_router_client', lambda: SimpleNamespace(chat=fail_chat))
     monkeypatch.setattr("roo.utils.get_current_date", lambda: date(2026, 5, 4))
     client = FakeCoworkingReportClient(
         reports_by_range={
@@ -3559,7 +3559,7 @@ async def test_coworking_report_previous_period_uses_same_length_range(monkeypat
     async def fail_chat(*args, **kwargs):
         raise RuntimeError("no llm in deterministic comparison test")
 
-    patch_skill_dependency(monkeypatch, 'chat', fail_chat)
+    patch_skill_dependency(monkeypatch, 'get_router_client', lambda: SimpleNamespace(chat=fail_chat))
     client = FakeCoworkingReportClient(
         reports_by_range={
             ("2026-01-08", "2026-01-14"): make_coworking_report(
@@ -3628,7 +3628,7 @@ async def test_coworking_report_busiest_day_last_month(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_coworking_report_trends_and_recommendations_use_gpt54(monkeypatch):
+async def test_coworking_report_trends_and_recommendations_use_router_client(monkeypatch):
     captured = {}
 
     async def fake_chat(messages, **kwargs):
@@ -3644,7 +3644,7 @@ async def test_coworking_report_trends_and_recommendations_use_gpt54(monkeypatch
             )
         )
 
-    patch_skill_dependency(monkeypatch, 'chat', fake_chat)
+    patch_skill_dependency(monkeypatch, 'get_router_client', lambda: SimpleNamespace(chat=fake_chat))
     monkeypatch.setattr("roo.utils.get_current_date", lambda: date(2026, 4, 28))
     client = FakeCoworkingReportClient(
         reports_by_range={
@@ -3668,7 +3668,7 @@ async def test_coworking_report_trends_and_recommendations_use_gpt54(monkeypatch
         skill=SimpleNamespace(name="mlai-points"),
     )
 
-    assert captured["kwargs"]["model"] == executor._generate_coworking_llm_response.__globals__["get_settings"]().ROUTER_MODEL
+    assert captured["kwargs"]["reasoning_effort"] == "low"
     assert "active coworking bookings" in captured["messages"][1]["content"]
     assert "*Interpretation*" in result
     assert "Usage is concentrated mid-week." in result
@@ -3679,7 +3679,7 @@ async def test_coworking_report_gpt_failure_falls_back_to_deterministic_summary(
     async def fail_chat(*args, **kwargs):
         raise RuntimeError("gpt unavailable")
 
-    patch_skill_dependency(monkeypatch, 'chat', fail_chat)
+    patch_skill_dependency(monkeypatch, 'get_router_client', lambda: SimpleNamespace(chat=fail_chat))
     monkeypatch.setattr("roo.utils.get_current_date", lambda: date(2026, 4, 28))
     client = FakeCoworkingReportClient(
         reports_by_range={

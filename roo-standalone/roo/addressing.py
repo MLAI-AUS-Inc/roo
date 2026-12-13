@@ -8,7 +8,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Optional, Sequence
 
-from .llm import chat_tools
+from .llm import contextual_chat_tools
 
 
 RESPOND = "respond"
@@ -172,7 +172,7 @@ async def _classify_with_llm(
     }
     if model:
         kwargs["model"] = model
-    call = await chat_tools(
+    call = await contextual_chat_tools(
         [
             {"role": "system", "content": ADDRESSING_SYSTEM_PROMPT},
             {

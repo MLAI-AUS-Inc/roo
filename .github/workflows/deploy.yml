@@ -165,6 +165,7 @@ jobs:
           python -m pytest ../tests/roo/test_conversation_replies.py -q
           # Exact offline nodes: "not live" also deselects tests named "delivered".
           python -m pytest ../tests/roo/test_capability_honesty.py::test_agenda_reply_screen_accepts_curly_apostrophe_disclosure ../tests/roo/test_capability_honesty.py::test_agenda_reply_screen_rejects_observed_unsupported_redirects ../tests/roo/test_capability_honesty.py::test_unverified_agenda_success_is_not_delivered -q
+          python -m pytest ../tests/roo/test_llm_provider_roles.py -q
           python -m pytest ../tests/roo/test_router_v2.py -q
           python -m pytest ../tests/roo/test_agent_router_v2_wiring.py -q
           python -m pytest ../tests/roo/test_agent_routing.py -q
@@ -606,7 +607,7 @@ jobs:
             # migration before any new application process can report ready.
             docker compose --env-file .env -f ../infra/docker-compose.yml build roo
             docker compose --env-file .env -f ../infra/docker-compose.yml run -T --rm --no-deps roo python -c \
-              'from roo.config import get_settings, validate_runtime_security; settings = get_settings(); assert settings.BOOST_POST_ENFORCEMENT_REQUIRED; validate_runtime_security(settings)' </dev/null
+              'from roo.config import get_settings, validate_llm_roles, validate_runtime_security; settings = get_settings(); assert settings.BOOST_POST_ENFORCEMENT_REQUIRED; validate_runtime_security(settings); validate_llm_roles(settings)' </dev/null
 
             if [ "$COWORKING_INTENTS_V3_MIGRATION_APPROVED" = "true" ]; then
               # Stop every process that can write the shared SQLite volume
