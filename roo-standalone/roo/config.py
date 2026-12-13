@@ -922,10 +922,18 @@ def _model_matches(provider: str, model: str) -> bool:
             "claude-3-5-sonnet-20241022",
         }
     return (
-        bool(re.match(r"^(gpt-(?:3\.5|[456])|o[134])(?:[.o-]|$)", slug))
+        bool(re.match(r"^(gpt-[456]|o[134])(?:[.o-]|$)", slug))
         and slug not in {"o1-preview", "o1-mini"}
         and not re.search(r"-(audio|realtime|transcribe|tts|image|instruct|search-preview|pro)(-|$)", slug)
     )
+
+
+def _supports_openai_image_input(model: str) -> bool:
+    slug = model.strip().lower().removeprefix("ft:").partition(":")[0]
+    return bool(re.match(
+        r"^(?:gpt-(?:4o|4\.1|[56])(?:[.-]|$)|(?:o1|o3|o4-mini)(?:-\d{4}-\d{2}-\d{2})?$)",
+        slug,
+    ))
 
 
 def contextual_llm_provider(settings: Settings, model: Optional[str] = None) -> str:
@@ -990,17 +998,27 @@ def validate_llm_roles(settings: Settings) -> list[str]:
     if responder:
         check_model("responder", "LLM_MODEL", responder, (settings.LLM_MODEL or "").strip())
 
-    # Vision and specialists are hardwired to OpenAI via get_llm_client("openai").
+    # Vision and specialists use the OpenAI endpoint.
     from .linear_inference import LINEAR_PROJECT_REASONING_MODEL, LINEAR_SKILL_MODEL
 
+    vision_model = settings.OPENAI_VISION_MODEL.strip()
+    if not vision_model:
+        errors.append("vision: OPENAI_VISION_MODEL must not be blank")
+    elif not _model_matches("openai", vision_model) or not _supports_openai_image_input(vision_model):
+        errors.append(f"vision: OPENAI_VISION_MODEL={vision_model!r} must support image input on OpenAI")
+
+    sim_patient_model = settings.SIM_PATIENT_MODEL.strip()
+    if not sim_patient_model:
+        errors.append("specialist: SIM_PATIENT_MODEL must not be blank")
+    else:
+        check_model("specialist", "SIM_PATIENT_MODEL", "openai", sim_patient_model)
+
     for setting, model in (
-        ("OPENAI_VISION_MODEL", settings.OPENAI_VISION_MODEL),
-        ("SIM_PATIENT_MODEL", settings.SIM_PATIENT_MODEL),
-        ("ROO_POINTS_CLAIM_MODEL", settings.ROO_POINTS_CLAIM_MODEL),
+        ("ROO_POINTS_CLAIM_MODEL", (settings.ROO_POINTS_CLAIM_MODEL or "").strip()),
         ("LINEAR_SKILL_MODEL", LINEAR_SKILL_MODEL),
         ("LINEAR_PROJECT_REASONING_MODEL", LINEAR_PROJECT_REASONING_MODEL),
     ):
-        check_model("vision/specialist", setting, "openai", model)
+        check_model("specialist", setting, "openai", model)
     if not settings.OPENAI_API_KEY:
         warnings.append(
             "OPENAI_API_KEY missing: vision, sim patient, ward, Linear and hackathon specialists are unavailable"

@@ -157,6 +157,10 @@ class BaseLLMClient(ABC):
         )
 
 
+def _is_openai_reasoning_model(model: str) -> bool:
+    return model.startswith(("gpt-5", "gpt-6", "o1", "o3", "o4"))
+
+
 class OpenAIClient(BaseLLMClient):
     """Client for OpenAI API (also used for Gemini via compatibility layer)."""
     
@@ -178,7 +182,7 @@ class OpenAIClient(BaseLLMClient):
         """Send chat completion request."""
         model = kwargs.get("model", self.model)
         # Newer OpenAI models (gpt-5+, o-series) have different param requirements
-        is_reasoning_model = model.startswith(("gpt-5", "gpt-6", "o1", "o3", "o4"))
+        is_reasoning_model = _is_openai_reasoning_model(model)
         max_tokens_key = "max_completion_tokens" if is_reasoning_model else "max_tokens"
         create_kwargs = {
             "model": model,
@@ -241,7 +245,7 @@ class OpenAIClient(BaseLLMClient):
             if call is None:
                 raise ToolCallParseError("model_tool_call_missing")
         else:
-            is_reasoning_model = model.startswith(("o1", "o3", "o4"))
+            is_reasoning_model = _is_openai_reasoning_model(model)
             max_tokens_key = "max_completion_tokens" if is_reasoning_model else "max_tokens"
             # Reasoning models spend completion tokens on internal reasoning before
             # emitting the tool call — give them headroom or they return nothing.
@@ -315,7 +319,7 @@ class OpenAIClient(BaseLLMClient):
                 "max_output_tokens": kwargs.get("max_tokens", 700),
             }
             reasoning_effort = kwargs.get("reasoning_effort")
-            if reasoning_effort:
+            if reasoning_effort and _is_openai_reasoning_model(model):
                 create_kwargs["reasoning"] = {"effort": reasoning_effort}
             if kwargs.get("safety_identifier"):
                 create_kwargs["safety_identifier"] = kwargs["safety_identifier"]
@@ -391,7 +395,7 @@ class OpenAIClient(BaseLLMClient):
             "store": bool(kwargs.get("store", False)),
         }
         reasoning_effort = kwargs.get("reasoning_effort")
-        if reasoning_effort:
+        if reasoning_effort and _is_openai_reasoning_model(model):
             create_kwargs["reasoning"] = {"effort": reasoning_effort}
         if kwargs.get("max_output_tokens"):
             create_kwargs["max_output_tokens"] = int(kwargs["max_output_tokens"])
@@ -644,8 +648,8 @@ async def extract_text_from_image(
     image_base64 = base64.b64encode(image_bytes).decode("ascii")
     data_url = f"data:{mime_type};base64,{image_base64}"
     client = AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
-    selected_model = model or settings.OPENAI_VISION_MODEL
-    token_key = "max_completion_tokens" if selected_model.startswith(("gpt-5", "gpt-6", "o1", "o3")) else "max_tokens"
+    selected_model = (model or settings.OPENAI_VISION_MODEL).strip()
+    token_key = "max_completion_tokens" if _is_openai_reasoning_model(selected_model) else "max_tokens"
     response = await client.chat.completions.create(
         model=selected_model,
         messages=[

@@ -10,6 +10,11 @@ are labelled as such.
   validation. Offline regressions cover the router, contextual classifier, and
   responder model settings.
 
+- F10 review follow-up: Preflight rejects retired GPT-3.5 models and invalid
+  vision or simulated-patient model settings. Structured OpenAI requests omit
+  reasoning controls for non-reasoning models. Tests cover the preflight
+  errors, valid vision overrides, and both structured Responses API paths.
+
 ## 2026-12-12
 
 - F10 review follow-up: coworking report summaries use the same router client as

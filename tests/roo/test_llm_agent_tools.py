@@ -81,6 +81,21 @@ def test_agent_with_tools_executes_and_returns_final_text():
     } in fake.calls[1]["input"]
 
 
+def test_agent_with_tools_omits_reasoning_for_non_reasoning_model():
+    model = "gpt-4o-mini"
+    fake = FakeResponses([SimpleNamespace(output=[], output_text="ok", model=model)])
+    client = OpenAIClient.__new__(OpenAIClient)
+    client.model = model
+    client.client = SimpleNamespace(responses=fake)
+
+    result = _run(client.agent_with_tools(
+        [{"role": "user", "content": "hello"}], [], lambda *_: None, reasoning_effort="low",
+    ))
+
+    assert result.content == "ok"
+    assert "reasoning" not in fake.calls[0]
+
+
 def test_openai_request_client_applies_bounded_timeout_and_zero_retries():
     class RootClient:
         def __init__(self):
@@ -100,7 +115,8 @@ def test_openai_request_client_applies_bounded_timeout_and_zero_retries():
     assert root.calls == [{"timeout": 20.0, "max_retries": 0}]
 
 
-def test_responses_parse_forwards_reasoning_and_output_bounds():
+@pytest.mark.parametrize("model", ["gpt-5.6-sol", "gpt-4o-mini"])
+def test_responses_parse_uses_compatible_reasoning_and_output_bounds(model):
     class ParsedResult(BaseModel):
         value: str
 
@@ -113,7 +129,7 @@ def test_responses_parse_forwards_reasoning_and_output_bounds():
             return SimpleNamespace(output_parsed=ParsedResult(value="ok"))
 
     client = OpenAIClient.__new__(OpenAIClient)
-    client.model = "gpt-5.6-sol"
+    client.model = model
     responses = FakeParsedResponses()
     client.client = SimpleNamespace(responses=responses)
 
@@ -124,7 +140,7 @@ def test_responses_parse_forwards_reasoning_and_output_bounds():
                 {"role": "user", "content": "Create the task."},
             ],
             ParsedResult,
-            model="gpt-5.6-sol",
+            model=model,
             reasoning_effort="high",
             max_output_tokens=3_000,
             store=False,
@@ -132,8 +148,11 @@ def test_responses_parse_forwards_reasoning_and_output_bounds():
     )
 
     assert result.value == "ok"
-    assert responses.calls[0]["model"] == "gpt-5.6-sol"
-    assert responses.calls[0]["reasoning"] == {"effort": "high"}
+    assert responses.calls[0]["model"] == model
+    if model == "gpt-5.6-sol":
+        assert responses.calls[0]["reasoning"] == {"effort": "high"}
+    else:
+        assert "reasoning" not in responses.calls[0]
     assert responses.calls[0]["max_output_tokens"] == 3_000
     assert responses.calls[0]["store"] is False
 

@@ -176,6 +176,29 @@ def test_nano_banana_is_rejected_for_llm_roles(setting):
         validate_llm_roles(_settings(**overrides))
 
 
+@pytest.mark.parametrize("model", ["gpt-3.5-turbo", "gpt-3.5-turbo-0125", "ft:gpt-3.5-turbo-0125:org:roo"])
+def test_router_rejects_retired_gpt35_family(model):
+    with pytest.raises(ValueError, match="ROUTER_MODEL"):
+        validate_llm_roles(_settings(OPENAI_API_KEY="fake", ROUTER_MODEL=model))
+
+
+@pytest.mark.parametrize("setting", ["OPENAI_VISION_MODEL", "SIM_PATIENT_MODEL"])
+@pytest.mark.parametrize("value", ["", "  "])
+def test_required_specialist_models_cannot_be_blank(setting, value):
+    with pytest.raises(ValueError, match=rf"{setting} must not be blank"):
+        validate_llm_roles(_settings(OPENAI_API_KEY="fake", **{setting: value}))
+
+
+def test_vision_requires_a_model_with_image_input():
+    with pytest.raises(ValueError, match="OPENAI_VISION_MODEL"):
+        validate_llm_roles(_settings(OPENAI_API_KEY="fake", OPENAI_VISION_MODEL="o3-mini"))
+
+
+@pytest.mark.parametrize("model", ["gpt-6.1-terra", "gpt-4.1", "ft:gpt-4o-2024-08-06:org:roo"])
+def test_vision_accepts_supported_image_models(model):
+    assert validate_llm_roles(_settings(OPENAI_API_KEY="fake", OPENAI_VISION_MODEL=model)) == []
+
+
 def test_anthropic_responder_uses_active_default(use_settings):
     settings = use_settings(OPENAI_API_KEY="fake", ANTHROPIC_API_KEY="fake", LLM_PROVIDER="anthropic")
     assert validate_llm_roles(settings) == []
