@@ -17,11 +17,23 @@ class ChatAwardRetryableError(RuntimeError):
     """The original verified command must retry with its existing operation key."""
 
 
-def _label(value: str) -> str:
+def slack_plain_label(value: str) -> str:
     """Render database labels as plain Slack text, never mention syntax."""
     value = " ".join(value.split())[:200]
     value = re.sub(r"[*_~`]", "", value)
     return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def confirmed_manual_award(result, *, profile_id=None, slack_id=None) -> bool:
+    """Check the ledger receipt and the exact recipient selected for this call."""
+    recipient = result.get("recipient") if isinstance(result, dict) else None
+    if not (isinstance(recipient, dict) and result.get("success") is True
+            and result.get("ledger_id") and type(result.get("created")) is bool
+            and type(result.get("replayed")) is bool and result["created"] != result["replayed"]):
+        return False
+    if profile_id:
+        return recipient.get("kind") == "mlai_profile" and recipient.get("profile_id") == profile_id
+    return bool(slack_id and recipient.get("slack_user_id") == slack_id)
 
 
 def _mask_labels(text: str, context: VerifiedBridgeContext):
@@ -121,7 +133,7 @@ async def award_bridge_points(
     targets, unresolved = _beneficiaries(context, beneficiary_text, bot_user_id)
     if not targets:
         if unresolved:
-            names = ", ".join(_label(label) for label in unresolved)
+            names = ", ".join(slack_plain_label(label) for label in unresolved)
             return (f"I couldn't resolve these beneficiary selections: {names}. "
                     "Check any earlier outcome before selecting them again with the MLAI Chat @ mention picker.")
         return ("Who should receive the points? Select the beneficiary using the MLAI Chat @ mention picker "
@@ -143,21 +155,13 @@ async def award_bridge_points(
                 target_profile_id=target.profile_id,
                 idempotency_key=f"roo-chat-award:{context.source_event_id}:{target.profile_id}",
             )
-            recipient = result.get("recipient") if isinstance(result, dict) else None
-            if (not isinstance(recipient, dict)
-                    or result.get("success") is not True
-                    or recipient.get("kind") != "mlai_profile"
-                    or recipient.get("profile_id") != target.profile_id
-                    or not result.get("ledger_id")
-                    or type(result.get("created")) is not bool
-                    or type(result.get("replayed")) is not bool
-                    or result["created"] == result["replayed"]):
+            if not confirmed_manual_award(result, profile_id=target.profile_id):
                 raise RuntimeError("Invalid award confirmation")
-            outcomes.append(f"✅ Awarded {points} points to {_label(target.display_name) or 'the selected member'}.")
-            slack_user_id = recipient.get("slack_user_id")
+            outcomes.append(f"✅ Awarded {points} points to {slack_plain_label(target.display_name) or 'the selected member'}.")
+            slack_user_id = result["recipient"].get("slack_user_id")
             if result["created"] and isinstance(slack_user_id, str) and re.fullmatch(r"[UW][A-Z0-9]+", slack_user_id):
                 try:
-                    send_dm(slack_user_id, f"You received {points} Roo Points.\nReason: {_label(reason)}")
+                    send_dm(slack_user_id, f"You received {points} Roo Points.\nReason: {slack_plain_label(reason)}")
                 except Exception as exc:
                     # Notification errors never change the committed award.
                     logger.warning("Award DM failed source=%s error=%s", context.source_event_id, type(exc).__name__)
@@ -168,9 +172,9 @@ async def award_bridge_points(
                 # Keep the original Slack receipt retryable instead of asking
                 # for a fresh command, which would have a different source key.
                 raise ChatAwardRetryableError("Chat award outcome is pending") from exc
-            outcomes.append(f"❌ {_label(target.display_name) or 'The selected member'}: {_failure_message(exc)}")
+            outcomes.append(f"❌ {slack_plain_label(target.display_name) or 'The selected member'}: {_failure_message(exc)}")
     if unresolved:
-        names = ", ".join(_label(label) for label in unresolved)
+        names = ", ".join(slack_plain_label(label) for label in unresolved)
         outcomes.append(f"⚠️ I couldn't resolve these beneficiary selections: {names}. "
                         "Check any earlier outcome before requesting another award for them.")
-    return "\n".join(outcomes) + f"\n\nReason: {_label(reason)}"
+    return "\n".join(outcomes) + f"\n\nReason: {slack_plain_label(reason)}"

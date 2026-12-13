@@ -261,3 +261,25 @@ async def resolve_link_love_reply(event, *, slack_team_id, backend):
         raise MLAIBackendUnavailableError("Invalid reward actor context") from exc
     return {**event, "user": f"profile:{profile}", "text": actor["text"],
             "_link_love_actor_slack_id": slack_id, "_link_love_root_author": actor["is_root_author"]}
+
+
+async def resolve_thread_award_recipient(backend, *, workspace, channel, thread_ts, message_ts, sender):
+    """Resolve an app-attributed reply to its author, without granting command authority."""
+    context = {
+        "purpose": "thread_award_recipient", "workspace_id": workspace,
+        "channel_id": channel, "thread_ts": thread_ts, "message_id": message_ts,
+        "bridge_user_id": sender,
+    }
+    response = await backend.resolve_chat_bridge_actor(context)
+    body = response.json()
+    if response.status_code == 404 and isinstance(body, dict) and body.get("error") == "unknown_bridge_sender":
+        return None  # An unrelated Slack app posted the reply.
+    if (response.status_code != 200 or not isinstance(body, dict)
+            or any(body.get(k) != v for k, v in context.items())):
+        raise ValueError("Could not verify the bridged thread reply")
+    profile_id = _profile_id(body.get("actor_profile_id"))
+    alias, name = body.get("actor_slack_user_id"), body.get("display_name")
+    if (not isinstance(alias, str) or (alias and not re.fullmatch(r"[UW][A-Z0-9]+", alias))
+            or not isinstance(name, str) or not name.strip() or len(name) > 200):
+        raise ValueError("Invalid bridged commenter")
+    return BridgeRecipient(profile_id, name, slack_user_id=alias or None)

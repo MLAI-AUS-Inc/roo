@@ -6,6 +6,8 @@ are labelled as such.
 
 ## 2026-12-11
 
+- Added an opt-in native boost route lookup for the shared Slack boost room.
+  Offline tests cover paid mirrors, reviewed recaps and a pending bridge link.
 - Content Factory confirmation preserves its declared action through routing.
   Publish clicks now keep verification and execution in one tracked task, release
   fenced reservations after known pre-submission failures, and retain them after
@@ -19,6 +21,19 @@ are labelled as such.
   stale confirmations, delegated identities and a complete publish retry
   through the agent and executor; Linux article-flow coverage remains to be
   rerun.
+## 2026-12-08
+
+- #boost-my-socials posts that were not a recognised MLAI event recap were left
+  uncharged since 6 Dec when the classifier said "unclear" or "other_event", or
+  when the model call failed. Every root now takes exactly one path: MLAI recap
+  claims that match an MLAI-hosted event on MLAI's Luma calendar (last 60
+  days) go to Points Admin review, everything else is charged as a boost. Roo
+  logs `BOOST_ROUTE ts=… kind=…` for each root. Offline tests cover each
+  classifier verdict, model failure, posts without a link, early and late link
+  previews and duplicate charging.
+- Added tagged thread awards for Slack and verified MLAI Chat commenters.
+  Offline mention and delivery tests cover pagination, mixed identities,
+  duplicate comments, permissions, ledger receipts, allowance failures and replay.
 
 ## 2026-12-07
 

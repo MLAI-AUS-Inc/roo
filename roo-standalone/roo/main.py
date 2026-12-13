@@ -1039,7 +1039,10 @@ async def _explain_bridge_refusal(event: dict[str, Any], code: str, settings: Se
 async def _handle_points_claim_reply(event: dict[str, Any], *, slack_team_id: str, source: str) -> bool:
     """Give an open points claim the first look at its owner's thread reply."""
     from .points_claims import handle_thread_reply
+    from .thread_awards import is_thread_award_request
 
+    if is_thread_award_request(str(event.get("text") or "")):
+        return False
     try:
         return await handle_thread_reply(get_settings(), event, team_id=slack_team_id)
     except Exception as exc:
@@ -3597,8 +3600,27 @@ async def _handle_chat_link_love(event: dict):
     return await handle_link_love_reply(resolved)
 
 
+async def _native_boost_route(event: dict, settings: Settings, team: str) -> str | None:
+    if not getattr(settings, "EVENT_PHOTO_NATIVE_ROUTE_ENABLED", False):
+        return None
+    ts = event.get("ts")
+    if not ts or event.get("thread_ts") not in (None, "", ts) or not event_photos.is_member_message(event):
+        return None
+    # An exception releases the Slack receipt lease and lets Slack retry. Never
+    # create a paid admission or a recap review while the native route is unknown.
+    return await _make_mlai_backend_client().get_native_boost_route(
+        workspace_id=team,
+        channel_id=event["channel"],
+        root_message_ts=ts,
+        poster_slack_id=event["user"],
+    )
+
+
 async def _handle_shared_boost_message(event: dict, settings: Settings, team: str) -> None:
-    if await event_photos.handle_message(event, settings, team):
+    route = await _native_boost_route(event, settings, team)
+    if route == "recap":
+        return
+    if route is None and await event_photos.handle_message(event, settings, team):
         return
     if not getattr(settings, "BOOST_LINK_LOVE_ENABLED", False):
         return
@@ -3619,7 +3641,11 @@ async def _handle_shared_boost_edit(event: dict, settings: Settings, team: str) 
     if (getattr(settings, "BOOST_POST_MODERATION_ENABLED", False)
             and event["channel"] == getattr(settings, "BOOST_LINK_LOVE_CHANNEL_ID", "")):
         await handle_boost_root_edit(event)
-    await event_photos.handle_preview_change(event, settings, team)
+    root = event.get("message")
+    if isinstance(root, dict):
+        route = await _native_boost_route({**root, "channel": event["channel"]}, settings, team)
+        if route is None:
+            await event_photos.handle_preview_change(event, settings, team)
 
 
 async def _handle_event_photo_reaction(event: dict, settings: Settings, team: str) -> None:
@@ -3712,6 +3738,7 @@ async def _handle_mention_with_context(
 ):
     """Handle one Slack message that has passed the addressing gate."""
     retry_bridge_award = False
+    thread_award_outcome = None
     try:
         user_id = event.get("user")
         text = event.get("text", "")
@@ -3762,6 +3789,10 @@ async def _handle_mention_with_context(
             and result_data.get("action") in {"award", "award_points"}
         )
 
+        if (result.get("skill_used") == "mlai-points (fast)"
+                and result_data.get("action") == "award_thread_points"):
+            thread_award_outcome = f"roo-thread-outcome:{event.get('_slack_team_id')}:{channel_id}:{event.get('ts')}"
+
         response = None
         if result.get("message") and not result.get("suppress_post"):
             post_kwargs = {
@@ -3772,21 +3803,24 @@ async def _handle_mention_with_context(
             if result.get("blocks"):
                 post_kwargs["blocks"] = result["blocks"]
             bridge_context = event.get("_verified_bridge_context") if retry_bridge_award else None
-            if bridge_context is not None:
-                post_kwargs["client_msg_id"] = str(uuid5(
-                    NAMESPACE_URL,
-                    f"roo-chat-outcome:{bridge_context.source_event_id}",
-                ))
+            outcome_key = (
+                f"roo-chat-outcome:{bridge_context.source_event_id}" if bridge_context is not None
+                else thread_award_outcome
+            )
+            if outcome_key:
+                post_kwargs["client_msg_id"] = str(uuid5(NAMESPACE_URL, outcome_key))
             try:
                 response = post_message(**post_kwargs)
             except Exception as exc:
                 slack_error = getattr(exc, "response", None)
-                if bridge_context is None or slack_error is None or slack_error.get("error") != "duplicate_message":
+                if not outcome_key or slack_error is None or slack_error.get("error") != "duplicate_message":
                     raise
                 response = {"error": "duplicate_message"}
-            if bridge_context is not None and (not response or not (
+            if outcome_key and (not response or not (
                 response.get("ok") or response.get("error") == "duplicate_message"
             )):
+                if thread_award_outcome:
+                    raise RuntimeError("Award outcome notification was not confirmed")
                 raise RuntimeError("Chat outcome notification was not confirmed")
             binding = result.get("confirmation_binding")
             if binding is not None and response and response.get("ok") is True:
@@ -3810,6 +3844,10 @@ async def _handle_mention_with_context(
         print(f"❌ Error handling mention error_type={e.__class__.__name__}")
         from .points_awards import ChatAwardRetryableError
 
+        if thread_award_outcome:
+            # A ledger operation may already have committed. Release the receipt
+            # for redelivery of this command instead of inviting a new award.
+            raise
         if event.get("_verified_bridge_context") is not None and (
             retry_bridge_award or isinstance(e, ChatAwardRetryableError)
         ):

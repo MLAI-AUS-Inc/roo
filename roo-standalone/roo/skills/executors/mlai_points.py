@@ -17,7 +17,8 @@ from difflib import SequenceMatcher
 from ..loader import Skill
 import asyncio
 import hashlib
-from ...points_awards import ChatAwardRetryableError
+from ...bridge_mentions import BridgeRecipient, VerifiedBridgeContext
+from ...points_awards import ChatAwardRetryableError, confirmed_manual_award, slack_plain_label
 from ...coworking_booking_intents import build_coworking_operation_id, coworking_failure_code, deliver_coworking_booking_notification, get_coworking_intent_store, is_retryable_coworking_exception
 from ...points_flex import build_points_flex_delete_blocks, build_points_flex_preview_blocks, get_points_flex_store, issue_points_flex_confirmation, issue_points_flex_deletion, parse_lifetime_earned
 from ...points_request_approval import build_points_request_metadata, build_points_request_record, remember_points_request_summary
@@ -4947,100 +4948,166 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
             if points < 0:
                 return "Crikey! I can only award positive points. 🚫"
             
-            # Award points to each target user
-            results = []
-            errors = []
-            for target_id in sorted(set(target_slack_ids)):
-                try:
-                    # Deduplication: Link Slack ID to existing email user if needed
-                    try:
-                        # Check if this Slack ID is already known
-                        existing_user_id = await client.get_user_by_slack_id(target_id)
-                        
-                        if not existing_user_id:
-                            # Not found by Slack ID -> Check if we know this user by email
-                            from ...slack_client import get_user_info
-                            u_info = get_user_info(target_id)
-                            u_email = u_info.get("email")
-                            
-                            if u_email:
-                                linked_user_id = await client.link_slack_user(target_id, u_email)
-                                if linked_user_id:
-                                    print(f"🔗 Linked Slack ID {target_id} to existing user {linked_user_id} via email {u_email}")
-                    except Exception as e:
-                        print(f"⚠️ User linking failed (continuing to award): {e}")
-
-                    award_kwargs = {}
-                    if request_id:
-                        operation = hashlib.sha256(str(request_id).encode()).hexdigest()
-                        award_kwargs["idempotency_key"] = f"roo-slack-award:{operation}:{target_id}"
-                    result = await client.award_points(user_id, target_id, int(points), reason, **award_kwargs)
-                    new_balance = result.get("new_balance")
-                    results.append({"user": target_id})
-                    balance_line = (
-                        f"\nYour new balance is {new_balance} points."
-                        if new_balance is not None
-                        else ""
-                    )
-                    try:
-                        if result.get("replayed"):
-                            continue
-                        send_dm(
-                            target_id,
-                            (
-                                f"You received {int(points)} Roo Points.\n"
-                                f"Reason: {reason}{balance_line}"
-                            ),
-                        )
-                    except Exception as exc:
-                        print(
-                            "⚠️ Award recipient DM failed "
-                            f"exc_type={exc.__class__.__name__}"
-                        )
-                except Exception as e:
-                    error, unconfirmed = self._points_award_error(e)
-                    errors.append(
-                        {
-                            "user": target_id,
-                            "error": error,
-                            "unconfirmed": unconfirmed,
-                        }
-                    )
-            
-            # Build response
-            emoji = "🎉" if points > 0 else "📉"
-            verb = "Awarded" if points > 0 else "Deducted"
-            
-            if len(results) == 1 and not errors:
-                r = results[0]
-                return f"{emoji} {verb} {abs(points)} points to <@{r['user']}>.\n\nReason: {reason}"
-            
-            has_unconfirmed = any(e["unconfirmed"] for e in errors)
-            if not errors:
-                heading = f"{emoji} {verb} {abs(points)} points each!"
-            elif results:
-                heading = (
-                    f"⚠️ Partially completed: awarded {abs(points)} points to "
-                    f"{len(results)} of {len(results) + len(errors)} recipients."
-                )
-            elif has_unconfirmed:
-                heading = "⚠️ I couldn't confirm whether these points were awarded."
-            else:
-                heading = "❌ No points were awarded."
-            lines = [f"{heading}\n\nReason: {reason}\n"]
-            for r in results:
-                lines.append(f"✅ <@{r['user']}>: points awarded")
-            for e in errors:
-                marker = "⚠️" if e["unconfirmed"] else "❌"
-                lines.append(f"{marker} <@{e['user']}>: {e['error']}")
-            if has_unconfirmed:
-                lines.append("\nCheck the points history before sending a new award.")
-            
-            return "\n".join(lines)
+            return await self._award_manual_recipients(
+                client, user_id, sorted(set(target_slack_ids)), int(points), reason, request_id,
+            )
         
         else:
             # Fall back to LLM for unrecognized actions
             return await self._execute_with_llm(skill, text, params, user_id, None,
                                                  request_context=request_context)
 
+    async def _award_thread_points(
+        self, *, client, user_id, text, channel_id, thread_ts, command_ts, verified_bridge_context,
+    ):
+        from ...request_context import parse_slack_timestamp
+        from ...slack_client import get_slack_app_identity
+        from ...thread_awards import EXAMPLE, parse_thread_award, thread_commenters
 
+        actor = get_backend_actor_context()
+        root = parse_slack_timestamp(thread_ts)
+        cutoff = parse_slack_timestamp(command_ts)
+        if (not actor or not actor.event_id or actor.acting_slack_user_id != user_id
+                or not re.fullmatch(r"[UW][A-Z0-9]+", user_id or "")
+                or actor.slack_channel_id != channel_id or actor.slack_thread_ts != thread_ts
+                or not re.fullmatch(r"[CDG][A-Z0-9]+", channel_id or "")
+                or root is None or cutoff is None or root >= cutoff):
+            return EXAMPLE
+        identity = await asyncio.to_thread(get_slack_app_identity)
+        if not actor.slack_team_id or identity["team_id"] != actor.slack_team_id:
+            return "I couldn't verify the Slack workspace for this award."
+        command = parse_thread_award(text, identity["user_id"])
+        if command is None:
+            return EXAMPLE
+
+        admin = await client.get_admin_details(user_id, raise_on_error=True)
+        if not self._is_full_points_admin_details(admin):
+            return self._full_points_admin_denial(admin, "award thread commenters")
+        try:
+            targets = await thread_commenters(
+                client, workspace=actor.slack_team_id, channel=channel_id, thread_ts=thread_ts,
+                command_ts=command_ts, requester=user_id, bot=identity["user_id"],
+                actor_profile_id=(verified_bridge_context.actor_profile_id
+                                  if isinstance(verified_bridge_context, VerifiedBridgeContext) else None),
+            )
+        except (ValueError, httpx.HTTPError, MLAIBackendUnavailableError):
+            return "I couldn't verify the full list of Slack and MLAI Chat commenters. No points were awarded on this attempt."
+        if not targets:
+            return "There are no eligible commenters to award. I count other people's replies before this command."
+
+        points, reason = command
+        source = f"{actor.slack_team_id}:{channel_id}:{command_ts}"
+        if isinstance(verified_bridge_context, VerifiedBridgeContext):
+            source = f"{actor.slack_team_id}:chat:{verified_bridge_context.source_event_id}"
+        return await self._award_manual_recipients(
+            client, user_id, targets, points, reason, source, thread_award=True,
+        )
+
+    async def _award_manual_recipients(
+        self, client, user_id, targets, points, reason, request_id, *, thread_award=False,
+    ):
+        results = []
+        errors = []
+        operation = hashlib.sha256(str(request_id).encode()).hexdigest() if request_id else None
+        for target in targets:
+            profile = target if isinstance(target, BridgeRecipient) else None
+            slack_id = profile.slack_user_id if profile else target
+            label = slack_plain_label(profile.display_name) if profile else f"<@{slack_id}>"
+            try:
+                award_kwargs = {}
+                if profile:
+                    award_kwargs["target_profile_id"] = profile.profile_id
+                else:
+                    await self._link_slack_award_recipient(client, slack_id)
+                if thread_award:
+                    # The backend scopes this command to the locked, canonical
+                    # account, including when a retry uses another alias.
+                    award_kwargs["idempotency_key"] = f"roo-thread-award:{operation}"
+                elif operation:
+                    award_kwargs["idempotency_key"] = f"roo-slack-award:{operation}:{slack_id}"
+                result = await client.award_points(
+                    user_id, None if profile else slack_id, points, reason, **award_kwargs,
+                )
+                if thread_award:
+                    if not confirmed_manual_award(result, profile_id=profile.profile_id if profile else None, slack_id=slack_id):
+                        raise RuntimeError("Unconfirmed thread award receipt")
+                    if profile and result["recipient"].get("slack_user_id") != slack_id:
+                        slack_id = None  # The verified member's Slack link changed.
+                new_balance = result.get("new_balance")
+                results.append(label)
+                balance_line = (
+                    f"\nYour new balance is {new_balance} points."
+                    if new_balance is not None
+                    else ""
+                )
+                try:
+                    if not slack_id or result.get("replayed"):
+                        continue
+                    await asyncio.to_thread(
+                        send_dm, slack_id,
+                        (
+                            f"You received {int(points)} Roo Points.\n"
+                            f"Reason: {reason}{balance_line}"
+                        ),
+                    )
+                except Exception as exc:
+                    print(
+                        "⚠️ Award recipient DM failed "
+                        f"exc_type={exc.__class__.__name__}"
+                    )
+            except Exception as e:
+                error, unconfirmed = self._points_award_error(e)
+                errors.append(
+                    {
+                        "label": label,
+                        "error": error,
+                        "unconfirmed": unconfirmed,
+                    }
+                )
+
+        # Build response
+        emoji = "🎉" if points > 0 else "📉"
+        verb = "Awarded" if points > 0 else "Deducted"
+
+        if len(results) == 1 and not errors:
+            return f"{emoji} {verb} {abs(points)} points to {results[0]}.\n\nReason: {reason}"
+
+        has_unconfirmed = any(e["unconfirmed"] for e in errors)
+        if not errors:
+            heading = (f"{emoji} Awarded {points} points each to {len(results)} commenters."
+                       if thread_award else f"{emoji} {verb} {abs(points)} points each!")
+        elif results:
+            heading = (
+                f"⚠️ Partially completed: awarded {abs(points)} points to "
+                f"{len(results)} of {len(results) + len(errors)} recipients."
+            )
+        elif has_unconfirmed:
+            heading = "⚠️ I couldn't confirm whether these points were awarded."
+        else:
+            heading = "❌ No points were awarded."
+        lines = [f"{heading}\n\nReason: {reason}\n"]
+        for label in results:
+            lines.append(f"✅ {label}: points awarded")
+        for e in errors:
+            marker = "⚠️" if e["unconfirmed"] else "❌"
+            lines.append(f"{marker} {e['label']}: {e['error']}")
+        if has_unconfirmed:
+            lines.append("\nCheck the points history before sending a new award.")
+
+        summary = "\n".join(lines)
+        if thread_award and len(summary) > 3900:
+            pending = sum(e["unconfirmed"] for e in errors)
+            return (f"Thread award of {points} points per person. Confirmed {len(results)}, "
+                    f"rejected {len(errors) - pending}, unconfirmed {pending}.\nReason: {reason}"
+                    + ("\nCheck the points history before sending a new award." if pending else ""))
+        return summary
+
+    async def _link_slack_award_recipient(self, client, slack_id):
+        try:
+            if not await client.get_user_by_slack_id(slack_id):
+                from ...slack_client import get_user_info
+                info = await asyncio.to_thread(get_user_info, slack_id)
+                if info.get("email"):
+                    await client.link_slack_user(slack_id, info["email"])
+        except Exception as exc:
+            print(f"⚠️ Slack member linking failed before award error_type={type(exc).__name__}")

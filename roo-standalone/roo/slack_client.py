@@ -309,7 +309,8 @@ def get_thread_messages(
     channel: str,
     thread_ts: str,
     *,
-    max_pages: int = 10,
+    max_pages: int | None = 10,
+    authors_only: bool = False,
     include_metadata: bool = False,
     before_ts: Optional[str] = None,
 ) -> list[dict]:
@@ -329,7 +330,9 @@ def get_thread_messages(
         messages = []
         cursor = ""
         seen_cursors: set[str] = set()
-        for _page_number in range(max(1, max_pages)):
+        pages_read = 0
+        while max_pages is None or pages_read < max(1, max_pages):
+            pages_read += 1
             request = {
                 "channel": channel,
                 "ts": thread_ts,
@@ -342,43 +345,43 @@ def get_thread_messages(
             if cursor:
                 request["cursor"] = cursor
             response = {}
-            page_error = None
             for _attempt in range(2):
                 try:
                     response = client.conversations_replies(**request)
-                    page_error = None
-                except Exception as exc:
-                    page_error = exc
+                except Exception:
                     continue
                 if response.get("ok"):
                     break
             if not response.get("ok"):
-                reason = page_error or response.get("error") or "non-OK response"
-                print(f"⚠️ Thread history page failed; keeping {len(messages)} messages: {reason}")
+                print(f"⚠️ Thread history page failed after {pages_read} pages")
                 return ThreadMessages(messages, complete=False)
-            for msg in response.get("messages", []):
+            page = response.get("messages")
+            if not isinstance(page, list):
+                return ThreadMessages(messages, complete=False)
+            for msg in page:
                 messages.append({
                     "user": msg.get("user", ""),
-                    "text": msg.get("text", ""),
                     "ts": msg.get("ts", ""),
                     "thread_ts": msg.get("thread_ts"),
                     "subtype": msg.get("subtype"),
                     "bot_id": msg.get("bot_id"),
-                    "is_bot": bool(msg.get("bot_id")),
-                    "files": msg.get("files", []),
+                    "app_id": msg.get("app_id"),
+                    "is_bot": bool(msg.get("bot_id") or msg.get("bot_profile")),
+                    **({} if authors_only else {"text": msg.get("text", ""), "files": msg.get("files", [])}),
                     **({
-                        "app_id": msg.get("app_id"),
                         "client_msg_id": msg.get("client_msg_id"),
                         "metadata": msg.get("metadata"),
                     } if include_metadata else {}),
                 })
             response_metadata = response.get("response_metadata")
-            next_cursor = str(
-                response_metadata.get("next_cursor")
-                if isinstance(response_metadata, dict)
-                else ""
-            ).strip()
-            if not next_cursor or next_cursor in seen_cursors:
+            if response_metadata is not None and not isinstance(response_metadata, dict):
+                return ThreadMessages(messages, complete=False)
+            next_cursor = (response_metadata or {}).get("next_cursor", "")
+            if not isinstance(next_cursor, str) or next_cursor in seen_cursors:
+                return ThreadMessages(messages, complete=False)
+            if not next_cursor:
+                if response.get("has_more"):
+                    return ThreadMessages(messages, complete=False)
                 print(f"📜 Retrieved {len(messages)} messages from thread")
                 return ThreadMessages(messages, complete=True)
             seen_cursors.add(next_cursor)
