@@ -62,6 +62,13 @@ volume during a Slack rollout. Existing databases are opened read-only to
 detect outdated columns before restart. The rollout does not import past
 history. A new grant starts with live events and bounded context reads.
 
+The older Points Flex table can stay in place without a column or index
+upgrade. On that layout only, new threaded confirmations keep the Slack
+thread timestamp in a private `.flex-threads` directory next to the receipts
+database. Keep it with the database during backup and restore. It uses
+hashed request IDs and the same expiry rules as the claims. The signed
+confirmation remains the sole source of the posting destination.
+
 For a live pilot use one low-impact thread with fictional details. Check a
 direct tag, an updated decision, an untagged invitation, a passing reference
 and a follow-up. Verify that every answer stays in the thread and is sent
