@@ -68,17 +68,59 @@ def existing_stores(settings):
                     raise RuntimeError(f"Separate schema review required for {table}")
 
 
-def verify(settings, grant):
+def task_settings(grant, review):
+    if review == "off":
+        team = channel = bot = ""
+    else:
+        if not isinstance(review, str) or not re.fullmatch(
+            r"T[A-Z0-9]{1,29}:C[A-Z0-9]{1,29}:U[A-Z0-9]{1,29}", review
+        ):
+            raise ValueError("Expected off or TEAM:CHANNEL:BOT")
+        team, channel, bot = review.split(":")
+        if grant not in (f"{team}:joined", f"{team}:{channel}"):
+            raise ValueError("Private reviews require a matching verified public room")
+    return {
+        "PROACTIVE_TASKS_ENABLED": bool(team),
+        "PROACTIVE_EVENT_TEAM_ID": team,
+        "PROACTIVE_EVENT_CHANNEL_IDS": channel,
+        "PROACTIVE_TASK_BOT_USER_ID": bot,
+        "PROACTIVE_EVENT_BACKEND_ORIGIN": "https://api.mlai.au" if team else "",
+    }
+
+
+def verify_worker(settings):
+    """Use the read-only admission probe. Never submit a task during deployment."""
+    import httpx
+
+    try:
+        response = httpx.get(
+            "https://api.mlai.au/api/v1/agent-runtime/internal/tasks/admit-slack/",
+            params={"team": settings.PROACTIVE_EVENT_TEAM_ID, "channel": settings.PROACTIVE_EVENT_CHANNEL_IDS},
+            headers={"Authorization": "Bearer " + settings.PROACTIVE_TASK_API_KEY},
+            trust_env=False, follow_redirects=False, timeout=5,
+        )
+        if response.status_code == 200 and response.json() == {"ready": True, "mode": "private-review"}:
+            return
+    except (httpx.HTTPError, ValueError):
+        pass
+    raise RuntimeError("Hermes worker or backend is not ready")
+
+
+def verify(settings, grant, review="off"):
     if settings.ROO_SURFACE != "public":
         raise RuntimeError("Expected Public Roo")
     for key, value in room_settings(grant).items():
         if getattr(settings, key) != value:
             raise RuntimeError(f"Unexpected room setting {key}")
+    for key, value in task_settings(grant, review).items():
+        if getattr(settings, key, "") != value:
+            raise RuntimeError(f"Unexpected task setting {key}")
+    if review == "off" and getattr(settings, "PROACTIVE_TASK_API_KEY", None):
+        raise RuntimeError("Disabled admission must have no credential")
     if grant != "off":
         if (
             settings.ROO_NATIVE_GRANTS
             or settings.ROO_NATIVE_EVENT_KEY
-            or settings.PROACTIVE_TASKS_ENABLED
         ):
             raise RuntimeError("Separate service grants must not accompany this Slack rollout")
         if settings.ROO_COMMUNITY_OPENAI_MODEL or settings.ROO_ROOM_MODEL:
@@ -87,19 +129,24 @@ def verify(settings, grant):
         if not root.is_relative_to(Path("/app/data")) or root == Path("/app/data"):
             raise RuntimeError("Room state requires the persistent public data volume")
         existing_stores(settings)
+        if review != "off":
+            if not re.fullmatch(r"[a-f0-9]{64}", settings.PROACTIVE_TASK_API_KEY or ""):
+                raise RuntimeError("Expected a dedicated Hermes admission key")
+            verify_worker(settings)
 
 
 if __name__ == "__main__":
     import sys
 
-    mode, grant = sys.argv[1:]
+    mode, grant, review = sys.argv[1:]
     if mode == "env":
-        for key, value in room_settings(grant).items():
+        for key, value in {**room_settings(grant), **task_settings(grant, review)}.items():
             print(key + "=" + (str(value).lower() if isinstance(value, bool) else value))
     elif mode == "verify":
         from ..config import get_settings
 
-        verify(get_settings(), grant)
+        verify(get_settings(), grant, review)
+        print("Verified private review admission", "off" if review == "off" else "single channel")
         print(
             "Verified Public Roo room scope",
             "off"

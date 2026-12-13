@@ -103,6 +103,46 @@ def test_release_checks_scope_before_and_after_start():
     )
     check = 'python -m roo.community.rollout verify "$ROO_ROOM_ROLLOUT"'
     assert source.index(check) < source.index("# Restart the app") < source.rindex(check)
+    assert "|| 'off'" in step["env"]["ROO_HERMES_ROLLOUT"]
+    assert {"ROO_HERMES_ROLLOUT", "PROACTIVE_TASK_API_KEY"} <= set(step["with"]["envs"].split(","))
+    assert source.count(check + ' "$ROO_HERMES_ROLLOUT"') == 2
+    assert 'upsert_env "PROACTIVE_TASK_API_KEY" "$PROACTIVE_TASK_API_KEY"' in source
+    assert "ROO_HERMES_WORKER_KEY" not in source
+
+
+@pytest.mark.parametrize("room,review", [
+    ("off", "T1:C1:UB"), ("T1:C2", "T1:C1:UB"), ("T1:joined", "T2:C1:UB"),
+    ("T1:joined", "T1:joined:UB"), ("T1:joined", "T1:C1,C2:UB"), ("T1:joined", "T1:G1:UB"),
+    ("T1:joined", "T1:C1:UB\n"), ("T1:joined", "T1:C1"), ("T1:joined", ""),
+])
+def test_task_grant_is_explicit_and_narrower_than_room_access(room, review):
+    with pytest.raises(ValueError):
+        rollout.task_settings(room, review)
+
+
+@pytest.mark.parametrize("room", ["T1:C1", "T1:joined"])
+def test_verified_task_grant_needs_only_admission_and_fresh_controller(room):
+    review = "T1:C1:UB"
+    cfg = settings(room, **rollout.task_settings(room, review), PROACTIVE_TASK_API_KEY="a" * 64)
+    with patch.object(rollout, "existing_stores"), patch("httpx.get") as probe:
+        for status in (403, 503, 302, 200):
+            probe.return_value.status_code = status
+            probe.return_value.json.return_value = {"ready":False}
+            with pytest.raises(RuntimeError, match="not ready"):
+                rollout.verify(cfg, room, review)
+        probe.return_value.json.return_value = {"ready":True, "mode":"private-review"}
+        rollout.verify(cfg, room, review)
+        assert probe.call_args.kwargs["params"] == {"team":"T1", "channel":"C1"}
+        assert probe.call_args.kwargs["follow_redirects"] is False
+        assert probe.call_args.kwargs["trust_env"] is False
+        assert probe.call_args.args[0] == "https://api.mlai.au/api/v1/agent-runtime/internal/tasks/admit-slack/"
+        probe.reset_mock()
+        cfg.PROACTIVE_EVENT_BACKEND_ORIGIN = "https://other.invalid"
+        with pytest.raises(RuntimeError):
+            rollout.verify(cfg, room, review)
+        with pytest.raises(RuntimeError):
+            rollout.verify(settings(room, PROACTIVE_TASK_API_KEY="a" * 64), room)
+        probe.assert_not_called()
 
 
 def test_existing_points_flex_accepts_only_compatible_layouts(tmp_path):

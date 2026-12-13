@@ -13,6 +13,17 @@ The current trigger is a direct signed Slack app mention. A verified MLAI Chat b
 
 ## Deployment boundaries
 
+For a production release set the Public Roo repository variable
+`ROO_HERMES_ROLLOUT` to `TEAM:CHANNEL:BOT` using the exact Slack IDs.
+It defaults to `off`. The channel must already be covered by the public
+room grant in that workspace. Supply a separate 64-character lowercase
+hex admission key via the `PROACTIVE_TASK_API_KEY` repository secret.
+The deployment verifies the approved channel and a recent controller poll
+at the fixed MLAI API origin before and after startup. It sends no task.
+Use `off` and redeploy to clear the key from Public Roo without changing
+ordinary conversations. Keep the worker credential only on the controller
+and backend. A migration cannot accompany a task rollout.
+
 All three switches start disabled. No worker starts from the Roo application. Each service has its own configuration and credentials.
 
 | Service | Required setup |
