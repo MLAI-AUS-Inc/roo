@@ -35,6 +35,7 @@ class PublishingSupport:
         last_scanned_display = last_scanned or "Unknown"
 
         return {
+            "workflow_confirmation_pending": bool(channel_id and thread_ts),
             "message": (
                 f"I already have a scan for {domain or repo_name or 'this codebase'}. "
                 f"Last scanned: {last_scanned_display}. "
@@ -276,8 +277,11 @@ class PublishingSupport:
             else f"{message}\n\n{auth_url}"
         )
         if channel_id:
-            post_message(channel_id, message, thread_ts=thread_ts, blocks=blocks)
-            return self._already_posted_response(short_message, blocks=blocks)
+            posted = post_message(channel_id, message, thread_ts=thread_ts, blocks=blocks)
+            response = self._already_posted_response(short_message, blocks=blocks)
+            if save_pending and posted.get("ok") is True:
+                response["workflow_established"] = True
+            return response
         return {
             "message": short_message,
             "blocks": blocks,

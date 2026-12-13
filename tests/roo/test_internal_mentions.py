@@ -1,4 +1,4 @@
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from fastapi import HTTPException
@@ -53,6 +53,40 @@ async def test_failed_reply_is_not_reported_as_delivered():
         with pytest.raises(HTTPException) as error:
             await handle_internal_mention(PAYLOAD, agent)
     assert error.value.status_code == 503
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("delivered", [False, True])
+async def test_chat_confirmation_binds_only_after_confirmed_slack_reply(delivered):
+    agent = AsyncMock()
+    agent.establish_delivered_confirmation = Mock()
+    binding = object()
+    agent.handle_mention.return_value = {
+        "message": "Choose an article direction", "blocks": [{"type": "actions"}],
+        "confirmation_binding": binding,
+    }
+    with patch("roo.internal_mentions.post_message", return_value={"ok": delivered}):
+        if delivered:
+            result = await handle_internal_mention(PAYLOAD, agent)
+            assert result["reply_delivered"] is True
+            assert "confirmation_binding" not in result
+            agent.establish_delivered_confirmation.assert_called_once_with(binding)
+        else:
+            with pytest.raises(HTTPException) as error:
+                await handle_internal_mention(PAYLOAD, agent)
+            assert error.value.status_code == 503
+            agent.establish_delivered_confirmation.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_chat_without_slack_delivery_does_not_expose_confirmation_binding():
+    agent = AsyncMock()
+    agent.handle_mention.return_value = {
+        "message": "Choose an article direction", "confirmation_binding": object(),
+    }
+    result = await handle_internal_mention({**PAYLOAD, "post_reply": False}, agent)
+    assert "confirmation_binding" not in result
+    agent.establish_delivered_confirmation.assert_not_called()
 
 
 @pytest.mark.asyncio

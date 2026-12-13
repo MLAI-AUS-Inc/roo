@@ -46,6 +46,7 @@ actions:
     description: Publish a finished article bundle as a GitHub pull request (usually a thread follow-up).
     params:
       domain: {type: string}
+      job_id: {type: string}
 ---
 
 # Content Factory Skill

@@ -259,7 +259,7 @@ def test_handle_mention_normalizes_slack_link_and_passes_scan_params(monkeypatch
     }
 
 
-def test_handle_mention_parses_delegated_scan_and_passes_identity_overrides(monkeypatch):
+def test_handle_mention_parses_delegated_scan_and_passes_trusted_identity(monkeypatch):
     agent = _make_agent()
     captured = {}
     agent.skill_executor = _CaptureExecutor(captured)
@@ -290,9 +290,10 @@ def test_handle_mention_parses_delegated_scan_and_passes_identity_overrides(monk
     assert captured["param_overrides"] == {
         "action": "scan",
         "domain": "woofya.com.au",
-        "requested_by_slack_user_id": "U05QPB483K9",
-        "effective_slack_user_id": "U0AQV5X9G0J",
     }
+    trusted = captured["content_factory_identity"]
+    assert trusted.requested_by_slack_user_id == "U05QPB483K9"
+    assert trusted.effective_slack_user_id == "U0AQV5X9G0J"
 
 
 def test_handle_mention_preserves_labeled_user_id_for_connect_users(monkeypatch):
@@ -526,16 +527,17 @@ def test_handle_mention_keeps_delegated_target_sticky_within_thread(monkeypatch)
 
     assert result["skill_used"] == "content-factory"
     # thread post-fill supplies the domain; identity stickiness supplies the
-    # delegated user pair
+    # delegated user pair outside action parameters
     assert captured["param_overrides"] == {
         "action": "publish_pr",
         "domain": "studynash.co",
-        "requested_by_slack_user_id": "U05QPB483K9",
-        "effective_slack_user_id": "U0AQV5X9G0J",
     }
+    trusted = captured["content_factory_identity"]
+    assert trusted.requested_by_slack_user_id == "U05QPB483K9"
+    assert trusted.effective_slack_user_id == "U0AQV5X9G0J"
 
 
-def test_handle_mention_passes_publish_pr_job_from_thread_context(monkeypatch):
+def test_handle_mention_leaves_publish_source_resolution_to_backend(monkeypatch):
     agent = _make_agent()
     agent.remember_thread_context(
         "content-factory",
@@ -569,7 +571,6 @@ def test_handle_mention_passes_publish_pr_job_from_thread_context(monkeypatch):
     assert captured["param_overrides"] == {
         "action": "publish_pr",
         "domain": "birdpsychology.com.au",
-        "job_id": "job-content-123",
     }
 
 

@@ -26,6 +26,7 @@ from .community import intake
 from .community.tone import requires_plain_reply
 from .community.snapshot import Snapshot as ConversationSnapshot
 from .config import get_settings
+from .content_factory_identity import resolve_content_factory_identity_context
 from .content_intent import (
     extract_content_factory_delegation,
     extract_domain,
@@ -47,6 +48,7 @@ from .logging_safety import (
 )
 from .skills.loader import Skill, load_skills, load_skill_report
 from .skills.executor import SkillExecutor
+from .skills.contracts import ContentFactoryConfirmationBinding
 from .thread_awards import is_thread_award_request
 from .slack_client import get_thread_messages
 from .request_context import (
@@ -182,6 +184,7 @@ class RooAgent:
             )
         clean_text = self._clean_mention(text)
         thread_context = self._get_thread_context(channel_id, thread_ts)
+        identity_revision = int((thread_context or {}).get("identity_revision", 0))
         stripped_text, delegation = extract_content_factory_delegation(clean_text)
         requested_by_slack_user_id = user_id
         effective_slack_user_id = user_id
@@ -446,16 +449,6 @@ class RooAgent:
                 workflow=(
                     v2_decision.action if skill.name == "content-factory" else None
                 ),
-                requested_by_slack_user_id=(
-                    requested_by_slack_user_id
-                    if skill.name == "content-factory" and is_delegated_content_factory_request
-                    else None
-                ),
-                effective_slack_user_id=(
-                    effective_slack_user_id
-                    if skill.name == "content-factory" and is_delegated_content_factory_request
-                    else None
-                ),
             )
             effective_param_overrides = dict(param_overrides or {})
             if v2_decision.skill == skill.name:
@@ -463,17 +456,15 @@ class RooAgent:
                     **self._v2_param_overrides(v2_decision, thread_context),
                     **effective_param_overrides,
                 }
-            if skill.name == "content-factory":
-                effective_param_overrides = {
-                    **effective_param_overrides,
-                }
-                if is_delegated_content_factory_request:
-                    effective_param_overrides = {
-                        "requested_by_slack_user_id": requested_by_slack_user_id,
-                        "effective_slack_user_id": effective_slack_user_id,
-                        **effective_param_overrides,
-                    }
             execution_kwargs = dict(kwargs)
+            execution_kwargs.pop("callback_context", None)
+            execution_kwargs.pop("content_factory_identity", None)
+            if skill.name == "content-factory" and is_delegated_content_factory_request:
+                execution_kwargs["content_factory_identity"] = resolve_content_factory_identity_context(
+                    requester_slack_user_id=user_id,
+                    requested_by_slack_user_id=requested_by_slack_user_id,
+                    effective_slack_user_id=effective_slack_user_id,
+                )
             execution_thread_history = thread_history
             if skill.name in {"mlai-data-query", "linear-channel-issues"}:
                 # Only the Linear channel reader needs paginated history to
@@ -519,14 +510,47 @@ class RooAgent:
                 thread_history=execution_thread_history,
                 param_overrides=effective_param_overrides or None,
                 request_context=request_context,
+                callback_context=(
+                    kwargs.get("callback_context")
+                    if skill.name == "content-factory"
+                    else None
+                ),
                 **execution_kwargs
             )
+            if (
+                skill.name == "content-factory"
+                and v2_decision.action in {"scan", "scaffold", "research", "write"}
+                and kwargs.get("callback_context") is None
+                and getattr(result, "workflow_established", False) is True
+            ):
+                # A backend-established workflow binds its verified requester
+                # independently of whether the later notification succeeds.
+                self.remember_thread_context(
+                    skill.name, channel_id, thread_ts,
+                    requested_by_slack_user_id=requested_by_slack_user_id,
+                    effective_slack_user_id=effective_slack_user_id,
+                )
+            confirmation_binding = None
+            if (
+                skill.name == "content-factory"
+                and v2_decision.action in {"scan", "scaffold", "research", "write"}
+                and kwargs.get("callback_context") is None
+                and getattr(result, "workflow_confirmation_pending", False) is True
+                and result.blocks and channel_id and thread_ts
+            ):
+                confirmation_binding = ContentFactoryConfirmationBinding(
+                    channel_id=channel_id, thread_ts=thread_ts,
+                    requested_by_slack_user_id=requested_by_slack_user_id,
+                    effective_slack_user_id=effective_slack_user_id,
+                    expected_identity_revision=identity_revision,
+                )
             return {
                 "message": result.message,
                 "skill_used": skill.name,
                 "data": result.data,
                 "blocks": result.blocks,
                 "suppress_post": result.suppress_post,
+                "confirmation_binding": confirmation_binding,
             }
         else:
             if getattr(self, "_surface", "public") == "admin":
@@ -601,8 +625,27 @@ class RooAgent:
                 if effective_slack_user_id is not None
                 else existing.get("effective_slack_user_id")
             ),
+            "identity_revision": int(existing.get("identity_revision", 0)) + (
+                1 if requested_by_slack_user_id is not None or effective_slack_user_id is not None else 0
+            ),
             "updated_at": datetime.now(timezone.utc),
         }
+
+    def establish_delivered_confirmation(
+        self, binding: ContentFactoryConfirmationBinding,
+    ) -> bool:
+        """Commit a local button's owner after Slack confirms its delivery."""
+        if not isinstance(binding, ContentFactoryConfirmationBinding):
+            return False
+        current = self._get_thread_context(binding.channel_id, binding.thread_ts)
+        if int((current or {}).get("identity_revision", 0)) != binding.expected_identity_revision:
+            return False
+        self.remember_thread_context(
+            "content-factory", binding.channel_id, binding.thread_ts,
+            requested_by_slack_user_id=binding.requested_by_slack_user_id,
+            effective_slack_user_id=binding.effective_slack_user_id,
+        )
+        return True
 
     def _remember_selected_skill(
         self,
@@ -995,8 +1038,8 @@ class RooAgent:
         ):
             if thread_context.get("domain") and not params.get("domain"):
                 params["domain"] = thread_context["domain"]
-            if decision.action == "publish_pr" and thread_context.get("active_job_id"):
-                params.setdefault("job_id", thread_context["active_job_id"])
+            # Resolve the source bundle in the backend. active_job_id can be a
+            # child publishing run and is not an authoritative source job.
         return params
 
 

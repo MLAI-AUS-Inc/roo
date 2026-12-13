@@ -149,7 +149,8 @@ def test_signed_dm_runs_points_as_verified_owner_once_and_ignores_model_target(i
 
     async def handle(event):
         # The real mention wrapper installs this authority before any skill call.
-        async def execute(bound_event):
+        async def execute(bound_event, callback_context=None):
+            assert callback_context is None
             assert get_backend_actor_context().acting_slack_user_id == "UADMIN"
             result = await SkillExecutor()._handle_points_action(
                 client=client, action="award_points", params={"points": 900, "target_user": "UGUESSED"},

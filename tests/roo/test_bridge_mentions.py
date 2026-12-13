@@ -299,7 +299,8 @@ async def test_verified_actor_flows_into_backend_permission_context():
     backend.resolve_chat_bridge_actor.return_value = httpx.Response(200, json=ACTOR)
     resolved = await resolve(backend, {**EVENT, "_slack_team_id": "TMLAI"})
 
-    async def check_context(event):
+    async def check_context(event, callback_context=None):
+        assert callback_context is None
         context = get_backend_actor_context()
         assert context.acting_slack_user_id == "USAM"
         assert context.slack_team_id == "TMLAI"

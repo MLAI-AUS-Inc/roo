@@ -44,7 +44,19 @@ are labelled as such.
 
 - Added an opt-in native boost route lookup for the shared Slack boost room.
   Offline tests cover paid mirrors, reviewed recaps and a pending bridge link.
-
+- Content Factory confirmation preserves its declared action through routing.
+  Publish clicks now keep verification and execution in one tracked task, release
+  fenced reservations after known pre-submission failures, and retain them after
+  ambiguous submissions. Content Factory now signals workflow establishment
+  through its structured executor result before Roo rebinds saved identity;
+  unavailable responses, failed validation and callbacks do not rebind it.
+  Locally built article-direction and repeat-scan buttons now bind the new
+  owner only after confirmed Slack delivery; backend-created jobs retain
+  ownership even when notification fails. Chat's optional Slack reply follows
+  the same delivery boundary. Offline callback, router and Chat tests cover
+  stale confirmations, delegated identities and a complete publish retry
+  through the agent and executor; Linux article-flow coverage remains to be
+  rerun.
 ## 2026-12-08
 
 - #boost-my-socials posts that were not a recognised MLAI event recap were left
