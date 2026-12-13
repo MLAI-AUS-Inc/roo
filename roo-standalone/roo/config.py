@@ -914,7 +914,7 @@ def _model_matches(provider: str, model: str) -> bool:
         slug = fine_tune[1]
     if provider == "gemini":
         return slug.startswith("gemini-") and not re.search(
-            r"-(embedding|image|tts|live|native-audio|computer-use|decision)(-|$)", slug
+            r"-(embedding|image|nano-banana|tts|live|native-audio|computer-use|decision)(-|$)", slug
         )
     if provider == "anthropic":
         return slug.startswith("claude-") and slug not in {
@@ -951,7 +951,7 @@ def validate_llm_roles(settings: Settings) -> list[str]:
 
     def check_model(role: str, setting: str, provider: str, model: Optional[str]) -> None:
         if model and not _model_matches(provider, model):
-            errors.append(f"{role}: {setting}={model!r} is not a {provider} model")
+            errors.append(f"{role}: {setting}={model!r} is incompatible with the {provider} endpoint")
 
     router = (settings.ROUTER_PROVIDER or "").strip().lower()
     if not settings.ROUTER_MODEL.strip():

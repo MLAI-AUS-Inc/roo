@@ -159,6 +159,23 @@ def test_router_rejects_non_chat_models(model, provider):
         validate_llm_roles(settings)
 
 
+@pytest.mark.parametrize("setting", ["ROUTER_MODEL", "ROO_CONTEXTUAL_MODEL", "LLM_MODEL"])
+def test_nano_banana_is_rejected_for_llm_roles(setting):
+    overrides = {
+        "OPENAI_API_KEY": "fake",
+        "GOOGLE_API_KEY": "fake",
+        "ROUTER_PROVIDER": "gemini",
+        "ROUTER_MODEL": "gemini-3.5-flash-lite",
+        "LLM_PROVIDER": "gemini",
+    }
+    overrides[setting] = "gemini-nano-banana-3"
+
+    with pytest.raises(
+        ValueError, match=rf"{setting}='gemini-nano-banana-3' is incompatible with the gemini endpoint",
+    ):
+        validate_llm_roles(_settings(**overrides))
+
+
 def test_anthropic_responder_uses_active_default(use_settings):
     settings = use_settings(OPENAI_API_KEY="fake", ANTHROPIC_API_KEY="fake", LLM_PROVIDER="anthropic")
     assert validate_llm_roles(settings) == []

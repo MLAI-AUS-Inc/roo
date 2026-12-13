@@ -4,6 +4,12 @@ A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
 
+## 2026-12-13
+
+- F10: Reject Gemini Nano Banana models during startup and deployment preflight
+  validation. Offline regressions cover the router, contextual classifier, and
+  responder model settings.
+
 ## 2026-12-12
 
 - F10 review follow-up: coworking report summaries use the same router client as
