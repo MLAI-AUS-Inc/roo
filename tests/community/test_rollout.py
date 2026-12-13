@@ -1,0 +1,105 @@
+"""Scope switches and read-only deployment checks using no database."""
+
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import pytest
+import yaml
+
+from roo.community import rollout
+
+
+def settings(grant="T123:C456", **overrides):
+    values = dict(
+        ROO_SURFACE="public",
+        ROO_NATIVE_GRANTS="",
+        ROO_NATIVE_EVENT_KEY=None,
+        PROACTIVE_TASKS_ENABLED=False,
+        ROO_COMMUNITY_OPENAI_MODEL="",
+        ROO_ROOM_MODEL="",
+        ROO_ROOM_STATE_DIR="/app/data/community",
+        **rollout.room_settings(grant),
+    )
+    values.update(overrides)
+    return SimpleNamespace(**values)
+
+
+@pytest.mark.parametrize(
+    "bad", ["", "T1:", "T1:C1,C2", "T1:D1", "T1:G1", "T1:*", "t1:C1", "T1:C1\n", "T1:C1;echo", None]
+)
+def test_bad_grants_fail_closed(bad):
+    with pytest.raises(ValueError):
+        rollout.room_settings(bad)
+
+
+def test_pilot_promotion_and_rollback_are_exclusive():
+    with patch.object(rollout, "existing_stores") as preflight:
+        for grant, expected in (
+            ("T123:C456", ("T123", "C456", False)),
+            ("T123:joined", ("T123", "", True)),
+            ("off", ("", "", False)),
+        ):
+            s = settings(grant)
+            rollout.verify(s, grant)
+            assert (s.ROO_ROOM_TEAM_ID, s.ROO_ROOM_CHANNEL_IDS, s.ROO_ROOM_ALL_PUBLIC) == expected
+            assert all(
+                v is (grant != "off")
+                for k, v in rollout.room_settings(grant).items()
+                if k.endswith("ENABLED")
+            )
+        assert preflight.call_count == 2
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"ROO_ROOM_TEAM_ID": "T1"},
+        {"ROO_ROOM_CHANNEL_IDS": "C456,C789"},
+        {"ROO_ROOM_ALL_PUBLIC": True},
+        {"ROO_ROOM_HISTORY_ENABLED": False},
+        {"ROO_ROOM_REFERENCES_ENABLED": False},
+        {"ROO_ROOM_CONTRIBUTIONS_ENABLED": False},
+        {"ROO_COMMUNITY_PERSONALITY_ENABLED": False},
+        {"ROO_ROOM_STATE_DIR": "/tmp/data"},
+        {"ROO_NATIVE_GRANTS": "[]"},
+        {"PROACTIVE_TASKS_ENABLED": True},
+        {"ROO_SURFACE": "admin"},
+        {"ROO_ROOM_MODEL": "override"},
+    ],
+)
+def test_drift_cannot_activate_a_different_surface(overrides):
+    with patch.object(rollout, "existing_stores") as db, pytest.raises(RuntimeError):
+        rollout.verify(settings(**overrides), "T123:C456")
+    db.assert_not_called()
+
+
+def test_read_only_preflight_refuses_an_old_store(tmp_path):
+    path = tmp_path / "fixture"
+    path.touch()
+    db = MagicMock()
+    db.execute.return_value = [(0, "obsolete")]
+    values = SimpleNamespace(**{key: str(path) for key in rollout._LEGACY_COLUMNS})
+    with (
+        patch.object(rollout.sqlite3, "connect", return_value=db) as open_db,
+        pytest.raises(RuntimeError, match="Separate schema review"),
+    ):
+        rollout.existing_stores(values)
+    open_db.assert_called_once_with(path.as_uri() + "?mode=ro", uri=True)
+    db.execute.assert_called_once_with("PRAGMA table_info(meeting_room_action_outbox)")
+    db.close.assert_called_once()
+
+
+def test_release_checks_scope_before_and_after_start():
+    cfg = yaml.safe_load(
+        (Path(__file__).resolve().parents[2] / ".github/workflows/deploy.yml").read_text()
+    )
+    step = next(s for s in cfg["jobs"]["deploy"]["steps"] if s.get("name") == "Deploy via SSH")
+    assert "|| 'off'" in step["env"]["ROO_ROOM_ROLLOUT"]
+    assert "ROO_ROOM_ROLLOUT" in step["with"]["envs"].split(",")
+    source = step["with"]["script"]
+    assert source.index("A room release cannot also run a migration") < source.index(
+        'git checkout --detach "$RELEASE_SHA"'
+    )
+    check = 'python -m roo.community.rollout verify "$ROO_ROOM_ROLLOUT"'
+    assert source.index(check) < source.index("# Restart the app") < source.rindex(check)

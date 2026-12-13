@@ -10,6 +10,44 @@ from roo import router
 from roo.llm import ToolCall
 
 
+@pytest.mark.parametrize("surface,enabled,reason,expect_style", [
+    ("public", False, "general_chat", False),
+    ("public", True, "general_chat", True),
+    ("public", True, "unsupported_capability", False),
+    ("admin", True, "general_chat", False),
+])
+def test_community_humour_only_styles_eligible_chat(monkeypatch, surface, enabled, reason, expect_style):
+    from roo.agent import RooAgent
+    from roo.community.intake import Room
+    from roo.request_context import build_request_context
+    from roo.config import Settings
+
+    settings = Settings(
+        _env_file=None, SLACK_BOT_TOKEN="test", SLACK_SIGNING_SECRET="test", OPENAI_API_KEY="test",
+        ROO_COMMUNITY_PERSONALITY_ENABLED=enabled,
+        ROO_ROOM_TEAM_ID="T1", ROO_ROOM_CHANNEL_IDS="C123",
+    )
+    monkeypatch.setattr("roo.agent.get_settings", lambda: settings)
+    value = object.__new__(RooAgent)
+    value._surface = surface
+    value.skills = []
+    model = AsyncMock(return_value=SimpleNamespace(content="Post in #invented-room."))
+    monkeypatch.setattr("roo.agent.chat", model)
+    reply = asyncio.run(value._general_response(
+        "SYNTHETIC_MEMBER_TEXT", channel_id="C123", fallback_reason=reason,
+        request_context=build_request_context(workspace_id="T1", channel_id="C123"),
+        community_room=Room("T1", "C123", "demo", "UBOT"),
+    ))
+    model.assert_awaited_once()
+    system = model.call_args.args[0][0]["content"]
+    assert ("Community Roo" in system) is expect_style
+    if expect_style:
+        assert "sarcastic" in system and "Never make a member the punchline" in system
+    assert "SYNTHETIC_MEMBER_TEXT" not in system
+    assert "does not execute actions" in system
+    assert "invented-room" not in reply and "can't verify" in reply
+
+
 @pytest.mark.parametrize("implicit,allowed,suppressed", [
     (False, False, False), (True, False, True), (True, True, False),
 ])

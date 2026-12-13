@@ -51,12 +51,17 @@ class EvidenceTurn:
     timestamp: str | None
     text: str = field(repr=False)
     provenance: str = "slack_thread"
+    role: str | None = None
+    source_url: str | None = field(default=None, repr=False)
+    thread_root: str | None = None
+    revision: str | None = None
 
     def __post_init__(self):
         if not isinstance(self.text, str) or not isinstance(self.provenance, str):
             raise TypeError("Evidence must contain immutable text")
         if any(value is not None and not isinstance(value, str)
-               for value in (self.speaker_id, self.timestamp)):
+               for value in (self.speaker_id, self.timestamp, self.source_url, self.role,
+                             self.thread_root, self.revision)):
             raise TypeError("Evidence identities must be text")
 
 
@@ -187,11 +192,13 @@ def render_request_context(context: RequestContext) -> str:
         "channel_metadata": {name: getattr(metadata, name) for name in ("status", "name", "topic", "purpose")},
         "evidence_status": context.evidence_status,
         "evidence": [{"speaker_id": t.speaker_id, "timestamp": t.timestamp,
-                      "text": t.text, "provenance": t.provenance} for t in context.evidence],
+                      "text": t.text, "provenance": t.provenance,
+                      **({"speaker": t.role} if t.role else {}),
+                      **({"thread": t.thread_root} if t.thread_root else {}),
+                      **({"edited": t.revision} if t.revision and t.revision != t.timestamp else {}),
+                      **({"source_url": t.source_url} if t.source_url else {})}
+                     for t in context.evidence],
         "truncated": context.evidence_truncated,
-
-
-
     }
     for name in ("name", "topic", "purpose"):
         original = packet["channel_metadata"][name]
@@ -200,10 +207,22 @@ def render_request_context(context: RequestContext) -> str:
     def encode():
         return json.dumps(packet, ensure_ascii=False, separators=(",", ":"))
     result = encode()
+    # Keep the root, amendments and distinct speakers when a few large turns
+    # would otherwise crowd out the earliest decisions. Preserve short quotes.
+    if any(turn.get("speaker") for turn in packet["evidence"]):
+        for size in (1200, 900, 600, 320, 160):
+            if len(result.encode("utf-8")) <= MAX_CONTEXT_BYTES:
+                break
+            packet["truncated"] = True
+            for turn in packet["evidence"]:
+                turn["text"] = _clip(turn["text"], size)
+            result = encode()
     while len(result.encode("utf-8")) > MAX_CONTEXT_BYTES and packet["evidence"]:
         packet["truncated"] = True
         if len(packet["evidence"]) > 1:
-            packet["evidence"].pop(0)
+            first = packet["evidence"][0]
+            pinned = first.get("speaker") and first["timestamp"] == context.thread_ts
+            packet["evidence"].pop(1 if pinned and len(packet["evidence"]) > 2 else 0)
         else:
             turn = packet["evidence"][0]
             overhead = len(result.encode("utf-8")) - len(turn["text"].encode("utf-8"))

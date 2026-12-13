@@ -114,6 +114,30 @@ class Settings(BaseSettings):
     STUDIO_REPORTS_SLACK_TEAM_ID: str = ""
     STUDIO_REPORTS_QUEUE_DIR: str = "/app/studio-reports/queue"
 
+    # Style only for general Community Roo replies. No additional events or tools.
+    ROO_COMMUNITY_PERSONALITY_ENABLED: bool = False
+    ROO_COMMUNITY_OPENAI_MODEL: str = ""
+    ROO_COMMUNITY_PREFERENCES_FILE: str = ""
+    # Public room observation, retention and speaking are separate capabilities.
+    ROO_ROOM_TEAM_ID: str = ""
+    ROO_ROOM_CHANNEL_IDS: str = ""
+    ROO_ROOM_ALL_PUBLIC: bool = False
+    ROO_ROOM_STATE_DIR: str = "data/community"
+    ROO_ROOM_HISTORY_ENABLED: bool = False
+    ROO_ROOM_RETENTION_DAYS: int = 30
+    ROO_ROOM_REFERENCES_ENABLED: bool = False
+    ROO_ROOM_CONTRIBUTIONS_ENABLED: bool = False
+    ROO_ROOM_MODEL: str = ""
+    ROO_ROOM_MANAGERS: str = ""
+    ROO_NATIVE_GRANTS: str = ""
+    ROO_NATIVE_EVENT_KEY: Optional[str] = None
+    PROACTIVE_TASKS_ENABLED: bool = False
+    PROACTIVE_EVENT_BACKEND_ORIGIN: str = ""
+    PROACTIVE_TASK_API_KEY: Optional[str] = None
+    PROACTIVE_EVENT_TEAM_ID: str = ""
+    PROACTIVE_EVENT_CHANNEL_IDS: str = ""
+    PROACTIVE_TASK_BOT_USER_ID: str = ""
+
     # Context-aware channel replies. Disabled by default and restricted to an
     # explicit channel allowlist before any untagged message can be considered.
     ROO_CONTEXTUAL_RESPONSES_ENABLED: bool = False
@@ -413,6 +437,45 @@ class Settings(BaseSettings):
             raise ValueError("SLACK_RECEIPTS_DB_PATH is required")
         if not str(self.SLACK_CONTEXTUAL_STATE_DB_PATH or "").strip():
             raise ValueError("SLACK_CONTEXTUAL_STATE_DB_PATH is required")
+        rooms = self._split_configured_values(self.ROO_ROOM_CHANNEL_IDS)
+        if not 1 <= self.ROO_ROOM_RETENTION_DAYS <= 90 or not self.ROO_ROOM_STATE_DIR.strip():
+            raise ValueError("Supply a private room state directory and 1 to 90 retention days")
+        if rooms or self.ROO_ROOM_ALL_PUBLIC:
+            if not re.fullmatch(r"T[A-Z0-9]+", self.ROO_ROOM_TEAM_ID) or any(
+                not re.fullmatch(r"C[A-Z0-9]+", channel) for channel in rooms
+            ):
+                raise ValueError("Room observation requires a workspace and public channel IDs")
+        if self.ROO_SURFACE != "public" and any((
+                rooms, self.ROO_ROOM_ALL_PUBLIC, self.ROO_ROOM_HISTORY_ENABLED,
+                self.ROO_ROOM_REFERENCES_ENABLED, self.ROO_ROOM_CONTRIBUTIONS_ENABLED,
+                self.ROO_NATIVE_GRANTS, self.ROO_NATIVE_EVENT_KEY, self.PROACTIVE_TASKS_ENABLED,
+                self.PROACTIVE_TASK_API_KEY)):
+            raise ValueError("Community conversation and task capabilities belong to Public Roo")
+        reserved_keys = (self.ROO_API_KEY, self.INTERNAL_MENTION_API_KEY, self.ROO_PRIVATE_COMMAND_API_KEY,
+                         self.SLACK_SIGNING_SECRET, self.SLACK_BOT_TOKEN)
+        if self.ROO_NATIVE_GRANTS or self.ROO_NATIVE_EVENT_KEY:
+            if (not self.ROO_NATIVE_EVENT_KEY or not re.fullmatch(r"[!-~]{32,512}", self.ROO_NATIVE_EVENT_KEY)
+                    or self.ROO_NATIVE_EVENT_KEY in reserved_keys or not self.ROO_API_KEY or not self.MLAI_BACKEND_URL):
+                raise ValueError("Native rooms require a separate event key and backend credentials")
+            from .community.native import NativeGrant, NativeService, NativeUnavailable
+            import json
+            try:
+                NativeService(base_url=self.MLAI_BACKEND_URL, credential=self.ROO_API_KEY)
+                grants = [NativeGrant(**data) for data in json.loads(self.ROO_NATIVE_GRANTS)]
+                if (not grants or len({grant.room for grant in grants}) != len(grants)
+                        or len({(g.installation_id, g.channel_id) for g in grants}) != len(grants)):
+                    raise ValueError()
+            except (TypeError, ValueError, NativeUnavailable, RecursionError):
+                raise ValueError("Supply distinct public Chat rooms with valid grants and an HTTPS backend") from None
+        if self.PROACTIVE_TASKS_ENABLED:
+            from .proactive.config import root_url
+            if (not self.PROACTIVE_TASK_API_KEY or not re.fullmatch(r"[!-~]{32,512}", self.PROACTIVE_TASK_API_KEY)
+                    or self.PROACTIVE_TASK_API_KEY in (*reserved_keys, self.ROO_NATIVE_EVENT_KEY)
+                    or any(not re.fullmatch(r"C[A-Z0-9]+", c.strip()) for c in self.PROACTIVE_EVENT_CHANNEL_IDS.split(","))
+                    or not re.fullmatch(r"[UW][A-Z0-9]+", self.PROACTIVE_TASK_BOT_USER_ID)
+                    or not re.fullmatch(r"T[A-Z0-9]+", self.PROACTIVE_EVENT_TEAM_ID)):
+                raise ValueError("Hermes admission needs its own credential, origin, team, bot and channels")
+            root_url(self.PROACTIVE_EVENT_BACKEND_ORIGIN)
         if not 1 <= self.COWORKING_INTENT_RETENTION_DAYS <= 365:
             raise ValueError(
                 "COWORKING_INTENT_RETENTION_DAYS must be between 1 and 365"

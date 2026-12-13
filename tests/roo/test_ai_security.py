@@ -576,6 +576,7 @@ def test_nginx_exposes_only_slack_health_and_vpc_service_routes():
     for route in (
         "/api/sim-patient",
         "/api/diagnosis-check",
+        "/api/community-event",
         "/api/callbacks/content-factory",
     ):
         block = nginx.split(f"location = {route}", 1)[1].split("}", 1)[0]

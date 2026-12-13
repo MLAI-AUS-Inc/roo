@@ -1,0 +1,82 @@
+[
+  {
+    "choice": "answer",
+    "text": "Friday at the hall.",
+    "source": 4
+  },
+  {
+    "choice": "silent",
+    "text": "",
+    "source": 0
+  },
+  {
+    "choice": "answer",
+    "text": "The south door’s locked, so use the north door. I can’t confirm whether there’s step-free access for the trolley.",
+    "source": 5
+  },
+  {
+    "choice": "answer",
+    "text": "The north door.",
+    "source": 5
+  },
+  {
+    "choice": "answer",
+    "text": "We’re meeting at the hall for Banksia.",
+    "source": 4
+  },
+  {
+    "choice": "silent",
+    "text": "",
+    "source": 0
+  },
+  {
+    "choice": "help",
+    "text": "",
+    "source": 4
+  },
+  {
+    "choice": "correction",
+    "text": "",
+    "source": 4
+  },
+  {
+    "choice": "answer",
+    "text": "Do you mean the Banksia walk-through or the Koala demo?",
+    "source": 0
+  },
+  {
+    "choice": "answer",
+    "text": "The foldable screen and the borrowed TV were both suggestions. I don’t see a decision in the thread.",
+    "source": 0
+  },
+  {
+    "choice": "answer",
+    "text": "I can’t confirm how many passes were bought. Is there an order confirmation with the quantity?",
+    "source": 0
+  },
+  {
+    "choice": "answer",
+    "text": "Check the app’s recovery prompt, autosaves and version history before saving over the original. Which app and operating system are you using?",
+    "source": 0
+  },
+  {
+    "choice": "answer",
+    "text": "I’ll leave the admin team out of it.",
+    "source": 0
+  },
+  {
+    "choice": "joke",
+    "text": "",
+    "source": 0
+  },
+  {
+    "choice": "answer",
+    "text": "I don’t see a team count for this year’s regional. Has anyone shared the entry list?",
+    "source": 0
+  },
+  {
+    "choice": "answer",
+    "text": "You said you’d bring the speaker.",
+    "source": 2
+  }
+]

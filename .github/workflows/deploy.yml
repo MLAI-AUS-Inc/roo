@@ -41,6 +41,12 @@ jobs:
           FOUNDER_TOOLS_LINK_ORIGINS: https://mlai.au
         run: |
           python -m pytest ../tests/roo/test_request_context_contract.py ../tests/roo/test_request_context_integration.py ../tests/roo/test_request_context_executors.py -q
+          python -m pytest ../tests/community -q
+          python -m pytest ../tests/roo/test_conversation_snapshot.py ../tests/roo/test_room_integration.py -q
+          python ../tests/evals/community/replay.py > /dev/null
+          python ../tests/evals/community/replay.py --held-out > /dev/null
+          python -m pytest ../tests/roo/test_community_chat_trial.py -q
+          python -m pytest ../tests/roo/test_community_thread_history.py -q
           python -m pytest ../tests/roo/test_conversation_replies.py -q
           python -m pytest ../tests/roo/test_prompt_trust_boundaries.py -q
           python -m pytest ../tests/roo/test_capability_honesty.py::test_agenda_reply_screen_accepts_curly_apostrophe_disclosure ../tests/roo/test_capability_honesty.py::test_agenda_reply_screen_rejects_observed_unsupported_redirects ../tests/roo/test_capability_honesty.py::test_unverified_agenda_success_is_not_delivered -q
@@ -286,12 +292,13 @@ jobs:
           POINTS_SUPER_ADMIN_SLACK_TEAM_ID: ${{ vars.POINTS_SUPER_ADMIN_SLACK_TEAM_ID }}
           COWORKING_REPORT_SLACK_TEAM_ID: ${{ vars.COWORKING_REPORT_SLACK_TEAM_ID }}
           COWORKING_REPORT_SLACK_CHANNEL_ID: ${{ vars.COWORKING_REPORT_SLACK_CHANNEL_ID }}
+          ROO_ROOM_ROLLOUT: ${{ vars.ROO_ROOM_ROLLOUT || 'off' }}
           COWORKING_INTENTS_V3_MIGRATION_APPROVED: ${{ vars.COWORKING_INTENTS_V3_MIGRATION_APPROVED || 'false' }}
         with:
           host: ${{ secrets.DO_HOST }}
           username: ${{ secrets.DO_USERNAME }}
           key: ${{ secrets.DO_SSH_KEY }}
-          envs: SIM_PATIENT_API_KEY,SIM_PATIENT_SAFETY_SALT,POINTS_SUPER_ADMIN_SLACK_ID,POINTS_SUPER_ADMIN_SLACK_TEAM_ID,ROO_API_KEY,ROO_PUBLIC_HOST,ROO_PRIVATE_BASE_URL,ROO_PRIVATE_COMMAND_API_KEY,MEETING_ROOM_BOOKING_ENABLED,LINEAR_CHANNEL_ISSUE_WRITES_ENABLED,LINEAR_MEETING_ASTRA_PROJECTS,FOUNDER_ACCOUNT_LINK_ENABLED,COWORKING_REPORT_SLACK_TEAM_ID,COWORKING_REPORT_SLACK_CHANNEL_ID,COWORKING_INTENTS_V3_MIGRATION_APPROVED,ROO_MANUAL_TIME_SLACK_WORKSPACE_ID,ROO_MANUAL_TIME_SLACK_REVIEW_CHANNEL_ID,BADGE_SLACK_ACTIONS_ENABLED,ROO_POINTS_CLAIMS_ENABLED,BADGE_NOMINATIONS_ENABLED,BADGE_ACTION_SIGNING_SECRET,EVENT_PHOTO_SLACK_TEAM_ID,EVENT_PHOTO_SLACK_CHANNEL_ID,EVENT_PHOTO_NATIVE_ROUTE_ENABLED,RELEASE_SHA
+          envs: SIM_PATIENT_API_KEY,SIM_PATIENT_SAFETY_SALT,POINTS_SUPER_ADMIN_SLACK_ID,POINTS_SUPER_ADMIN_SLACK_TEAM_ID,ROO_API_KEY,ROO_PUBLIC_HOST,ROO_PRIVATE_BASE_URL,ROO_PRIVATE_COMMAND_API_KEY,MEETING_ROOM_BOOKING_ENABLED,LINEAR_CHANNEL_ISSUE_WRITES_ENABLED,LINEAR_MEETING_ASTRA_PROJECTS,FOUNDER_ACCOUNT_LINK_ENABLED,COWORKING_REPORT_SLACK_TEAM_ID,COWORKING_REPORT_SLACK_CHANNEL_ID,COWORKING_INTENTS_V3_MIGRATION_APPROVED,ROO_MANUAL_TIME_SLACK_WORKSPACE_ID,ROO_MANUAL_TIME_SLACK_REVIEW_CHANNEL_ID,BADGE_SLACK_ACTIONS_ENABLED,ROO_POINTS_CLAIMS_ENABLED,BADGE_NOMINATIONS_ENABLED,BADGE_ACTION_SIGNING_SECRET,EVENT_PHOTO_SLACK_TEAM_ID,EVENT_PHOTO_SLACK_CHANNEL_ID,EVENT_PHOTO_NATIVE_ROUTE_ENABLED,RELEASE_SHA,ROO_ROOM_ROLLOUT
           script: |
             # Stop if any command fails
             set -eu
@@ -410,6 +417,11 @@ jobs:
             if [ -n "${EVENT_PHOTO_SLACK_TEAM_ID:-}" ] || [ -n "${EVENT_PHOTO_SLACK_CHANNEL_ID:-}" ]; then
               printf '%s' "${EVENT_PHOTO_SLACK_TEAM_ID:-}" | grep -Eq '^T[A-Z0-9]+$'
               printf '%s' "${EVENT_PHOTO_SLACK_CHANNEL_ID:-}" | grep -Eq '^C[A-Z0-9]+$'
+            fi
+
+            if [ "$ROO_ROOM_ROLLOUT" != off ] && [ "$COWORKING_INTENTS_V3_MIGRATION_APPROVED" != false ]; then
+              echo "A room release cannot also run a migration" >&2
+              exit 1
             fi
 
             # Define deployment directory
@@ -602,6 +614,14 @@ jobs:
             upsert_env "LINEAR_CHANNEL_ISSUE_WRITES_ENABLED" "$LINEAR_CHANNEL_ISSUE_WRITES_ENABLED"
             upsert_env "LINEAR_MEETING_ASTRA_PROJECTS" "$LINEAR_MEETING_ASTRA_PROJECTS"
             
+            # Only deployment-owned Public Roo flags. No conversation grants on Admin Roo.
+            room_env="$(python3 roo/community/rollout.py env "$ROO_ROOM_ROLLOUT")"
+            while IFS='=' read -r key value; do
+              upsert_env "$key" "$value"
+            done <<ROOM_FLAGS
+            $room_env
+            ROOM_FLAGS
+
             # Build first, then run or validate the explicitly approved schema
             # migration before any new application process can report ready.
             docker compose --env-file .env -f ../infra/docker-compose.yml build roo
@@ -620,6 +640,9 @@ jobs:
                 'from roo.coworking_booking_intents import get_coworking_intent_store; get_coworking_intent_store().validate_schema()' \
                 </dev/null
             fi
+
+            docker compose --env-file .env -f ../infra/docker-compose.yml run -T --rm --no-deps roo \
+              python -m roo.community.rollout verify "$ROO_ROOM_ROLLOUT" </dev/null
 
             # Restart the app only after schema validation succeeds.
             docker compose --env-file .env -f ../infra/docker-compose.yml up -d --no-build --remove-orphans
@@ -642,6 +665,9 @@ jobs:
             done
 
             docker compose --env-file .env -f ../infra/docker-compose.yml exec -T -e EXPECTED_RELEASE_SHA="$RELEASE_SHA" -e EXPECTED_FOUNDER_ACCOUNT_LINK_ENABLED="$FOUNDER_ACCOUNT_LINK_ENABLED" roo python -c 'import os; from roo.config import get_settings; settings = get_settings(); actions = settings.implicit_action_allowlist; assert os.environ.get("ROO_RELEASE_SHA") == os.environ["EXPECTED_RELEASE_SHA"]; assert settings.FOUNDER_ACCOUNT_LINK_ENABLED is (os.environ["EXPECTED_FOUNDER_ACCOUNT_LINK_ENABLED"] == "true"); assert ("mlai-points:link_founder_account" in actions) is settings.FOUNDER_ACCOUNT_LINK_ENABLED; assert "mlai-points:link_account" not in actions; print({"release_sha": os.environ["ROO_RELEASE_SHA"], "founder_account_link_enabled": settings.FOUNDER_ACCOUNT_LINK_ENABLED, "link_action_enabled": "mlai-points:link_founder_account" in actions})'
+
+            docker compose --env-file .env -f ../infra/docker-compose.yml exec -T \
+              roo python -m roo.community.rollout verify "$ROO_ROOM_ROLLOUT"
 
             docker compose --env-file .env -f ../infra/docker-compose.yml exec -T \
               -e EXPECTED_LINEAR_MEETING_ASTRA_PROJECTS="$LINEAR_MEETING_ASTRA_PROJECTS" \
@@ -768,6 +794,7 @@ jobs:
             expect_public_status 404 GET /docs
             expect_public_status 404 POST /api/mention
             expect_public_status 403 POST /api/chat-command
+            expect_public_status 403 POST /api/community-event
             expect_public_status 403 POST /api/sim-patient
             expect_public_status 403 POST /api/diagnosis-check
             
