@@ -4,6 +4,11 @@ A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
 
+## 2026-12-11
+
+- Added an opt-in native boost route lookup for the shared Slack boost room.
+  Offline tests cover paid mirrors, reviewed recaps and a pending bridge link.
+
 ## 2026-12-09
 
 - Added the check for Roo speaking unprompted, `roo/ambient.py`, and a

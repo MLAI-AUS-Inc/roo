@@ -789,3 +789,29 @@ async def test_incomplete_early_history_retries_existing_review(flow, monkeypatc
     assert flow.rewards.threads.read(ROOT_TS.replace(".", "_"))["early_replies_checked"]
     flow.posted.assert_called_once()
     assert flow.classifier.await_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["recap", "paid", "pending"])
+async def test_native_route_precedes_slack_classification(flow, monkeypatch, route):
+    from roo.clients.mlai_backend import MLAIBackendNativeMirrorPendingError
+
+    flow.settings.EVENT_PHOTO_NATIVE_ROUTE_ENABLED = True
+    flow.settings.BOOST_LINK_LOVE_ENABLED = True
+    flow.settings.BOOST_LINK_LOVE_CHANNEL_ID = CHANNEL
+    lookup = AsyncMock(return_value=route)
+    paid = AsyncMock()
+    monkeypatch.setattr(main, "_make_mlai_backend_client", lambda: SimpleNamespace(get_native_boost_route=lookup))
+    monkeypatch.setattr(main, "handle_boost_root_post", paid)
+    if route == "pending":
+        lookup.side_effect = MLAIBackendNativeMirrorPendingError("awaiting bridge link")
+        with pytest.raises(MLAIBackendNativeMirrorPendingError):
+            await main._handle_shared_boost_message(flow.root, flow.settings, TEAM)
+    else:
+        await main._handle_shared_boost_message(flow.root, flow.settings, TEAM)
+    lookup.assert_awaited_once_with(
+        workspace_id=TEAM, channel_id=CHANNEL, root_message_ts=ROOT_TS, poster_slack_id=flow.root["user"],
+    )
+    flow.classifier.assert_not_awaited()
+    flow.posted.assert_not_called()
+    assert paid.await_count == (1 if route == "paid" else 0)

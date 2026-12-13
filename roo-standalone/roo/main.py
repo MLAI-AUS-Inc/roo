@@ -3564,8 +3564,27 @@ async def _handle_chat_link_love(event: dict):
     return await handle_link_love_reply(resolved)
 
 
+async def _native_boost_route(event: dict, settings: Settings, team: str) -> str | None:
+    if not getattr(settings, "EVENT_PHOTO_NATIVE_ROUTE_ENABLED", False):
+        return None
+    ts = event.get("ts")
+    if not ts or event.get("thread_ts") not in (None, "", ts) or not event_photos.is_member_message(event):
+        return None
+    # An exception releases the Slack receipt lease and lets Slack retry. Never
+    # create a paid admission or a recap review while the native route is unknown.
+    return await _make_mlai_backend_client().get_native_boost_route(
+        workspace_id=team,
+        channel_id=event["channel"],
+        root_message_ts=ts,
+        poster_slack_id=event["user"],
+    )
+
+
 async def _handle_shared_boost_message(event: dict, settings: Settings, team: str) -> None:
-    if await event_photos.handle_message(event, settings, team):
+    route = await _native_boost_route(event, settings, team)
+    if route == "recap":
+        return
+    if route is None and await event_photos.handle_message(event, settings, team):
         return
     if not getattr(settings, "BOOST_LINK_LOVE_ENABLED", False):
         return
@@ -3586,7 +3605,11 @@ async def _handle_shared_boost_edit(event: dict, settings: Settings, team: str) 
     if (getattr(settings, "BOOST_POST_MODERATION_ENABLED", False)
             and event["channel"] == getattr(settings, "BOOST_LINK_LOVE_CHANNEL_ID", "")):
         await handle_boost_root_edit(event)
-    await event_photos.handle_preview_change(event, settings, team)
+    root = event.get("message")
+    if isinstance(root, dict):
+        route = await _native_boost_route({**root, "channel": event["channel"]}, settings, team)
+        if route is None:
+            await event_photos.handle_preview_change(event, settings, team)
 
 
 async def _handle_event_photo_reaction(event: dict, settings: Settings, team: str) -> None:
