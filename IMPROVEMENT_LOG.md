@@ -4,6 +4,22 @@ A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
 
+## 2026-12-11
+
+- Content Factory confirmation preserves its declared action through routing.
+  Publish clicks now keep verification and execution in one tracked task, release
+  fenced reservations after known pre-submission failures, and retain them after
+  ambiguous submissions. Content Factory now signals workflow establishment
+  through its structured executor result before Roo rebinds saved identity;
+  unavailable responses, failed validation and callbacks do not rebind it.
+  Locally built article-direction and repeat-scan buttons now bind the new
+  owner only after confirmed Slack delivery; backend-created jobs retain
+  ownership even when notification fails. Chat's optional Slack reply follows
+  the same delivery boundary. Offline callback, router and Chat tests cover
+  stale confirmations, delegated identities and a complete publish retry
+  through the agent and executor; Linux article-flow coverage remains to be
+  rerun.
+
 ## 2026-12-07
 
 - Added tagged volunteer-time claims behind `ROO_POINTS_CLAIMS_ENABLED`

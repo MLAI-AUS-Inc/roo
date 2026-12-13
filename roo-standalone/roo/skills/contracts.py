@@ -6,6 +6,24 @@ from typing import Any
 from .loader import Skill
 from ..request_context import RequestContext, validate_identity
 
+@dataclass
+class PublishSubmissionState:
+    """Tracks whether a verified callback reached the irreversible backend call."""
+
+    submitted: bool = False
+
+
+@dataclass(frozen=True)
+class ContentFactoryConfirmationBinding:
+    """Verified request identity awaiting delivery of a locally built button."""
+
+    channel_id: str
+    thread_ts: str
+    requested_by_slack_user_id: str
+    effective_slack_user_id: str
+    expected_identity_revision: int
+
+
 @dataclass(frozen=True)
 class ContentFactoryCallbackContext:
     """Internal context for an ownership-checked Content Factory callback."""
@@ -17,6 +35,7 @@ class ContentFactoryCallbackContext:
     job_id: str | None = None
     effective_slack_user_id: str | None = None
     client_request_id: str | None = None
+    publish_submission: PublishSubmissionState | None = None
 
 @dataclass
 class SkillRequest:
@@ -54,6 +73,8 @@ class SkillResult:
     error: str | None = None
     blocks: list | None = None
     suppress_post: bool = False
+    workflow_established: bool = False
+    workflow_confirmation_pending: bool = False
 
 class SkillExecutorInterface(ABC):
     """Required interface for every chat skill executor."""

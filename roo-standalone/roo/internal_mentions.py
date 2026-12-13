@@ -26,19 +26,29 @@ async def handle_internal_mention(payload, agent):
         text=payload.get("text", ""), user_id=payload.get("user_id", ""),
         channel_id=payload.get("channel_id"), thread_ts=payload.get("thread_ts"),
     )
+    # This is runtime state for Roo's notification boundary, not Chat output.
+    binding = result.get("confirmation_binding")
+    public_result = {key: value for key, value in result.items()
+                     if key != "confirmation_binding"}
     if not post_reply:
-        return result
+        return public_result
     if not result.get("message") and not result.get("suppress_post"):
         raise HTTPException(status_code=503, detail="Roo did not return a reply")
     if result.get("message") and not result.get("suppress_post"):
-        response = await asyncio.to_thread(
-            post_message, channel=payload["channel_id"], thread_ts=payload["thread_ts"],
-            text=result["message"], client_msg_id=request_id,
+        post_kwargs = {
+            "channel": payload["channel_id"], "thread_ts": payload["thread_ts"],
+            "text": result["message"], "client_msg_id": request_id,
             **({"blocks": result["blocks"]} if result.get("blocks") else {}),
-        )
+        }
+        # Keep delivery and binding in one event-loop turn for buttons. A click
+        # cannot race the owner update between to_thread completion and resume.
+        response = (post_message(**post_kwargs) if binding is not None
+                    else await asyncio.to_thread(post_message, **post_kwargs))
         if not response.get("ok"):
             raise HTTPException(status_code=503, detail="Roo could not post its reply")
-    return {**result, "reply_delivered": True}
+        if binding is not None:
+            agent.establish_delivered_confirmation(binding)
+    return {**public_result, "reply_delivered": True}
 
 
 async def handle_private_command(payload, agent, receipts):

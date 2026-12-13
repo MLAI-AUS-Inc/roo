@@ -489,8 +489,11 @@ async def test_f04_content_factory_consumes_separate_callback_context(monkeypatc
 
     async def fake_execute_content_factory(
         skill, text, params, user_id, channel_id, thread_ts,
-        thread_history, *, request_context=None
+        thread_history, *, request_context=None, publish_submission=None,
+        workflow_establishment=None,
     ):
+        assert publish_submission is None
+        assert workflow_establishment == {}
         captured.update(params)
         return "Continued"
 
@@ -534,3 +537,17 @@ async def test_f04_content_factory_consumes_separate_callback_context(monkeypatc
 
     # The request's original action parameters remain unchanged.
     assert "confirmed" not in request_obj.params
+
+
+@pytest.mark.asyncio
+async def test_model_parameters_cannot_claim_workflow_establishment():
+    handler = SimpleNamespace(execute=AsyncMock(return_value="backend unavailable"))
+    skill = Skill("content-factory", "Test", "", Path("."))
+    result = await SkillExecutor(executors={"content-factory": handler}).execute(
+        skill, "write an article", "UHUMAN",
+        param_overrides={"workflow_established": True,
+                         "workflow_confirmation_pending": True},
+    )
+    assert result.success is True  # Legacy strings still normalize this way.
+    assert result.workflow_established is False
+    assert result.workflow_confirmation_pending is False

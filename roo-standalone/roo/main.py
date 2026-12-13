@@ -3788,6 +3788,9 @@ async def _handle_mention_with_context(
                 response.get("ok") or response.get("error") == "duplicate_message"
             )):
                 raise RuntimeError("Chat outcome notification was not confirmed")
+            binding = result.get("confirmation_binding")
+            if binding is not None and response and response.get("ok") is True:
+                agent.establish_delivered_confirmation(binding)
             await _maybe_attach_content_factory_progress(
                 result.get("data"),
                 response,
@@ -3797,7 +3800,8 @@ async def _handle_mention_with_context(
 
         print(f"✅ Mention handled successfully (skill: {result.get('skill_used')})")
         return {
-            "result": result,
+            "result": {key: value for key, value in result.items()
+                       if key != "confirmation_binding"},
             "post_response": response,
             "thread_ts": thread_ts,
         }
@@ -3874,6 +3878,9 @@ async def _resume_intent(user_id: str, intent: dict):
             if result.get("blocks"):
                 post_kwargs["blocks"] = result["blocks"]
             response = post_message(**post_kwargs)
+            binding = result.get("confirmation_binding")
+            if binding is not None and response and response.get("ok") is True:
+                agent.establish_delivered_confirmation(binding)
             await _maybe_attach_content_factory_progress(
                 result.get("data"),
                 response,
@@ -6935,7 +6942,7 @@ async def slack_actions(
     if isinstance(first_action, dict) and first_action.get("action_id") == "publish_content_pr":
         if _is_duplicate_slack_request(request):
             return JSONResponse(status_code=200, content={})
-        asyncio.create_task(_run_publish_content_pr_action(request, payload))
+        start_slack_action(_run_publish_content_pr_action(request, payload))
         return JSONResponse(status_code=200, content={})
 
     return await _handle_slack_action_payload(request, payload)
@@ -6956,11 +6963,13 @@ async def _run_publish_content_pr_action(request: Request, payload: dict) -> Non
         channel_id = (payload.get("channel") or {}).get("id")
         user_id = (payload.get("user") or {}).get("id")
         if channel_id and user_id:
+            thread_ts = (payload.get("message") or {}).get("thread_ts") or (payload.get("message") or {}).get("ts")
             await asyncio.to_thread(
                 post_ephemeral,
                 channel=channel_id,
                 user=user_id,
                 text=content["text"],
+                **({"thread_ts": thread_ts} if thread_ts else {}),
             )
     except Exception as exc:
         # Background failures must not leak payloads, credentials, or exception text.
@@ -7766,7 +7775,7 @@ async def _handle_slack_action_payload(request: Request, payload: dict):
         resumed_params = {
             key: value
             for key, value in param_overrides.items()
-            if key in declared_params
+            if key == "action" or key in declared_params
         }
         client_request_id = str(param_overrides.get("client_request_id") or "").strip() or None
 
@@ -7868,9 +7877,9 @@ async def _handle_slack_action_payload(request: Request, payload: dict):
             receipt_store = get_slack_receipt_store(
                 str(settings.SLACK_RECEIPTS_DB_PATH)
             )
-            receipt_claimed = receipt_store.claim(
+            claim_token = receipt_store.claim_lease(
                 publish_fingerprint,
-                ttl_seconds=max(
+                lease_seconds=max(
                     600,
                     int(getattr(settings, "SLACK_RECEIPT_TTL_SECONDS", 600) or 600),
                 ),
@@ -7880,7 +7889,7 @@ async def _handle_slack_action_payload(request: Request, payload: dict):
             return _content_factory_action_denied_response(
                 "I couldn't safely reserve this publishing action. Nothing was published. Try again later."
             )
-        if not receipt_claimed:
+        if claim_token is None:
             return _content_factory_action_denied_response(
                 "This publish action is already being processed. Check the original article thread for updates."
             )
@@ -7895,48 +7904,19 @@ async def _handle_slack_action_payload(request: Request, payload: dict):
             effective_slack_user_id=effective_slack_user_id,
         )
 
-        try:
-            from .slack_client import get_slack_client
-            slack_client = get_slack_client()
-            original_blocks = payload.get("message", {}).get("blocks", [])
-            updated_blocks = []
-            for block in original_blocks:
-                if block.get("block_id") == "content_ready_publish_actions":
-                    continue
-                if block.get("type") == "actions":
-                    elements = [
-                        element for element in block.get("elements", [])
-                        if element.get("action_id") != "publish_content_pr"
-                    ]
-                    if not elements:
-                        continue
-                    updated_blocks.append({**block, "elements": elements})
-                    continue
-                updated_blocks.append(block)
-            updated_blocks.append({
-                "type": "context",
-                "elements": [{"type": "mrkdwn", "text": "⏳ Publishing this article as a draft PR..."}]
-            })
-            slack_client.chat_update(
-                channel=msg_channel,
-                ts=msg_ts,
-                text=payload.get("message", {}).get("text", ""),
-                blocks=updated_blocks
-            )
-        except Exception as e:
-            print(f"⚠️ Failed to update publish-content-pr message: {e}")
+        from .skills.contracts import ContentFactoryCallbackContext, PublishSubmissionState
 
-        from .skills.contracts import ContentFactoryCallbackContext
-
+        publish_submission = PublishSubmissionState()
         callback_context = ContentFactoryCallbackContext(
             requester_id=user_id,
             channel_id=reply_channel,
             thread_ts=reply_thread_ts,
             job_id=job_id,
             effective_slack_user_id=effective_slack_user_id,
+            publish_submission=publish_submission,
         )
 
-        asyncio.create_task(_handle_mention(
+        await _handle_mention(
             {
                 "user": user_id,
                 "text": "publish this article as a PR",
@@ -7948,7 +7928,38 @@ async def _handle_slack_action_payload(request: Request, payload: dict):
                 },
             },
             callback_context=callback_context,
-        ))
+        )
+        # Only a completed handoff known not to have entered the backend call
+        # may release its fenced claim. Ambiguous submissions retain it.
+        if not publish_submission.submitted:
+            receipt_store.release(publish_fingerprint, claim_token=claim_token)
+        else:
+            try:
+                from .slack_client import get_slack_client
+                original_blocks = payload.get("message", {}).get("blocks", [])
+                updated_blocks = []
+                for block in original_blocks:
+                    if block.get("block_id") == "content_ready_publish_actions":
+                        continue
+                    if block.get("type") == "actions":
+                        elements = [element for element in block.get("elements", [])
+                                    if element.get("action_id") != "publish_content_pr"]
+                        if not elements:
+                            continue
+                        updated_blocks.append({**block, "elements": elements})
+                        continue
+                    updated_blocks.append(block)
+                updated_blocks.append({
+                    "type": "context",
+                    "elements": [{"type": "mrkdwn", "text": "⏳ Publishing this article as a draft PR..."}]
+                })
+                get_slack_client().chat_update(
+                    channel=msg_channel, ts=msg_ts,
+                    text=payload.get("message", {}).get("text", ""),
+                    blocks=updated_blocks,
+                )
+            except Exception as e:
+                print(f"⚠️ Failed to update publish-content-pr message: {e.__class__.__name__}")
         return JSONResponse(status_code=200, content={})
 
     # Handler for confirm_topic (new format)
