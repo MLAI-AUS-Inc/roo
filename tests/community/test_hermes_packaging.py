@@ -70,6 +70,8 @@ def test_infrastructure_exposes_only_internal_fixed_routes():
         assert service["read_only"] is True and service["user"] == "10000:10000"
     assert set(manifest["services"]) == {"hermes-broker"}
     template = (ROOT / "hermes/broker/nginx.conf.template").read_text()
+    for module in ("client_body", "proxy", "fastcgi", "uwsgi", "scgi"):
+        assert f"{module}_temp_path /tmp/" in template
     assert "proxy_ssl_verify on;" in template
     assert "proxy_pass_request_headers off;" in template
     assert "location / { return 404; }" in template

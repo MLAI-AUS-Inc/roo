@@ -6,6 +6,9 @@ are labelled as such.
 
 ## 2026-12-14
 
+- Require a healthy Hermes broker before worker polls. Added six broker
+  failure cases and a disposable Docker check for the broker and ACP startup.
+
 - Added independent single-channel Hermes admission alongside public
   conversations. Tested mismatched grants, worker outages, credential
   removal and the fixed read-only readiness endpoint with synthetic data.

@@ -54,6 +54,7 @@ class Worker:
             await self.client.heartbeat(task)
 
     async def run_once(self):
+        await self.launcher.verify_broker()
         task = await self.client.claim()
         if task is None:
             return {"status": "idle"}

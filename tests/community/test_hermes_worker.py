@@ -83,13 +83,49 @@ async def test_container_preflight_rejects_unrelated_peer_before_claim(tmp_path)
         await launcher.preflight()
 
 
+def docker_with_broker(fault=None):
+    async def docker(*args):
+        if args[:2] == ("container", "inspect"):
+            return json.dumps([{
+                "Config": {"Labels": {"com.docker.compose.project": "roo-hermes-infrastructure",
+                                      "com.docker.compose.service": "hermes-broker"},
+                           "Env": ["ROO_HERMES_BACKEND_HOST=" + (
+                               "other.invalid" if fault == "host" else "backend.invalid")]},
+                "State": {"Running": True, "Health": {"Status": "starting" if fault == "cold" else "healthy"}},
+                "HostConfig": {"PortBindings": {"8090/tcp": [{}]} if fault == "published" else {}},
+            }]).encode()
+        bridge = "br-roo-hermes" if args[-1] == "roo-hermes-internal" else "br-roo-web"
+        peers = {"broker": {}}
+        if fault == "missing":
+            peers.clear()
+        if fault == "duplicate":
+            peers["another"] = {}
+        if fault == "split" and bridge == "br-roo-web":
+            peers = {"another": {}}
+        return json.dumps([{"Internal": True, "Options": {"com.docker.network.bridge.name": bridge},
+                            "Containers": peers}]).encode()
+    return docker
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fault", ["missing", "cold", "host", "published", "duplicate", "split"])
+async def test_broker_drift_stops_polling_before_claim(tmp_path, fault):
+    cfg = config(tmp_path)
+    launcher = DockerTaskLauncher(cfg)
+    client = client_with_task(None)
+    worker = Worker(cfg, client, launcher)
+    launcher._command = docker_with_broker()
+    assert await worker.run_once() == {"status": "idle"}
+    launcher._command = docker_with_broker(fault)
+    with pytest.raises(ValueError, match="broker"):
+        await worker.run_once()
+    client.claim.assert_awaited_once()
+
+
 @pytest.mark.asyncio
 async def test_container_preflight_requires_verified_host_firewall(tmp_path):
     launcher = DockerTaskLauncher(config(tmp_path))
-    async def docker(*args):
-        bridge = "br-roo-hermes" if args[-1] == "roo-hermes-internal" else "br-roo-web"
-        return json.dumps([{"Internal": True, "Options": {"com.docker.network.bridge.name": bridge}, "Containers": {}}]).encode()
-    launcher._command = docker
+    launcher._command = docker_with_broker()
     launcher._privileged_check = AsyncMock(return_value={"ok": True, "host_input_drop": False})
     with pytest.raises(ValueError, match="network isolation"):
         await launcher.preflight()
@@ -132,6 +168,9 @@ async def test_backend_rejects_redirect_without_leaking_worker_key(tmp_path):
 
 
 class FakeLauncher(DockerTaskLauncher):
+    async def verify_broker(self):
+        pass
+
     def __init__(self, cfg):
         super().__init__(cfg)
         self.stopped = False

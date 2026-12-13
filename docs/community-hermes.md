@@ -38,6 +38,14 @@ Public Roo sends the workspace, resolved sender, channel, exact event key and in
 
 The controller requires a dedicated, trusted Linux Docker host. Docker group membership conveys host authority. Keep it off Public Roo, Admin Roo and application hosts. Review the host firewall, bridge isolation, quota helper and sudo policy under `roo-standalone/hermes/` before provisioning. `docker-compose.hermes-infrastructure.yml` describes the broker only. The sandbox joins only the internal task network. The broker allows just the backend's two fixed task MCP and model routes. It publishes no host ports. The extra reserved bridge carries no task traffic.
 
+Install `roo-standalone/roo/hermes/storage.py` as the root-owned
+`/usr/local/lib/roo-hermes-storage/storage_check.py` alongside the quota helper.
+Start the broker with Compose and wait for its health check before starting
+the controller. At startup and before each poll, the controller requires a single
+healthy broker on both internal bridges with no published ports and the same
+backend hostname as the controller (HTTPS port 443). A failed check stops the
+controller. Check the broker and restart the controller after recovery.
+
 Build the image from `roo-standalone/hermes/Dockerfile` in a reviewed build environment with context `roo-standalone`. Verify and pin its immutable digest. The ACP adapter checks the pinned upstream provenance and source hashes. A version change needs fresh compatibility tests. The task has an empty isolated workspace, no previous sessions or learning, no shell, browser, file, scheduling or messaging tool, and no inherited provider or service secret. The controller returns only text. A lease heartbeat failure stops the sandbox.
 
 From the dedicated host's isolated environment, `python -m roo.proactive.worker --check` validates host prerequisites without claiming work. A disabled status is not a successful preflight. Before service enablement, verify container isolation, quotas, model compatibility, current user reads, task cancellation and revocation with an authorised disposable test account. `--once` may claim work. The systemd example in `hermes/systemd/` does not restart after an ambiguous completion. Preserve restricted receipt files. After investigating, `--reconcile` retries only saved completion bodies. It never re-executes the task. If receipt reconciliation remains uncertain, keep processing stopped.
