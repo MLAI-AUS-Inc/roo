@@ -382,6 +382,7 @@ async def test_real_tag_to_answer_with_distant_decision_reversal_and_deleted_sou
         _verified_room=room,
         text="<@UBOT> Which venue for the Banksia walk-through?",
     )
+    records.append(dict(event, thread_ts=event["ts"]))
     await main._handle_mention(event)
     if withdraw:
         client.chat_postMessage.assert_not_called()
@@ -398,6 +399,70 @@ async def test_real_tag_to_answer_with_distant_decision_reversal_and_deleted_sou
     assert hit["speaker_id"] == "U2" and hit["thread"] == stamp(0)
     assert hit["source_url"].endswith(stamp(2).replace(".", ""))
     assert lines[2] in str(trial.calls[0][1]["input"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("result", [None, TimeoutError(), "revoked_during_read"])
+async def test_cached_room_cannot_grant_tagged_model_access(trial, monkeypatch, result):
+    from roo import main
+    from roo.community import intake
+
+    trial.settings.ROO_ROOM_HISTORY_ENABLED = True
+    event = dict(
+        type="app_mention", user="U1", channel="C1", ts="5.0", text="<@UBOT> Hi",
+        _slack_team_id="T1", _slack_event_id="Ev1", _verified_room=trial.room,
+    )
+    delayed = result == "revoked_during_read"
+    verify = MagicMock(side_effect=[trial.room, None] if delayed else [result])
+    read = MagicMock(return_value=[dict(user="U2", ts="4.0", text="private after change")])
+    post = MagicMock()
+    monkeypatch.setattr(intake, "verify", verify)
+    monkeypatch.setattr(main, "get_recent_channel_messages", read)
+    monkeypatch.setattr(main, "get_agent", lambda: trial.agent)
+    monkeypatch.setattr(main, "_maybe_handle_manual_jobs_trigger", AsyncMock(return_value=False))
+    monkeypatch.setattr(main, "post_message", post)
+    assert await main._handle_mention(event) is None
+    assert read.call_count == int(delayed)
+    assert verify.call_count == 1 + int(delayed)
+    assert all(call.kwargs["fresh"] for call in verify.call_args_list)
+    post.assert_not_called()
+    assert not trial.calls
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("thread", [None, "4.0"])
+@pytest.mark.parametrize("change", ["unchanged", "deleted", "edited", "author", "legacy_skill"])
+async def test_empty_snapshot_rechecks_tag_before_conversational_post(trial, monkeypatch, thread, change):
+    from roo import main
+    from roo.community import intake
+
+    event = dict(
+        type="app_mention", user="U1", channel="C1", ts="5.0", text="<@UBOT> Hi",
+        thread_ts=thread, _slack_team_id="T1", _slack_event_id="Ev1", _verified_room=trial.room,
+    )
+    current = dict(event)
+    if change == "edited":
+        current["edited"] = {"ts": "6.0"}
+    if change == "author":
+        current["user"] = "U2"
+    client, post = MagicMock(), MagicMock(return_value={"ok": True, "ts": "7.0"})
+    check = client.conversations_replies if thread else client.conversations_history
+    check.return_value = dict(ok=True, messages=[] if change == "deleted" else [current])
+    skill = change == "legacy_skill"
+    agent = SimpleNamespace(handle_mention=AsyncMock(
+        return_value={"message": "Done", "skill_used": "existing" if skill else None}
+    ))
+    monkeypatch.setattr(intake, "verify", lambda *a, **k: trial.room)
+    monkeypatch.setattr(main, "get_recent_channel_messages", MagicMock(return_value=[]))
+    monkeypatch.setattr(main, "get_thread_messages", MagicMock(return_value=[]))
+    monkeypatch.setattr("roo.slack_client.get_slack_client", lambda: client)
+    monkeypatch.setattr(main, "get_agent", lambda: agent)
+    monkeypatch.setattr(main, "_maybe_handle_manual_jobs_trigger", AsyncMock(return_value=False))
+    monkeypatch.setattr(main, "post_message", post)
+    await main._handle_mention(event)
+    agent.handle_mention.assert_awaited_once()
+    assert check.call_count == int(not skill)
+    assert post.call_count == int(change in ("unchanged", "legacy_skill"))
 
 
 @pytest.mark.asyncio

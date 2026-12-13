@@ -10,6 +10,11 @@ are labelled as such.
   Added a single-channel public release setting, a separate joined-public
   setting, rollback to off and read-only checks for older database layouts.
   Tested the rollout settings, isolation and synthetic Slack replies offline.
+- Checked current channel access before using history and rechecked the
+  question before sending a conversational answer. A failed preflight now
+  restores the previous checkout and image without restarting live services.
+  Added tests for withdrawn access, changed triggers, rollback and aggregate
+  diagnostics that keep raw Slack logs out of public release runs.
 
 ## 2026-12-13
 

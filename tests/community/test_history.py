@@ -149,12 +149,13 @@ class HistoryTests(IsolatedAsyncioTestCase):
 
     async def test_revoked_access_or_other_room_never_crosses_the_boundary(self):
         self.transcript(25)
-        with patch.object(intake, "verify", return_value=None):
-            self.assertEqual(
-                await history.extend(self.settings, self.room, self.base, "Banksia"), self.base
-            )
+        base = replace(self.base, prior=tuple(self.rows.values()))
+        for outcome in (None, TimeoutError(), OSError()):
+            with patch.object(intake, "verify", side_effect=[outcome]) as check:
+                self.assertIsNone(await history.extend(self.settings, self.room, base, "Banksia"))
+                check.assert_called_once_with(self.settings, "T1", "C1", fresh=True)
         other = replace(self.room, channel="C2")
-        self.assertEqual(await history.extend(self.settings, other, self.base, "Banksia"), self.base)
+        self.assertIsNone(await history.extend(self.settings, other, base, "Banksia"))
         self.assertFalse(self.client.mock_calls)
 
     async def test_error_or_incomplete_prefix_never_becomes_recent_history(self):

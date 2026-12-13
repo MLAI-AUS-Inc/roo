@@ -103,3 +103,34 @@ def test_release_checks_scope_before_and_after_start():
     )
     check = 'python -m roo.community.rollout verify "$ROO_ROOM_ROLLOUT"'
     assert source.index(check) < source.index("# Restart the app") < source.rindex(check)
+
+
+def test_live_diagnostics_only_publish_known_counters(capsys):
+    from roo.community import diagnostics
+
+    error = RuntimeError("private details")
+    error.response = {"error": "missing_scope", "messages": ["private details"]}
+    diagnostics.failure(error)
+    diagnostics.failure(TimeoutError("private details"))
+    error.response["error"] = "private details"
+    diagnostics.failure(error)
+    diagnostics.record("sent")
+    diagnostics.record("private details")
+    output = capsys.readouterr().out
+    assert "private details" not in output
+    totals = diagnostics.counts(output.splitlines() + [
+        "ROOM_HEALTH sent private details", "ROOM_HEALTH private details",
+        "ROOM_HEALTH sent", "ROOM_RECALL_UNAVAILABLE error_type=private",
+        "ROOM_ADMISSION_DENIED", "ROOM_VALIDATION_UNAVAILABLE", "ROOM_RECALL_WITHDRAWN",
+        "Traceback private details",
+    ])
+    assert totals == dict(
+        sent=2, missing_scope=1, timeout=1, unavailable=1, recall_unavailable=1,
+        admission_failed=1, validation_failed=1, withdrawn=1,
+    )
+    cfg = yaml.safe_load(
+        (Path(__file__).resolve().parents[2] / ".github/workflows/deploy.yml").read_text()
+    )
+    script = cfg["jobs"]["rollout-diagnostics"]["steps"][0]["with"]["script"]
+    assert "grep" not in script
+    assert "--no-log-prefix" in script and "| python3 roo/community/diagnostics.py" in script

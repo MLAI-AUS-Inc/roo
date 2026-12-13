@@ -292,5 +292,9 @@ async def propose(scene, settings, tools, *, managers=()):
                 "The latest update I found" if kind == "correction" else "This earlier reply may help"
             )
             return Reply(kind, f"{prefix} — “{source.text}”", source.timestamp)
-    except Exception:
+    except Exception as exc:
+        from . import diagnostics
+
+        diagnostics.record("model_failed")
+        diagnostics.failure(exc)
         return fallback

@@ -6,7 +6,7 @@ import re
 import time
 from uuid import NAMESPACE_URL, uuid5
 
-from . import history, intake, snapshot
+from . import diagnostics, history, intake, snapshot
 from .controls import Controls, command, managers
 from .native import NativeAdapter, NativeGrant, NativeService, NativeUnavailable
 from .participation import Conversation, Reply, propose
@@ -342,14 +342,20 @@ async def slack_event(settings, room, event, *, tools=None, clock=time.time, sle
             async with asyncio.timeout(4):
                 return await asyncio.to_thread(fn, settings, room, *args)
         except Exception as exc:
+            diagnostics.failure(exc)
             print(f"ROOM_VALIDATION_UNAVAILABLE error_type={type(exc).__name__}")
             return False
 
     async def prepare():
-        return await checked(history.confirm_rows, _used_rows(scene))
+        ok = await checked(history.confirm_rows, _used_rows(scene))
+        diagnostics.record("verified" if ok else "prepare_denied")
+        return ok
 
     async def refresh(reply):
-        return await checked(_slack_recheck, scene, reply)
+        ok = await checked(_slack_recheck, scene, reply)
+        if not ok:
+            diagnostics.record("refresh_denied")
+        return ok
 
     async def deliver(reply):
         body = reply.text
@@ -373,7 +379,7 @@ async def slack_event(settings, room, event, *, tools=None, clock=time.time, sle
             return "unknown", None
         return "sent", result["ts"]
 
-    return await participate(
+    status = await participate(
         settings,
         scene,
         bot=room.bot,
@@ -384,3 +390,5 @@ async def slack_event(settings, room, event, *, tools=None, clock=time.time, sle
         clock=clock,
         sleep=sleep,
     )
+    diagnostics.record(status)
+    return status

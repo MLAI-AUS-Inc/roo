@@ -434,7 +434,7 @@ def _task_channel_enabled(settings: Settings, event: dict[str, Any], team: str) 
     )
 
 
-async def _get_addressing_history(event: dict[str, Any]) -> conversation.Snapshot | list[dict]:
+async def _get_addressing_history(event: dict[str, Any]) -> conversation.Snapshot | list[dict] | None:
     settings = get_settings()
     room = _community_room(settings, event)
     if room is None:
@@ -450,8 +450,10 @@ async def _get_addressing_history(event: dict[str, Any]) -> conversation.Snapsho
             get_recent_channel_messages, channel_id, before_ts=event.get("ts") or None,
             limit=8, lookback_hours=1,
         )
-    from .community.history import extend
+    from .community.history import admitted, extend
 
+    if not await admitted(settings, room):
+        return None
     snapshot = await conversation.read(
         event, workspace=room.workspace, bot=room.bot,
         thread_reader=get_thread_messages, channel_reader=get_recent_channel_messages,
@@ -686,6 +688,8 @@ async def _handle_contextual_slack_message(
         return None
 
     snapshot = await _get_addressing_history(event)
+    if snapshot is None:
+        return None
     history = snapshot.prior if isinstance(snapshot, conversation.Snapshot) else snapshot
     address_decision = await decide_addressing(
         text=str(event.get("text") or ""),
@@ -3843,6 +3847,8 @@ async def _handle_mention_with_context(event: dict):
         snapshot = event.get("_conversation_snapshot") if room else None
         if room and not isinstance(snapshot, conversation.Snapshot) and event.get("type") == "app_mention":
             snapshot = await _get_addressing_history(event)
+            if snapshot is None:
+                return None
         result = await agent.handle_mention(
             text=text,
             user_id=user_id,
@@ -3880,14 +3886,23 @@ async def _handle_mention_with_context(event: dict):
         response = None
         if result.get("message") and not result.get("suppress_post"):
             if (room and isinstance(snapshot, conversation.Snapshot)
-                    and (snapshot.recalled or (snapshot.prior and not result.get("skill_used")))):
+                    and (snapshot.recalled or not result.get("skill_used"))):
                 from .community.history import confirm_rows
                 try:
                     async with asyncio.timeout(4):
-                        sources = (snapshot.recalled if result.get("skill_used")
-                                   else snapshot.delivery_rows(text, user_id))
+                        sources = snapshot.recalled
+                        if not result.get("skill_used"):
+                            # Include the signed question, even for an empty thread.
+                            # Batch with recent evidence from the same Slack window.
+                            trigger = dict(
+                                ts=event["ts"], thread_ts=thread_ts, user=user_id, text=text,
+                                role="member", provenance=("slack_thread" if thread_ts != event["ts"]
+                                                           else "slack_channel"),
+                            )
+                            sources = (*snapshot.delivery_rows(text, user_id), trigger)
                         current = await asyncio.to_thread(confirm_rows, settings, room, sources)
-                except Exception:
+                except Exception as exc:
+                    print(f"ROOM_VALIDATION_UNAVAILABLE error_type={type(exc).__name__}")
                     current = False
                 if not current:
                     print("ROOM_RECALL_WITHDRAWN")

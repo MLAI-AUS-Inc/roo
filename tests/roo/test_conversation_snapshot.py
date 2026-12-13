@@ -38,6 +38,7 @@ async def test_prior_messages_reaching_reply(trial, monkeypatch, n, root):
     monkeypatch.setattr(main, "post_message", lambda **kwargs: dict(ok=True, ts="1700003000.0"))
     monkeypatch.setattr(main, "_maybe_handle_manual_jobs_trigger", AsyncMock(return_value=False))
     # Count source acquisition separately from the delivery-time recheck.
+    monkeypatch.setattr(evidence.intake, "verify", lambda *args, **kw: trial.room)
     monkeypatch.setattr(evidence, "confirm_rows", lambda *args: True)
     monkeypatch.setattr(
         slack, "get_channel_metadata", lambda *a: ChannelMetadata(status="available", name="demo")

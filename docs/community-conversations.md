@@ -68,6 +68,11 @@ and a follow-up. Verify that every answer stays in the thread and is sent
 once. Check that history and tone stay scoped to the allowlist. Hold expansion
 if any result is missing, ambiguous, incorrect or unexpectedly public.
 
+The manual diagnostics-only workflow counts fixed health markers from the
+last 30 minutes of the running container (up to 10,000 log lines). It reports
+room intake, verification, delivery, and selected failure classes. It never
+copies chat text, member IDs or raw exceptions to the workflow log.
+
 All new grants and reply switches default to off in
 [the environment example](../roo-standalone/.env.example). Keep these settings
 off Admin Roo. The original [requester-specific pilot](contextual-slack-responses.md)

@@ -149,7 +149,7 @@ def permalink(room, stamp):
 
 def _slack(settings, room, snapshot, question, requester=None):
     store = intake.archive(settings)
-    if not store or room != intake.verify(settings, room.workspace, room.channel):
+    if not store:
         return snapshot
     key = room.key
     intake.remember(
@@ -186,14 +186,34 @@ def _links(room, snapshot):
     return replace(snapshot, recalled=tuple(extras.values()))
 
 
+async def admitted(settings, room):
+    """An observation cache hit cannot authorise history or a model call."""
+    try:
+        async with asyncio.timeout(2):
+            current = await asyncio.to_thread(
+                intake.verify, settings, room.workspace, room.channel, fresh=True
+            )
+        if current == room:
+            return True
+        print("ROOM_ADMISSION_DENIED")
+    except Exception as exc:
+        print(f"ROOM_ADMISSION_UNAVAILABLE error_type={type(exc).__name__}")
+    return False
+
+
 async def extend(settings, room, snapshot, question, *, requester=None):
     if (
         not isinstance(room, intake.Room)
-        or not getattr(settings, "ROO_ROOM_HISTORY_ENABLED", False)
         or (room.workspace, room.channel) != (snapshot.workspace, snapshot.channel)
         or not parse_slack_timestamp(snapshot.anchor)
     ):
+        return None
+    if not getattr(settings, "ROO_ROOM_HISTORY_ENABLED", False):
         return snapshot
+    # Membership may have changed during a paginated read. Keep admission
+    # separate from optional search so a failed check never returns prior rows.
+    if not await admitted(settings, room):
+        return None
     try:
         async with asyncio.timeout(2):
             snapshot = await asyncio.to_thread(_slack, settings, room, snapshot, question, requester)

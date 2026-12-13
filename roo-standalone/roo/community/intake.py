@@ -8,6 +8,7 @@ import re
 from time import monotonic
 
 from ..request_context import parse_slack_timestamp
+from . import diagnostics
 from .recall import RoomRecall
 
 
@@ -137,6 +138,7 @@ def _observe(settings, team, event):
         return None
     room = verify(settings, team, channel, fresh=False)
     if room is None:
+        diagnostics.record("scope_denied")
         return None
     msg = event.get("message") if subtype == "message_changed" else event
     if not isinstance(msg, dict) or not parse_slack_timestamp(msg.get("ts")):
@@ -180,6 +182,7 @@ def _observe(settings, team, event):
     )
     if subtype or author == room.bot or msg.get("edited"):
         return None
+    diagnostics.record("mention" if kind == "app_mention" else "observed")
     return room
 
 
@@ -201,5 +204,6 @@ async def observe(settings, payload):
         async with asyncio.timeout(0.8):
             return await asyncio.to_thread(_observe, settings, team, event)
     except Exception as exc:
+        diagnostics.failure(exc)
         print(f"ROOM_INTAKE_UNAVAILABLE error_type={type(exc).__name__}")
         return None
