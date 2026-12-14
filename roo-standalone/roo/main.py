@@ -38,7 +38,7 @@ from .community import snapshot as conversation
 from .community import inbox, intake
 from .community import delivery as room_delivery
 from .community.controls import Controls, command as room_command
-from .community.hermes import admit_hermes
+from .community.hermes import admit_hermes, review_room_available
 from .content_factory_pricing import ArticleQuoteUnavailableError
 from .content_factory_progress import (
     CONTENT_FACTORY_REQUEST_SOURCE,
@@ -1160,7 +1160,7 @@ async def _handle_app_mention_with_room_choice(
         admission = await admit_hermes(settings, event, slack_team_id=slack_team_id,
                                        bot_user_id=room.bot if room else None)
     if admission is not None:
-        if admission.text:
+        if admission.text and await review_room_available(settings, slack_team_id, event["channel"]):
             await asyncio.to_thread(
                 post_message, channel=event["channel"], text=admission.text,
                 thread_ts=event.get("thread_ts") or event["ts"], redact_logs=True,
@@ -1309,6 +1309,7 @@ def _with_slack_delivery_context(event: dict, payload: dict) -> dict:
         return event
     return {
         **event,
+        **({"is_ext_shared_channel": True} if payload.get("is_ext_shared_channel") else {}),
         "_slack_team_id": team_id,
         "_slack_event_id": event_id,
     }

@@ -4,6 +4,7 @@ from contextlib import closing
 from pathlib import Path
 import re
 import sqlite3
+import time
 
 
 def room_settings(grant):
@@ -70,37 +71,53 @@ def existing_stores(settings):
 
 def task_settings(grant, review):
     if review == "off":
-        team = channel = bot = ""
+        team = channels = bot = ""
     else:
         if not isinstance(review, str) or not re.fullmatch(
-            r"T[A-Z0-9]{1,29}:C[A-Z0-9]{1,29}:U[A-Z0-9]{1,29}", review
+            r"T[A-Z0-9]{1,29}:C[A-Z0-9]{1,29}(?:,C[A-Z0-9]{1,29})*:U[A-Z0-9]{1,29}", review
         ):
-            raise ValueError("Expected off or TEAM:CHANNEL:BOT")
-        team, channel, bot = review.split(":")
-        if grant not in (f"{team}:joined", f"{team}:{channel}"):
+            raise ValueError("Expected off or TEAM:CHANNEL[,CHANNEL...]:BOT")
+        team, channels, bot = review.split(":")
+        selected = channels.split(",")
+        if len(selected) > 100 or len(set(selected)) != len(selected):
+            raise ValueError("Select up to 100 distinct private review channels")
+        if grant != f"{team}:joined" and not (len(selected) == 1 and grant == f"{team}:{channels}"):
             raise ValueError("Private reviews require a matching verified public room")
     return {
         "PROACTIVE_TASKS_ENABLED": bool(team),
         "PROACTIVE_EVENT_TEAM_ID": team,
-        "PROACTIVE_EVENT_CHANNEL_IDS": channel,
+        "PROACTIVE_EVENT_CHANNEL_IDS": channels,
         "PROACTIVE_TASK_BOT_USER_ID": bot,
         "PROACTIVE_EVENT_BACKEND_ORIGIN": "https://api.mlai.au" if team else "",
     }
 
 
+def _channel_ready(client, settings, channel):
+    for attempt in range(2):
+        response = client.get(
+            "https://api.mlai.au/api/v1/agent-runtime/internal/tasks/admit-slack/",
+            params={"team": settings.PROACTIVE_EVENT_TEAM_ID, "channel": channel},
+            headers={"Authorization": "Bearer " + settings.PROACTIVE_TASK_API_KEY},
+        )
+        # Before/after checks share the admission throttle. Retry a read only once.
+        if response.status_code != 429 or attempt:
+            break
+        delay = int(response.headers.get("Retry-After", "0"))
+        if not 1 <= delay <= 60:
+            return False
+        time.sleep(delay)
+    return response.status_code == 200 and response.json() == {"ready": True, "mode": "private-review"}
+
+
 def verify_worker(settings):
-    """Use the read-only admission probe. Never submit a task during deployment."""
+    """Probe each exact resource, reusing one connection without claiming work."""
     import httpx
 
     try:
-        response = httpx.get(
-            "https://api.mlai.au/api/v1/agent-runtime/internal/tasks/admit-slack/",
-            params={"team": settings.PROACTIVE_EVENT_TEAM_ID, "channel": settings.PROACTIVE_EVENT_CHANNEL_IDS},
-            headers={"Authorization": "Bearer " + settings.PROACTIVE_TASK_API_KEY},
-            trust_env=False, follow_redirects=False, timeout=5,
-        )
-        if response.status_code == 200 and response.json() == {"ready": True, "mode": "private-review"}:
-            return
+        channels = settings.PROACTIVE_EVENT_CHANNEL_IDS.split(",")
+        with httpx.Client(trust_env=False, follow_redirects=False, timeout=5) as client:
+            if all(_channel_ready(client, settings, channel) for channel in channels):
+                return
     except (httpx.HTTPError, ValueError):
         pass
     raise RuntimeError("Hermes worker or backend is not ready")
@@ -146,7 +163,9 @@ if __name__ == "__main__":
         from ..config import get_settings
 
         verify(get_settings(), grant, review)
-        print("Verified private review admission", "off" if review == "off" else "single channel")
+        count = review.count(",") + 1 if review != "off" else 0
+        scope = {0: "off", 1: "single channel"}.get(count, f"{count} channels")
+        print("Verified private review admission", scope)
         print(
             "Verified Public Roo room scope",
             "off"

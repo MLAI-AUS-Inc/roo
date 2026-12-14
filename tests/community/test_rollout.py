@@ -112,7 +112,10 @@ def test_release_checks_scope_before_and_after_start():
 
 @pytest.mark.parametrize("room,review", [
     ("off", "T1:C1:UB"), ("T1:C2", "T1:C1:UB"), ("T1:joined", "T2:C1:UB"),
-    ("T1:joined", "T1:joined:UB"), ("T1:joined", "T1:C1,C2:UB"), ("T1:joined", "T1:G1:UB"),
+    ("T1:joined", "T1:joined:UB"), ("T1:C1", "T1:C1,C2:UB"), ("T1:joined", "T1:G1:UB"),
+    ("T1:joined", "T1:C1,C1:UB"), ("T1:joined", "T1:C1,G2:UB"), ("T1:joined", "T1:C1,:UB"),
+    ("T1:joined", "T1:C1, C2:UB"), ("T1:joined", "T1:C1,*:UB"), ("T1:joined", "T2:C1,C2:UB"),
+    ("T1:joined", "T1:" + ",".join(f"C{i}" for i in range(101)) + ":UB"),
     ("T1:joined", "T1:C1:UB\n"), ("T1:joined", "T1:C1"), ("T1:joined", ""),
 ])
 def test_task_grant_is_explicit_and_narrower_than_room_access(room, review):
@@ -124,7 +127,8 @@ def test_task_grant_is_explicit_and_narrower_than_room_access(room, review):
 def test_verified_task_grant_needs_only_admission_and_fresh_controller(room):
     review = "T1:C1:UB"
     cfg = settings(room, **rollout.task_settings(room, review), PROACTIVE_TASK_API_KEY="a" * 64)
-    with patch.object(rollout, "existing_stores"), patch("httpx.get") as probe:
+    with patch.object(rollout, "existing_stores"), patch("httpx.Client") as client:
+        probe = client.return_value.__enter__.return_value.get
         for status in (403, 503, 302, 200):
             probe.return_value.status_code = status
             probe.return_value.json.return_value = {"ready":False}
@@ -133,8 +137,8 @@ def test_verified_task_grant_needs_only_admission_and_fresh_controller(room):
         probe.return_value.json.return_value = {"ready":True, "mode":"private-review"}
         rollout.verify(cfg, room, review)
         assert probe.call_args.kwargs["params"] == {"team":"T1", "channel":"C1"}
-        assert probe.call_args.kwargs["follow_redirects"] is False
-        assert probe.call_args.kwargs["trust_env"] is False
+        assert client.call_args.kwargs["follow_redirects"] is False
+        assert client.call_args.kwargs["trust_env"] is False
         assert probe.call_args.args[0] == "https://api.mlai.au/api/v1/agent-runtime/internal/tasks/admit-slack/"
         probe.reset_mock()
         cfg.PROACTIVE_EVENT_BACKEND_ORIGIN = "https://other.invalid"
@@ -143,6 +147,32 @@ def test_verified_task_grant_needs_only_admission_and_fresh_controller(room):
         with pytest.raises(RuntimeError):
             rollout.verify(settings(room, PROACTIVE_TASK_API_KEY="a" * 64), room)
         probe.assert_not_called()
+
+
+def test_multi_channel_release_checks_each_exact_workspace_resource():
+    import httpx
+
+    room = "T1:joined"
+    review = "T1:C1,C2,C3:UB"
+    cfg = settings(room, **rollout.task_settings(room, review), PROACTIVE_TASK_API_KEY="a" * 64)
+    assert cfg.PROACTIVE_EVENT_CHANNEL_IDS == "C1,C2,C3"
+    ready = httpx.Response(200, json={"ready": True, "mode": "private-review"})
+    throttled = httpx.Response(429, headers={"Retry-After": "3"})
+    with patch.object(rollout, "existing_stores"), patch("httpx.Client") as client, patch("time.sleep") as wait:
+        probe = client.return_value.__enter__.return_value.get
+        probe.side_effect = [ready, throttled, ready, ready]
+        rollout.verify(cfg, room, review)
+        wait.assert_called_once_with(3)
+        assert [call.kwargs["params"] for call in probe.call_args_list] == [
+            {"team": "T1", "channel": ch} for ch in ["C1", "C2", "C2", "C3"]
+        ]
+        for failure in (httpx.Response(503), httpx.Response(200, json={"ready": False}), throttled):
+            probe.side_effect = [ready, failure, failure]
+            with pytest.raises(RuntimeError, match="not ready"):
+                rollout.verify(cfg, room, review)
+        cfg.PROACTIVE_EVENT_CHANNEL_IDS = "C1,C2,C3,C4"
+        with pytest.raises(RuntimeError, match="Unexpected task setting"):
+            rollout.verify(cfg, room, review)
 
 
 def test_existing_points_flex_accepts_only_compatible_layouts(tmp_path):

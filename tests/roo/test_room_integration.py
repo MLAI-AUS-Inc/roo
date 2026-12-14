@@ -27,7 +27,10 @@ async def test_app_mention_controls_and_hermes_copies_have_one_owner(trial, monk
     s.PROACTIVE_TASKS_ENABLED = True
     s.PROACTIVE_EVENT_TEAM_ID = "T1"
     s.PROACTIVE_EVENT_CHANNEL_IDS = "C1"
+    s.PROACTIVE_TASK_BOT_USER_ID = "UBOT"
     room = intake.Room("T1", "C1", "builders", "UBOT")
+    membership = MagicMock(return_value=room)
+    monkeypatch.setattr(intake, "verify", membership)
     event = {
         "type": "app_mention",
         "text": "<@UBOT> run: compare the options",
@@ -42,10 +45,15 @@ async def test_app_mention_controls_and_hermes_copies_have_one_owner(trial, monk
     post = MagicMock(return_value={"ok": True})
     monkeypatch.setattr(main, "admit_hermes", admit)
     monkeypatch.setattr(main, "post_message", post)
+    shared = main._with_slack_delivery_context(
+        event, {"event_id": "Ev1", "team_id": "T1", "is_ext_shared_channel": True}
+    )
+    assert not main._task_channel_enabled(s, shared, "T1")
     await main._handle_public_message_with_room_choice(dict(event, type="message"), slack_team_id="T1")
     await main._handle_app_mention_with_room_choice(event, slack_team_id="T1")
     post.assert_called_once()
     admit.assert_awaited_once()
+    membership.assert_called_once_with(s, "T1", "C1", fresh=True)
     assert post.call_args.kwargs["thread_ts"] == "200.01"
     assert post.call_args.kwargs["text"] == "Queued"
     assert not trial.calls
@@ -55,6 +63,36 @@ async def test_app_mention_controls_and_hermes_copies_have_one_owner(trial, monk
     await main._handle_app_mention_with_room_choice(dict(event, text="<@UBOT> shush"), slack_team_id="T1")
     dispatch.assert_awaited_once()
     admit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_hermes_receipt_is_withheld_if_bot_membership_changes_during_admission(trial, monkeypatch):
+    from roo import main
+    from roo.community import hermes, intake
+
+    settings = trial.settings
+    settings.ROO_ROOM_ALL_PUBLIC = True
+    settings.PROACTIVE_TASKS_ENABLED = True
+    settings.PROACTIVE_EVENT_TEAM_ID = "T1"
+    settings.PROACTIVE_EVENT_CHANNEL_IDS = "C1,C2"
+    settings.PROACTIVE_TASK_BOT_USER_ID = "UBOT"
+    settings.PROACTIVE_EVENT_BACKEND_ORIGIN = "https://agent.invalid"
+    settings.PROACTIVE_TASK_API_KEY = "x" * 64
+    room = intake.Room("T1", "C2", "builders", "UBOT")
+    event = dict(type="app_mention", text="<@UBOT> run: compare the options", channel="C2",
+                 user="U1", ts="200.01", _slack_team_id="T1", _slack_event_id="Ev1", _verified_room=room)
+    membership = MagicMock(side_effect=[room, None])
+    monkeypatch.setattr(intake, "verify", membership)
+    submit = AsyncMock(return_value=hermes.Admission("queued", "Queued", new=True))
+    monkeypatch.setattr(hermes, "_submit", submit)
+    post = MagicMock()
+    monkeypatch.setattr(main, "post_message", post)
+    await main._handle_app_mention_with_room_choice(event, slack_team_id="T1")
+    submit.assert_awaited_once()
+    assert membership.call_count == 2
+    membership.assert_called_with(settings, "T1", "C2", fresh=True)
+    post.assert_not_called()
+    assert not trial.calls
 
 
 @pytest.mark.asyncio
