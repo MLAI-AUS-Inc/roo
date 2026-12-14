@@ -59,6 +59,9 @@ def build_config(request: HermesRunRequest, runtime_workspace: str) -> dict:
                   "api_mode": "chat_completions"},
         "terminal": {"backend": "local", "cwd": runtime_workspace},
         "platform_toolsets": {"acp": ["todo"]},
+        # The broker advertises at most four read tools. Wrapping them in
+        # tool_search adds a long catalogue description and a discovery turn.
+        "tools": {"tool_search": {"enabled": "off"}},
         "agent": {"max_turns": request.max_turns,
                   "disabled_toolsets": ["terminal", "browser", "file", "cronjob", "delegation", "memory", "skills", "session_search"]},
         "approvals": {"mode": "manual", "cron_mode": "deny", "single_query_mode": "deny",

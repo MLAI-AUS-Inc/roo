@@ -6,6 +6,10 @@ are labelled as such.
 
 ## 2026-12-14
 
+- Used the four read tools directly in an isolated Hermes worker. With a
+  synthetic broker and model the thread read took two model requests
+  instead of three. Live provider acceptance remains unverified.
+
 - Require a healthy Hermes broker before worker polls. Added six broker
   failure cases and a disposable Docker check for the broker and ACP startup.
 
