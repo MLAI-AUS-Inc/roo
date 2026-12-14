@@ -4,6 +4,18 @@ A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
 
+## 2026-12-15
+
+- F09: Require action and parameter matches in routing evals. Report chat,
+  clarification, provider errors and unevaluated cases accurately. Gate the
+  offline committee conversation, actor denial, unknown channel and router
+  failure/retry behavior in CI. 442 selected offline tests passed on Linux.
+- F09 review: Reject recursive parameter mismatches and incomplete baselines,
+  fail closed for incompatible CLI baseline operations, and exercise transport
+  failures and retries with prior thread evidence. Verified 464 targeted Linux
+  tests on the F10-based branch and 422 on a clean main snapshot with F09
+  applied. The Windows routing suite and baseline CLI also passed.
+
 ## 2026-12-14
 
 - Set the isolated GPT-5.4 mini worker's reasoning effort to `none`. A
