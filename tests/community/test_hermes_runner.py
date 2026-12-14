@@ -98,6 +98,17 @@ def setup_runner(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_gpt54_mini_uses_supported_tool_reasoning_setting(setup_runner):
+    request, make = setup_runner
+    result = await make().run(replace(request, model="gpt-5.4-mini"))
+    assert result.status == "completed"
+    config = json.loads((request.state_dir / "config.yaml").read_text())
+    assert config["model"]["api_mode"] == "chat_completions"
+    assert config["agent"]["reasoning_effort"] == "none"
+    assert config["tools"]["tool_search"]["enabled"] == "off"
+
+
+@pytest.mark.asyncio
 async def test_session_protocol_artifact_and_no_parent_credentials(setup_runner, monkeypatch):
     request, make = setup_runner
     for key in ("ORG_BRAIN_API_KEY", "SLACK_BOT_TOKEN", "OPENAI_API_KEY", "SSH_AUTH_SOCK", "PYTHONPATH", "DOCKER_HOST"):
@@ -112,6 +123,7 @@ async def test_session_protocol_artifact_and_no_parent_credentials(setup_runner,
     config = json.loads((request.state_dir / "config.yaml").read_text())
     assert config["model"]["base_url"] == request.model_proxy_url
     assert config["model"]["api_key"] == request.model_proxy_token
+    assert "reasoning_effort" not in config["agent"]
     # Expose the broker's small, scoped catalogue directly in the first call.
     assert config["tools"]["tool_search"]["enabled"] == "off"
     assert config["mcp_servers"] == {}
