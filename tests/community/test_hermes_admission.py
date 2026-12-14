@@ -3,12 +3,14 @@ import asyncio
 from dataclasses import replace
 import json
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 from uuid import uuid4
 
 import httpx
 import pytest
 
 from roo.bridge_mentions import VerifiedBridgeContext
+from roo.community import intake
 from roo.community.hermes import admit_hermes
 from roo.hermes import HermesRunResult
 from roo.proactive.client import BackendClient, BackendError, CompletionUnknown
@@ -39,6 +41,13 @@ ACCEPTED = {"task_id": TASK, "status": "queued", "new": True,
 
 def forbidden(request):
     pytest.fail("A local gate should have stopped this request")
+
+
+@pytest.fixture(autouse=True)
+def membership(monkeypatch):
+    check = MagicMock(return_value=intake.Room("T1", "C1", "pilot", "UROO"))
+    monkeypatch.setattr(intake, "verify", check)
+    return check
 
 
 async def submit(handler=forbidden, *, settings=SETTINGS, event=EVENT, **kwargs):
@@ -82,8 +91,33 @@ async def test_admission_is_scoped_and_only_acknowledges_queueing(command):
     "<@UROO> what does this do in the background?",
     "<@UROO> summarise this for me", "<@UROO> how do I use the run: command?",
 ])
-async def test_normal_chat_quotes_and_indirect_references_never_enqueue(text):
+async def test_normal_chat_quotes_and_indirect_references_never_enqueue(text, membership):
     assert await submit(event={**EVENT, "text": text}) is None
+    membership.assert_not_called()
+
+
+@pytest.mark.parametrize("room", [
+    None, TimeoutError(), intake.Room("T2", "C2", "other", "UROO"),
+    intake.Room("T1", "C1", "pilot", "UROO"), intake.Room("T1", "C2", "builders", "UOTHER"),
+])
+async def test_fresh_bot_membership_required_for_the_requested_channel(membership, room):
+    membership.side_effect = [room]
+    event = {**EVENT, "channel": "C2", "_verified_room": intake.Room("T1", "C2", "builders", "UROO")}
+    outcome = await submit(event=event)
+    membership.assert_called_once_with(SETTINGS, "T1", "C2", fresh=True)
+    assert outcome.status == "unavailable" and not outcome.text and not outcome.task_id
+
+
+async def test_multiple_channel_grants_only_forward_the_exact_source(membership):
+    membership.return_value = intake.Room("T1", "C2", "builders", "UROO")
+
+    def accept(request):
+        body = json.loads(request.content)
+        assert body["channel_id"] == "C2" and "slack:T1:C2." in body["instruction"]
+        return httpx.Response(202, json=ACCEPTED)
+
+    assert (await submit(accept, event={**EVENT, "channel": "C2"})).new
+    membership.assert_called_once_with(SETTINGS, "T1", "C2", fresh=True)
 
 
 @pytest.mark.parametrize("changes", [
@@ -142,7 +176,7 @@ async def test_control_instructions_use_existing_authenticated_owner_ui():
         assert "cancelled" not in result.text
 
 
-async def test_signed_bridge_origin_is_canonical_and_only_the_actor_can_submit():
+async def test_signed_bridge_origin_is_canonical_and_only_the_actor_can_submit(membership):
     source = "a" * 64
     actor = VerifiedBridgeContext(source, str(uuid4()), "member", ())
     event = {**EVENT, "bot_id": "BBRIDGE", "_verified_bridge_context": actor,
@@ -156,6 +190,9 @@ async def test_signed_bridge_origin_is_canonical_and_only_the_actor_can_submit()
         return httpx.Response(202, json=ACCEPTED)
 
     assert (await submit(accept, event=event)).new
+    membership.assert_called_once_with(SETTINGS, "T1", "C1", fresh=True)
+    membership.return_value = None
+    assert (await submit(event=event)).status == "unavailable"
     for replacement in (None, {"source_event_id": source}, replace(actor, source_event_id="b" * 64)):
         outcome = await submit(event={**event, "_verified_bridge_context": replacement})
         assert outcome.status == "unverified"

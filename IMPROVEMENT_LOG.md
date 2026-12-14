@@ -6,6 +6,10 @@ are labelled as such.
 
 ## 2026-12-14
 
+- Enabled explicit per-channel Hermes rollout checks for a joined workspace.
+  Verified channel isolation, bot membership loss, duplicate IDs, throttled
+  readiness probes and public acknowledgement suppression with offline doubles.
+
 - Used the four read tools directly in an isolated Hermes worker. With a
   synthetic broker and model the thread read took two model requests
   instead of three. Live provider acceptance remains unverified.

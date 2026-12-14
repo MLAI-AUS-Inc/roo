@@ -13,6 +13,7 @@ from uuid import UUID
 import httpx
 
 from ..proactive.config import root_url
+from . import intake
 
 
 _PATH = "/api/v1/agent-runtime/internal/tasks/admit-slack/"
@@ -168,6 +169,20 @@ async def _submit(origin, key, payload, transport):
                 return _receipt(json.loads(body))
 
 
+async def review_room_available(settings, team: str, channel: str) -> bool:
+    """Verify the installed bot still belongs to this public room without using cached membership."""
+    try:
+        async with asyncio.timeout(5):
+            room = await asyncio.to_thread(intake.verify, settings, team, channel, fresh=True)
+    except Exception as exc:
+        print(f"ROOM_ADMISSION_UNAVAILABLE error_type={type(exc).__name__}")
+        return False
+    return bool(
+        room and room.workspace == team and room.channel == channel
+        and room.bot == settings.PROACTIVE_TASK_BOT_USER_ID
+    )
+
+
 async def admit_hermes(
     settings, event, *, slack_team_id: str, bot_user_id: str | None = None, transport=None
 ) -> Admission | None:
@@ -252,6 +267,8 @@ async def admit_hermes(
         return Admission(
             "unconfigured", "Background tasks aren’t available here. I haven’t queued anything."
         )
+    if not await review_room_available(settings, slack_team_id, channel):
+        return Admission("unavailable")
     payload = {
         "team_id": slack_team_id,
         "user_id": user,
