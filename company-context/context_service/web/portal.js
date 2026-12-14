@@ -1,11 +1,13 @@
 'use strict';
-let token = '';
+let csrf = '';
+let signedIn = false;
 const $ = id => document.getElementById(id);
 async function api(path, options = {}) {
-  const response = await fetch(path, {...options, headers: {
-    'Content-Type':'application/json', ...(token ? {Authorization:`Bearer ${token}`} : {}), ...(options.headers || {})
+  const response = await fetch(path, {...options, credentials:'same-origin', headers: {
+    'Content-Type':'application/json', ...(csrf ? {'X-Context-CSRF':csrf} : {}), ...(options.headers || {})
   }});
   const data = await response.json();
+  if (response.status === 401 || response.status === 403) showIdentity({authenticated:false});
   if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : `Request failed (${response.status})`);
   return data;
 }
@@ -13,7 +15,7 @@ function status(message) { $('status').textContent = message; }
 function clear() { $('upload').reset(); $('replaces').value = ''; }
 async function refresh() {
   try {
-    const data = await api(token ? '/v1/admin/documents' : '/v1/documents');
+    const data = await api(signedIn ? '/v1/admin/documents' : '/v1/documents');
     $('library').replaceChildren();
     for (const doc of data.items) {
       const card = document.createElement('article');
@@ -25,13 +27,13 @@ async function refresh() {
         b.onclick = async () => { b.disabled = true; try { await action(); await refresh(); } catch (e) { status(e.message); } finally { b.disabled = false; } };
         card.append(b);
       }
-      if (token && ['draft','failed'].includes(doc.status)) button('Publish publicly', async () => {
+      if (signedIn && ['draft','failed'].includes(doc.status)) button('Publish publicly', async () => {
         if (confirm('Confirm this entire document is public and suitable for anyone to read?')) await api(`/v1/documents/${doc.id}/publish`, {method:'POST',body:JSON.stringify({confirm_public:true})});
       });
-      if (token && doc.status === 'published') button('Replace', () => {
+      if (signedIn && doc.status === 'published') button('Replace', () => {
         $('title').value = doc.title; $('content').value = doc.content; $('replaces').value = doc.id; $('editor').scrollIntoView();
       });
-      if (token && !['deleted','deleting'].includes(doc.status)) button('Remove', async () => {
+      if (signedIn && !['deleted','deleting'].includes(doc.status)) button('Remove', async () => {
         if (confirm('Remove this source from answers immediately and permanently delete its content?')) await api(`/v1/documents/${doc.id}`, {method:'DELETE'});
       });
       $('library').append(card);
@@ -39,12 +41,23 @@ async function refresh() {
     status(data.items.length ? `${data.items.length} sources. Refresh to see ingestion progress.` : 'No published knowledge yet.');
   } catch(e) { status(e.message); }
 }
-$('connect').onclick = async () => {
-  token = $('token').value; $('token').value = '';
-  try { await api('/v1/admin/documents'); $('editor').hidden = false; await refresh(); }
-  catch(e) { token = ''; $('editor').hidden = true; status(e.message); }
+function showIdentity(session) {
+  signedIn = session.authenticated === true;
+  csrf = signedIn ? session.csrf_token : '';
+  $('editor').hidden = !signedIn;
+  $('connect').hidden = signedIn;
+  $('disconnect').hidden = !signedIn;
+  $('identity').textContent = signedIn ? `Signed in as ${session.name}` : 'Sign in with your MLAI administrator account to manage knowledge.';
+}
+async function loadSession() {
+  try { showIdentity(await api('/auth/session')); }
+  catch (e) { showIdentity({authenticated:false}); status(e.message); }
+  await refresh();
+}
+$('disconnect').onclick = async () => {
+  try { await api('/auth/logout', {method:'POST'}); showIdentity({authenticated:false}); clear(); await refresh(); }
+  catch(e) { status(e.message); }
 };
-$('disconnect').onclick = () => { token = ''; $('editor').hidden = true; clear(); refresh(); };
 $('file').onchange = async () => {
   const file = $('file').files[0]; if (!file) return;
   if (!/\.(txt|md)$/i.test(file.name) || file.size > 96000) { status('Use a text or Markdown file under 96 KB.'); return; }
@@ -61,4 +74,4 @@ $('upload').onsubmit = async event => {
 };
 $('clear').onclick = clear;
 $('refresh').onclick = refresh;
-refresh();
+loadSession();

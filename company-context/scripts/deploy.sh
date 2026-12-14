@@ -12,7 +12,7 @@ env_file="$root/context.env"
 if [ ! -f "$env_file" ]; then
   export CONTEXT_BOOTSTRAP_ROOT="$root" CONTEXT_BOOTSTRAP_IMAGE="$image"
   python3 - <<'PY'
-import json,os,secrets
+import os,secrets
 from pathlib import Path
 key=None
 for source in [Path('/root/roo/roo-standalone/.env'),Path('/root/roo/src/.env')]:
@@ -25,7 +25,6 @@ for source in [Path('/root/roo/roo-standalone/.env'),Path('/root/roo/src/.env')]
 if not key: raise SystemExit('Provision context.env with a production provider key; no development key will be copied.')
 password=secrets.token_hex(32)
 values={
- 'CONTEXT_ADMIN_TOKENS':json.dumps({'production-admin':secrets.token_urlsafe(48)},separators=(',',':')),
  'HINDSIGHT_IMAGE':os.environ['CONTEXT_BOOTSTRAP_IMAGE'],
  'POSTGRES_IMAGE':'pgvector/pgvector:0.8.2-pg17-bookworm',
  'POSTGRES_PASSWORD':password,
@@ -45,6 +44,14 @@ with os.fdopen(fd,'w') as out:
 print('Created dedicated production configuration; credentials not displayed.')
 PY
 fi
+# Login requires an explicitly provisioned hostname and backend-side client registration.
+# Never silently reuse the old static admin credential.
+for setting in CONTEXT_AUTH_BACKEND_URL CONTEXT_PUBLIC_URL; do
+  if ! sed -n "s/^${setting}=//p" "$env_file" | grep -q .; then
+    echo "Configure $setting in context.env and register the exact auth callback in MLAI backend." >&2
+    exit 1
+  fi
+done
 test "$(stat -c %a "$env_file")" = 600
 test "$(sed -n 's/^HINDSIGHT_IMAGE=//p' "$env_file")" = "$image"
 cd "$release"

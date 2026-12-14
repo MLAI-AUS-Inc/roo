@@ -20,6 +20,12 @@ deployment have not been performed or approved by this plan.
 
 ## Recommendation
 
+Implementation update (14 December 2026): the portal now uses MLAI backend's
+Django login with a dedicated token exchange and HttpOnly browser sessions.
+See the [operations guide](../docs/company-context-operations.md) for backend-first
+deployment and exact callback registration. The initial token-map design above
+is historical; tiered reads and MCP remain future work.
+
 Add a root-level `company-context/` service, with a FastAPI management/retrieval
 API, a durable ingestion worker and a small authenticated portal. Run Hindsight
 as a private dependency and PostgreSQL with pgvector in Docker Compose on the

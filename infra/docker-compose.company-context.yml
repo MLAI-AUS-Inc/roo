@@ -4,7 +4,9 @@ services:
     build:
       context: ../company-context
     environment:
-      CONTEXT_ADMIN_TOKENS: ${CONTEXT_ADMIN_TOKENS:?Set named administrator tokens}
+      CONTEXT_AUTH_BACKEND_URL: ${CONTEXT_AUTH_BACKEND_URL:?Set the MLAI authentication backend root URL}
+      CONTEXT_PUBLIC_URL: ${CONTEXT_PUBLIC_URL:?Set the browser-visible portal root URL}
+      CONTEXT_AUTH_CLIENT_ID: ${CONTEXT_AUTH_CLIENT_ID:-company-context}
       CONTEXT_RELEASE_SHA: ${CONTEXT_RELEASE_SHA:-development}
       HINDSIGHT_BANK_ID: mlai-public-context
       CONTEXT_DATA_DIR: /data

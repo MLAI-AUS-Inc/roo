@@ -600,3 +600,16 @@ are labelled as such.
   Chat award suites passed with synthetic accounts.
 - Reloaded bind-mounted NGINX configuration when the route files change so the
   private command and public isolation checks see the exact deployed proxy.
+
+- 2026-12-14. Replaced the Company Context admin-token portal with MLAI backend
+  Django login, one-time state/PKCE code exchange and dedicated short-lived
+  backend tokens held only in process memory. Added HttpOnly sessions, exact
+  Origin/CSRF checks, current-superuser verification and protected logout.
+  Organized HTTP code into slug-based routers and separated the ingestion worker.
+  Service/auth/deployment tests: 30 passed; companion backend auth tests: 9 passed
+  without a test database or migrations. A synthetic cross-service test passed
+  real code exchange, a draft write and subsequent privilege revocation without
+  a database or network. Docker build, Compose, JavaScript/shell syntax and
+  whitespace checks passed. Deploy backend support and register the exact callback
+  before portal rollout. This isolated release does not change Community Roo or
+  other Roo routing. No runtime restart, live sign-in or deployment was performed.

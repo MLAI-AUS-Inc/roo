@@ -25,7 +25,8 @@ jobs:
       - run: python -m pytest company-context/tests -q
       - name: Validate isolated Compose without starting a database
         env:
-          CONTEXT_ADMIN_TOKENS: '{"ci":"synthetic-admin-token-with-32-characters"}'
+          CONTEXT_AUTH_BACKEND_URL: https://backend.test
+          CONTEXT_PUBLIC_URL: https://context.test
           HINDSIGHT_IMAGE: images.hindsight.ai/hindsight-api:1.3.1
           HINDSIGHT_API_DATABASE_URL: postgresql://context:test@postgres/context
           HINDSIGHT_API_LLM_API_KEY: test
