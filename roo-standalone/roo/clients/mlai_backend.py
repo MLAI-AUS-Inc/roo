@@ -25,6 +25,7 @@ from ..backend_identity import (
 )
 from ..config import get_settings
 from ..content_factory_pricing import ArticleQuoteUnavailableError, create_confirmation, valid_cost
+from ..coworking_targets import profile_target_key
 
 CONTENT_FACTORY_REQUEST_SOURCE = "roo_slackbot"
 FULL_POINTS_ADMIN_ROLES = {"admin", "committee", "portfolio_lead"}
@@ -162,6 +163,7 @@ def validate_coworking_booking_result(
         )
         and account_linked is (connection_type is not None)
         and explicitly_linked is (connection_type == "explicit")
+        and isinstance(payload.get("committee_check_in_required", False), bool)
         and valid_replay_state
     )
     if expected_date is not None:
@@ -180,6 +182,7 @@ def validate_coworking_booking_batch_result(
     expected_date: str,
     expected_admin_slack_user_id: str,
     expected_target_slack_user_ids: List[str],
+    expected_target_profile_ids: tuple[str, ...] = (),
 ) -> dict:
     """Validate a complete batch result before treating it as committed."""
 
@@ -190,6 +193,7 @@ def validate_coworking_booking_batch_result(
         invalid("MLAI backend returned an invalid coworking batch result")
 
     expected_targets = [str(value).strip() for value in expected_target_slack_user_ids]
+    expected_targets.extend(map(profile_target_key, expected_target_profile_ids))
     if (
         not expected_targets
         or any(not value for value in expected_targets)
@@ -233,6 +237,8 @@ def validate_coworking_booking_batch_result(
         if not isinstance(row, dict):
             invalid("MLAI backend returned an invalid coworking batch row")
         slack_user_id = row.get("slack_user_id")
+        profile_id = row.get("profile_id")
+        target = profile_target_key(profile_id) if isinstance(profile_id, str) else slack_user_id
         created = row.get("created")
         already_booked = row.get("already_booked")
         booking = row.get("booking")
@@ -243,9 +249,11 @@ def validate_coworking_booking_batch_result(
         connection_type = row.get("founder_tools_connection_type")
         account_linked = row.get("founder_tools_account_linked")
         if not (
-            isinstance(slack_user_id, str)
-            and slack_user_id in expected_targets
-            and slack_user_id not in seen_targets
+            isinstance(target, str)
+            and target in expected_targets
+            and target not in seen_targets
+            and ((isinstance(profile_id, str) and slack_user_id is None)
+                 or (profile_id is None and isinstance(slack_user_id, str)))
             and isinstance(created, bool)
             and isinstance(already_booked, bool)
             and already_booked is (not created)
@@ -282,7 +290,7 @@ def validate_coworking_booking_batch_result(
             },
             expected_date=expected_date,
         )
-        seen_targets.add(slack_user_id)
+        seen_targets.add(target)
         observed_created += int(created)
 
     if seen_targets != set(expected_targets) or observed_created != created_count:
@@ -2696,8 +2704,9 @@ class MLAIBackendClient:
         slack_channel_id: Optional[str] = None,
         *,
         operation_id: Optional[str] = None,
+        target_profile_ids: tuple[str, ...] = (),
     ) -> dict:
-        """Book multiple coworking days as a full Points Admin."""
+        """Book multiple attendees for one coworking day as a full Points Admin."""
         try:
             from datetime import datetime
             current_time = datetime.now().isoformat()
@@ -2712,10 +2721,15 @@ class MLAIBackendClient:
 
         payload = {
             "admin_slack_user_id": self._clean_slack_id(admin_slack_user_id),
-            "target_slack_user_ids": cleaned_targets,
             "date": booking_date,
             "current_time": current_time,
         }
+        if target_profile_ids:
+            # An older backend requires target_slack_user_ids. Withhold it so
+            # it cannot silently book just the Slack attendees.
+            payload["target_user_keys"] = [*cleaned_targets, *map(profile_target_key, target_profile_ids)]
+        else:
+            payload["target_slack_user_ids"] = cleaned_targets
         if operation_id:
             payload["operation_id"] = str(operation_id).strip()
         if slack_channel_id:
@@ -2743,6 +2757,7 @@ class MLAIBackendClient:
             expected_date=booking_date,
             expected_admin_slack_user_id=payload["admin_slack_user_id"],
             expected_target_slack_user_ids=cleaned_targets,
+            expected_target_profile_ids=target_profile_ids,
         )
 
     async def start_founder_account_link(self, slack_user_id: str) -> dict:
