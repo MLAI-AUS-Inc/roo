@@ -637,3 +637,11 @@ are labelled as such.
   examples with generic clients. Updated Roo's consumer instructions to
   `MLAI_UNIFIED_AUTH_ENABLED` and `register_unified_auth_client`. Authorization
   endpoints and the provider schema are unchanged; Chat authentication is untouched.
+
+- 2026-12-14. Extracted backend Unified Auth into its own top-level Django app
+  with app-owned templates, views, routes, validator, redirects, throttle,
+  lifecycle hooks, registration command and tests. Restored core's existing
+  responsibilities and mounted the new app from the project URL composition root.
+  Provider tests: 12 passed; CI assignment checks and full Django checks passed,
+  including command discovery and legacy/unified logout route isolation. The
+  OAuth provider schema and Chat authentication are unchanged.
