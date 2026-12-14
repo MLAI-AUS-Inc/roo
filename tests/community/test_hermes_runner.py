@@ -112,6 +112,9 @@ async def test_session_protocol_artifact_and_no_parent_credentials(setup_runner,
     config = json.loads((request.state_dir / "config.yaml").read_text())
     assert config["model"]["base_url"] == request.model_proxy_url
     assert config["model"]["api_key"] == request.model_proxy_token
+    # Expose the broker's small, scoped catalogue directly in the first call.
+    assert config["tools"]["tool_search"]["enabled"] == "off"
+    assert config["mcp_servers"] == {}
     assert "browser" not in config["platform_toolsets"]["acp"]
     assert (request.state_dir / "config.yaml").stat().st_mode & 0o777 == 0o600
     with pytest.raises(ValueError, match="fresh"):

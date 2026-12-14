@@ -36,6 +36,14 @@ Public Roo sends the workspace, resolved sender, channel, exact event key and in
 
 ### Worker isolation and acceptance
 
+The controller sets `tools.tool_search.enabled` to `off`. The pinned worker
+receives the broker's read schemas directly in its first model request. This
+keeps the broker's channel search available while removing the extra tool
+discovery step. Check that a synthetic thread read calls
+`mcp__mlai_task__read_thread` directly and passes its result to the model.
+Use a fresh labelled thread and verify a matching read, model usage and
+private answer before enabling a wider rollout.
+
 The controller requires a dedicated, trusted Linux Docker host. Docker group membership conveys host authority. Keep it off Public Roo, Admin Roo and application hosts. Review the host firewall, bridge isolation, quota helper and sudo policy under `roo-standalone/hermes/` before provisioning. `docker-compose.hermes-infrastructure.yml` describes the broker only. The sandbox joins only the internal task network. The broker allows just the backend's two fixed task MCP and model routes. It publishes no host ports. The extra reserved bridge carries no task traffic.
 
 Install `roo-standalone/roo/hermes/storage.py` as the root-owned
