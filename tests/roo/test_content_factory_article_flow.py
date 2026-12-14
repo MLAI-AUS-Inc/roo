@@ -585,6 +585,225 @@ async def test_exact_requirements_button_reaches_article_generation_after_schema
 
 
 @pytest.mark.asyncio
+async def test_signed_delegated_confirmation_survives_intervening_skill_route(monkeypatch, tmp_path):
+    import hashlib
+    import hmac
+    import time
+    from urllib.parse import urlencode
+    from starlette.requests import Request
+    from roo.agent import RooAgent
+    from roo.router import RouteDecision
+    from roo.skills.contracts import ContentFactoryCallbackContext
+    from roo.skills.executor import SkillExecutor
+    from roo.skills.executors.content_factory import ContentFactoryExecutor
+    from roo.skills.loader import Skill, load_skill_from_directory
+    from roo.slack_security import SlackRequestReceiptStore
+
+    _patch_content_factory(monkeypatch)
+    FakeContentFactoryClient.generic_integration = None
+    FakeContentFactoryClient.domain_integrations["woofya.com.au"] = None
+    settings = SimpleNamespace(
+        ROO_SURFACE="public", SLACK_SIGNING_SECRET="offline-signing-secret",
+        SLACK_REQUEST_MAX_AGE_SECONDS=300,
+        SLACK_RECEIPT_TTL_SECONDS=600,
+        SLACK_RECEIPTS_DB_PATH=str(tmp_path / "receipts.db"),
+    )
+    monkeypatch.setattr(main_module, "get_settings", lambda: settings)
+    monkeypatch.setattr(
+        main_module, "get_slack_receipt_store",
+        lambda path: SlackRequestReceiptStore(path),
+    )
+    monkeypatch.setattr(main_module, "_maybe_handle_manual_jobs_trigger", lambda event: asyncio.sleep(0, result=False))
+    monkeypatch.setattr(main_module, "_maybe_attach_content_factory_progress", lambda *args, **kwargs: asyncio.sleep(0))
+    monkeypatch.setattr(main_module, "post_message", lambda **kwargs: {"ok": True, "ts": "333.444"})
+    monkeypatch.setattr(main_module, "slack_destination_type", lambda channel: "channel")
+    agent_settings = SimpleNamespace(ROUTER_V2="on", ROUTER_MODEL="test-model")
+    monkeypatch.setattr("roo.agent.get_settings", lambda: agent_settings)
+    monkeypatch.setattr("roo.agent.get_thread_messages", lambda *args: [])
+    monkeypatch.setattr("roo.slack_client.get_bot_user_id", lambda: "UROO_TEST")
+
+    skill = load_skill_from_directory(
+        Path(__file__).resolve().parents[2] / "roo-standalone/skills/content_factory",
+        import_client=False,
+    )
+    assert skill is not None
+    points_skill = Skill(name="mlai-points", description="points", content="", path=Path("."))
+    agent = object.__new__(RooAgent)
+    agent.skills = [skill, points_skill]
+    agent._thread_skill_context = {}
+    agent._surface = "public"
+
+    posted_buttons = []
+    patch_skill_dependency(
+        monkeypatch,
+        "post_message",
+        lambda *args, **kwargs: posted_buttons.append((args, kwargs)) or {"ok": True, "ts": "111.222"},
+    )
+    recorded = {}
+
+    class RecordingContentFactoryExecutor(ContentFactoryExecutor):
+        async def execute(self, request):
+            recorded["action_params"] = dict(request.params)
+            recorded["runtime_identity"] = request.metadata.get("content_factory_identity")
+            return await super().execute(request)
+
+    async def finish_without_network(self, skill, text, params, user_id, channel_id,
+                                     thread_ts, *args, **kwargs):
+        recorded["execution_params"] = dict(params)
+        return "delegated confirmation resumed"
+
+    class PointsExecutor:
+        async def execute(self, request):
+            return "unrelated request handled"
+
+    cf_executor = RecordingContentFactoryExecutor()
+    agent.skill_executor = SkillExecutor(executors={
+        "content-factory": cf_executor,
+        "mlai-points": PointsExecutor(),
+    })
+    route_sequence = []
+
+    async def route(self, text, *args, **kwargs):
+        if "points" in text:
+            route_sequence.append("mlai-points")
+            return RouteDecision(skill="mlai-points", action="award", params={})
+        action = "write" if not route_sequence else "scan"
+        route_sequence.append(action)
+        return RouteDecision(
+            skill="content-factory", action=action,
+            params={"domain": "woofya.com.au"},
+        )
+
+    monkeypatch.setattr(RooAgent, "_route_v2", route)
+    monkeypatch.setattr(main_module, "get_agent", lambda: agent)
+
+    requester = "U05QPB483K9"
+    target = "UTARGET"
+    initial = await agent.handle_mention(
+        text="write an article for woofya.com.au as <@UTARGET>",
+        user_id=requester, channel_id="C123", thread_ts="111.222",
+    )
+    assert initial["skill_used"] == "content-factory"
+    button = posted_buttons[0][1]["blocks"][2]["elements"][0]
+    assert button["action_id"] == "confirm_content_factory"
+    button_value = json.loads(button["value"])
+    assert button_value["requested_by_slack_user_id"] == requester
+    assert button_value["effective_slack_user_id"] == target
+    assert agent._get_thread_context("C123", "111.222")["effective_slack_user_id"] == target
+
+    await agent.handle_mention(
+        "give me points", requester, channel_id="C123", thread_ts="111.222"
+    )
+    assert agent._get_thread_context("C123", "111.222")["skill_name"] == "mlai-points"
+
+    click_count = 0
+
+    async def signed_click(actor, button_value=None):
+        nonlocal click_count
+        click_count += 1
+        payload = {
+            "user": {"id": actor},
+            "channel": {"id": "C123"},
+            "message": {
+                "ts": "111.222", "thread_ts": "111.222",
+                "text": "Please review the requirements above.",
+            },
+            "trigger_id": f"offline-trigger-{click_count}",
+            "actions": [{
+                "action_id": button["action_id"],
+                "value": button_value or button["value"],
+            }],
+        }
+        encoded_payload = json.dumps(payload, separators=(",", ":"))
+        body = urlencode({"payload": encoded_payload}).encode()
+        timestamp = str(int(time.time()))
+        digest = hmac.new(
+            settings.SLACK_SIGNING_SECRET.encode(),
+            b"v0:" + timestamp.encode() + b":" + body,
+            hashlib.sha256,
+        ).hexdigest()
+        sent = False
+
+        async def receive():
+            nonlocal sent
+            if sent:
+                return {"type": "http.request", "body": b"", "more_body": False}
+            sent = True
+            return {"type": "http.request", "body": body, "more_body": False}
+
+        request = Request(
+            {
+                "type": "http", "method": "POST", "path": "/slack/actions",
+                "headers": [
+                    (b"content-type", b"application/x-www-form-urlencoded"),
+                    (b"x-slack-request-timestamp", timestamp.encode()),
+                    (b"x-slack-signature", f"v0={digest}".encode()),
+                ],
+                "query_string": b"", "server": ("test", 80), "client": ("test", 1),
+                "scheme": "http",
+            },
+            receive,
+        )
+        await main_module.verify_slack_signature(request, settings)
+        return await main_module.slack_actions(request, _verified=True)
+
+    scheduled = []
+    real_create_task = asyncio.create_task
+    monkeypatch.setattr(
+        main_module.asyncio,
+        "create_task",
+        lambda coroutine: scheduled.append(real_create_task(coroutine)) or scheduled[-1],
+    )
+    unauthorized = await signed_click("UUNAUTHORIZED")
+    assert unauthorized.status_code == 200
+    assert b"Only the user who requested" in unauthorized.body
+    assert scheduled == []
+
+    forged_owner = json.loads(button["value"])
+    forged_owner["requested_by_slack_user_id"] = "UFORGED"
+    wrong_delegate = json.loads(button["value"])
+    wrong_delegate["effective_slack_user_id"] = "UOTHER"
+    nondelegated_claim = json.loads(button["value"])
+    nondelegated_claim["effective_slack_user_id"] = requester
+    stale_location = json.loads(button["value"])
+    stale_location["thread_ts"] = "999.888"
+    for value_data in (
+        forged_owner,
+        wrong_delegate,
+        nondelegated_claim,
+        stale_location,
+    ):
+        denied = await signed_click(requester, json.dumps(value_data))
+        assert denied.status_code == 200
+        assert denied.body
+        assert scheduled == []
+
+    monkeypatch.setattr(
+        ContentFactoryExecutor, "_execute_content_factory", finish_without_network
+    )
+    accepted = await signed_click(requester)
+    assert accepted.status_code == 200
+    assert len(scheduled) == 1
+    await asyncio.gather(*scheduled)
+
+    assert recorded["runtime_identity"].requested_by_slack_user_id == requester
+    assert recorded["runtime_identity"].effective_slack_user_id == target
+    assert recorded["action_params"]["action"] == "write"
+    assert "requested_by_slack_user_id" not in recorded["action_params"]
+    assert "effective_slack_user_id" not in recorded["action_params"]
+    assert recorded["execution_params"]["requested_by_slack_user_id"] == requester
+    assert recorded["execution_params"]["effective_slack_user_id"] == target
+
+    # Without the independently saved workflow identity, a stale delegated
+    # button cannot use its own identity claims as authorization evidence.
+    agent._thread_skill_context.clear()
+    stale = await signed_click(requester)
+    assert stale.status_code == 200
+    assert stale.body
+    assert len(scheduled) == 1
+
+
+@pytest.mark.asyncio
 async def test_new_domain_requests_domain_github_auth_without_falling_back_to_generic_repo(monkeypatch):
     executor = SkillExecutor()
     posted_messages = []

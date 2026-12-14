@@ -44,7 +44,10 @@ from .logging_safety import (
 )
 from .skills.loader import Skill, load_skills, load_skill_report
 from .skills.executor import SkillExecutor
-from .skills.contracts import ContentFactoryConfirmationBinding
+from .skills.contracts import (
+    ContentFactoryCallbackContext,
+    ContentFactoryConfirmationBinding,
+)
 from .thread_awards import is_thread_award_request
 from .slack_client import get_thread_messages
 from .request_context import (
@@ -410,7 +413,20 @@ class RooAgent:
             execution_kwargs = dict(kwargs)
             execution_kwargs.pop("callback_context", None)
             execution_kwargs.pop("content_factory_identity", None)
-            if skill.name == "content-factory" and is_delegated_content_factory_request:
+            callback_context = kwargs.get("callback_context")
+            if (
+                skill.name == "content-factory"
+                and isinstance(callback_context, ContentFactoryCallbackContext)
+            ):
+                # The Slack action boundary has already resolved this callback
+                # against the saved workflow owner. Its verified identity must
+                # survive unrelated routing-hint changes in the thread.
+                execution_kwargs["content_factory_identity"] = resolve_content_factory_identity_context(
+                    requester_slack_user_id=user_id,
+                    requested_by_slack_user_id=callback_context.requester_id,
+                    effective_slack_user_id=callback_context.effective_slack_user_id,
+                )
+            elif skill.name == "content-factory" and is_delegated_content_factory_request:
                 execution_kwargs["content_factory_identity"] = resolve_content_factory_identity_context(
                     requester_slack_user_id=user_id,
                     requested_by_slack_user_id=requested_by_slack_user_id,

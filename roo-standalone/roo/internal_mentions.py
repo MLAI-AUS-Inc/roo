@@ -40,10 +40,9 @@ async def handle_internal_mention(payload, agent):
             "text": result["message"], "client_msg_id": request_id,
             **({"blocks": result["blocks"]} if result.get("blocks") else {}),
         }
-        # Keep delivery and binding in one event-loop turn for buttons. A click
-        # cannot race the owner update between to_thread completion and resume.
-        response = (post_message(**post_kwargs) if binding is not None
-                    else await asyncio.to_thread(post_message, **post_kwargs))
+        # Slack's synchronous client can wait on network I/O. Keep it off the
+        # ASGI event loop, then bind locally only after confirmed delivery.
+        response = await asyncio.to_thread(post_message, **post_kwargs)
         if not response.get("ok"):
             raise HTTPException(status_code=503, detail="Roo could not post its reply")
         if binding is not None:

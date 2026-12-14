@@ -1,4 +1,7 @@
 from unittest.mock import AsyncMock, Mock, patch
+import asyncio
+import threading
+import time
 
 import pytest
 from fastapi import HTTPException
@@ -76,6 +79,176 @@ async def test_chat_confirmation_binds_only_after_confirmed_slack_reply(delivere
                 await handle_internal_mention(PAYLOAD, agent)
             assert error.value.status_code == 503
             agent.establish_delivered_confirmation.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_slow_chat_confirmation_delivery_does_not_block_loop_and_binds_after_success():
+    from roo.agent import RooAgent
+    from roo.content_factory_identity import resolve_content_factory_action_identity
+    from roo.skills.contracts import ContentFactoryConfirmationBinding
+
+    agent = object.__new__(RooAgent)
+    agent._thread_skill_context = {}
+    agent.remember_thread_context(
+        "content-factory", PAYLOAD["channel_id"], PAYLOAD["thread_ts"],
+        requested_by_slack_user_id="UOLD", effective_slack_user_id="UOLD",
+    )
+    expected_revision = agent.get_thread_context(
+        PAYLOAD["channel_id"], PAYLOAD["thread_ts"]
+    )["identity_revision"]
+    binding = ContentFactoryConfirmationBinding(
+        channel_id=PAYLOAD["channel_id"], thread_ts=PAYLOAD["thread_ts"],
+        requested_by_slack_user_id="UNEW", effective_slack_user_id="UTARGET",
+        expected_identity_revision=expected_revision,
+    )
+    agent.handle_mention = AsyncMock()
+    agent.handle_mention.return_value = {
+        "message": "Choose an article direction", "blocks": [{"type": "actions"}],
+        "confirmation_binding": binding,
+    }
+    posting = threading.Event()
+    delivered = threading.Event()
+    loop_progress = []
+    real_establish = agent.establish_delivered_confirmation
+
+    def establish_after_delivery(binding_value):
+        assert delivered.is_set()
+        return real_establish(binding_value)
+
+    agent.establish_delivered_confirmation = Mock(side_effect=establish_after_delivery)
+
+    def slow_post_message(**kwargs):
+        posting.set()
+        time.sleep(0.12)
+        delivered.set()
+        return {"ok": True}
+
+    async def unrelated_loop_work():
+        await asyncio.sleep(0.02)
+        loop_progress.append(posting.is_set() and not delivered.is_set())
+
+    with patch("roo.internal_mentions.post_message", side_effect=slow_post_message):
+        result, _ = await asyncio.gather(
+            handle_internal_mention(PAYLOAD, agent), unrelated_loop_work()
+        )
+
+    assert result["reply_delivered"] is True
+    assert loop_progress == [True]
+    agent.establish_delivered_confirmation.assert_called_once_with(binding)
+    saved = agent.get_thread_context(PAYLOAD["channel_id"], PAYLOAD["thread_ts"])
+    assert saved["requested_by_slack_user_id"] == "UNEW"
+    assert saved["effective_slack_user_id"] == "UTARGET"
+
+    # The returned reply's button can be clicked immediately: saved workflow
+    # identity is visible before this request returns to its caller.
+    identity = resolve_content_factory_action_identity(
+        value_data={
+            "requested_by_slack_user_id": "UNEW",
+            "effective_slack_user_id": "UTARGET",
+        },
+        thread_context=saved,
+    )
+    assert identity.source == "thread_context"
+    assert identity.requested_by_slack_user_id == "UNEW"
+    assert identity.effective_slack_user_id == "UTARGET"
+
+
+@pytest.mark.asyncio
+async def test_failed_chat_confirmation_delivery_preserves_previous_owner():
+    from roo.agent import RooAgent
+    from roo.skills.contracts import ContentFactoryConfirmationBinding
+
+    agent = object.__new__(RooAgent)
+    agent._thread_skill_context = {}
+    agent.remember_thread_context(
+        "content-factory", PAYLOAD["channel_id"], PAYLOAD["thread_ts"],
+        requested_by_slack_user_id="UOLD", effective_slack_user_id="UOLD",
+    )
+    saved_before = agent.get_thread_context(PAYLOAD["channel_id"], PAYLOAD["thread_ts"])
+    binding = ContentFactoryConfirmationBinding(
+        channel_id=PAYLOAD["channel_id"], thread_ts=PAYLOAD["thread_ts"],
+        requested_by_slack_user_id="UNEW", effective_slack_user_id="UNEW",
+        expected_identity_revision=saved_before["identity_revision"],
+    )
+    agent.handle_mention = AsyncMock(return_value={
+        "message": "Choose an article direction", "confirmation_binding": binding,
+    })
+    agent.establish_delivered_confirmation = Mock(
+        wraps=agent.establish_delivered_confirmation
+    )
+
+    with patch("roo.internal_mentions.post_message", return_value={"ok": False}):
+        with pytest.raises(HTTPException) as error:
+            await handle_internal_mention(PAYLOAD, agent)
+
+    assert error.value.status_code == 503
+    agent.establish_delivered_confirmation.assert_not_called()
+    saved_after = agent.get_thread_context(PAYLOAD["channel_id"], PAYLOAD["thread_ts"])
+    assert saved_after["requested_by_slack_user_id"] == "UOLD"
+    assert saved_after["effective_slack_user_id"] == "UOLD"
+
+
+@pytest.mark.asyncio
+async def test_late_chat_confirmation_delivery_cannot_replace_newer_owner():
+    from roo.agent import RooAgent
+    from roo.skills.contracts import ContentFactoryConfirmationBinding
+
+    agent = object.__new__(RooAgent)
+    agent._thread_skill_context = {}
+    agent.remember_thread_context(
+        "content-factory", PAYLOAD["channel_id"], PAYLOAD["thread_ts"],
+        requested_by_slack_user_id="UOLD", effective_slack_user_id="UOLD",
+    )
+    original = agent.get_thread_context(PAYLOAD["channel_id"], PAYLOAD["thread_ts"])
+    binding = ContentFactoryConfirmationBinding(
+        channel_id=PAYLOAD["channel_id"], thread_ts=PAYLOAD["thread_ts"],
+        requested_by_slack_user_id="UNEW", effective_slack_user_id="UNEW",
+        expected_identity_revision=original["identity_revision"],
+    )
+    agent.handle_mention = AsyncMock(return_value={
+        "message": "Choose an article direction", "confirmation_binding": binding,
+    })
+    agent.establish_delivered_confirmation = Mock(
+        wraps=agent.establish_delivered_confirmation
+    )
+
+    posting = threading.Event()
+    delivered = threading.Event()
+    release_post = threading.Event()
+    updated_during_delivery = []
+    fallback_release = threading.Timer(0.5, release_post.set)
+
+    def slow_post_message(**kwargs):
+        posting.set()
+        release_post.wait(timeout=1)
+        delivered.set()
+        return {"ok": True}
+
+    async def establish_new_owner_during_delivery():
+        await asyncio.sleep(0.02)
+        updated_during_delivery.append(posting.is_set() and not delivered.is_set())
+        agent.remember_thread_context(
+            "mlai-points", PAYLOAD["channel_id"], PAYLOAD["thread_ts"],
+            requested_by_slack_user_id="UNEWER", effective_slack_user_id="UNEWER",
+        )
+        release_post.set()
+
+    fallback_release.start()
+    try:
+        with patch("roo.internal_mentions.post_message", side_effect=slow_post_message):
+            result, _ = await asyncio.gather(
+                handle_internal_mention(PAYLOAD, agent),
+                establish_new_owner_during_delivery(),
+            )
+    finally:
+        fallback_release.cancel()
+
+    assert result["reply_delivered"] is True
+    assert updated_during_delivery == [True]
+    agent.establish_delivered_confirmation.assert_called_once_with(binding)
+    saved = agent.get_thread_context(PAYLOAD["channel_id"], PAYLOAD["thread_ts"])
+    assert saved["requested_by_slack_user_id"] == "UNEWER"
+    assert saved["effective_slack_user_id"] == "UNEWER"
 
 
 @pytest.mark.asyncio

@@ -4,6 +4,15 @@ A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
 
+## 2026-12-13
+
+- Delegated Content Factory callbacks now derive runtime identity from the
+  authenticated callback context after saved-workflow ownership checks, so an
+  intervening routing hint cannot drop it. Chat confirmation delivery now runs
+  in a worker thread and binds ownership only after Slack confirms delivery.
+  Windows regressions pass; the full signed article-flow regression remains to
+  be run on Linux because its application import requires `fcntl`.
+
 ## 2026-12-11
 
 - Added an opt-in native boost route lookup for the shared Slack boost room.

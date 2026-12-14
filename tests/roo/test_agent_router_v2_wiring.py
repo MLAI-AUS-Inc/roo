@@ -648,6 +648,83 @@ def test_real_schema_rejection_preserves_old_workflow_identity(monkeypatch):
     assert agent._get_thread_context("C123", "1.2")["requested_by_slack_user_id"] == "UOLD"
 
 
+def test_delegated_callback_identity_survives_intervening_skill_routing_hint(monkeypatch):
+    from roo.skills.contracts import ContentFactoryCallbackContext
+    from roo.skills.executor import SkillExecutor
+    from roo.skills.executors.content_factory import ContentFactoryExecutor
+    content_skill = Skill(
+        name="content-factory", description="content", content="", path=Path("."),
+        actions=[{"name": "write", "params": {"domain": {"type": "string"}}}],
+    )
+    points_skill = Skill(name="mlai-points", description="points", content="", path=Path("."))
+    agent = _make_agent()
+    agent.skills = [content_skill, points_skill]
+    agent.remember_thread_context(
+        "content-factory", "C123", "1.2", workflow="write",
+        requested_by_slack_user_id="U05QPB483K9",
+        effective_slack_user_id="UTARGET",
+    )
+
+    resumed = []
+
+    async def resume_content_factory(self, skill, text, params, user_id, channel_id,
+                                     thread_ts, *args, **kwargs):
+        resumed.append((params, kwargs.get("publish_submission")))
+        return "delegated workflow resumed"
+
+    monkeypatch.setattr(
+        ContentFactoryExecutor, "_execute_content_factory", resume_content_factory
+    )
+
+    class PointsExecutor:
+        async def execute(self, request):
+            return "unrelated points request handled"
+
+    agent.skill_executor = SkillExecutor(executors={
+        "content-factory": ContentFactoryExecutor(),
+        "mlai-points": PointsExecutor(),
+    })
+    decisions = []
+
+    async def route(self, text, thread_history, channel_id, thread_ts,
+                    event_files=None, *, request_context=None):
+        if "points" in text:
+            decisions.append("mlai-points")
+            return RouteDecision(skill="mlai-points", action="award", params={})
+        decisions.append("content-factory")
+        return RouteDecision(
+            skill="content-factory", action="scan", params={"domain": "woofya.com.au"}
+        )
+
+    monkeypatch.setattr(RooAgent, "_route_v2", route)
+    monkeypatch.setattr("roo.agent.get_settings", _on_settings)
+    monkeypatch.setattr("roo.agent.get_thread_messages", lambda *args: [])
+
+    async def run_flow():
+        await agent.handle_mention(
+            "give me points", "U05QPB483K9", channel_id="C123", thread_ts="1.2"
+        )
+        assert agent._get_thread_context("C123", "1.2")["skill_name"] == "mlai-points"
+        callback = ContentFactoryCallbackContext(
+            requester_id="U05QPB483K9", channel_id="C123", thread_ts="1.2",
+            confirmed=True, effective_slack_user_id="UTARGET",
+        )
+        return await agent.handle_mention(
+            text="write an article for woofya.com.au", user_id="U05QPB483K9",
+            channel_id="C123", thread_ts="1.2",
+            param_overrides={"action": "write", "domain": "woofya.com.au"},
+            callback_context=callback,
+        )
+
+    result = asyncio.run(run_flow())
+
+    assert decisions == ["mlai-points", "content-factory"]
+    assert result["skill_used"] == "content-factory"
+    assert result["message"] == "delegated workflow resumed"
+    assert resumed[0][0]["requested_by_slack_user_id"] == "U05QPB483K9"
+    assert resumed[0][0]["effective_slack_user_id"] == "UTARGET"
+
+
 def test_concurrent_first_time_requests_bind_only_the_last_established_owner(monkeypatch):
     from unittest.mock import AsyncMock, Mock
     from roo.clients import mlai_backend
