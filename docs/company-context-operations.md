@@ -47,9 +47,9 @@ app's registry, mutation lock and backend through request state.
 The portal accepts pasted text and UTF-8 `.txt`/`.md` uploads up to 24,000
 characters. PDF/OCR and additional source connectors are not implemented.
 
-Click **Sign in with MLAI**. The browser goes to the backend's existing Django
-login screen; credentials are entered there, never into Company Context. The
-current admin policy requires an active Django superuser. Staff-only accounts,
+Click **Sign in with MLAI**. The browser goes to MLAI's shared Django
+login screen; credentials are entered there, never into Company Context. Shared login accepts active MLAI users; Company Context's admin policy requires
+a current Django superuser. Staff-only accounts,
 Points Admin membership and Chat credentials do not confer curator authority.
 
 A one-time authorization code with PKCE is exchanged server-to-server for a
@@ -70,22 +70,32 @@ CONTEXT_PUBLIC_URL=https://context.example.org
 CONTEXT_AUTH_CLIENT_ID=company-context
 ```
 
-In MLAI backend, register the exact same client and callback:
+In MLAI backend, enable the shared provider after its approved migrations:
 
 ```dotenv
-COMPANY_CONTEXT_CLIENT_ID=company-context
-COMPANY_CONTEXT_REDIRECT_URI=https://context.example.org/auth/callback
+MLAI_SHARED_AUTH_ENABLED=true
 ```
 
-Replace the example domains with the provisioned hosts. Backend support must be
-deployed first; its shared Redis/Valkey cache must be available for one-time-code
-replay protection. No migrations are required for this authentication integration.
+Register Company Context as a client of the shared toolkit provider:
+
+```bash
+python manage.py register_shared_auth_client --client-id company-context \
+  --name "Company Context" --redirect-uri https://context.example.org/auth/callback
+```
+
+Replace the example domains with the provisioned hosts. Backend support and the
+approved Django OAuth Toolkit provider schema must be deployed first. Clients,
+codes, token replay protection, refresh and revocation use the toolkit's database
+models. Chat keeps its current authentication flow and is not registered or migrated.
+The shared provider authenticates the user; this service checks the returned
+`is_superuser`, client ID and audience before permitting administration.
 Remove obsolete `CONTEXT_ADMIN_TOKENS`; static admin tokens are no longer accepted.
-For local Docker, use `http://host.docker.internal:8001` as the backend URL and
+For local Docker, use `http://host.docker.internal:8001` as `CONTEXT_AUTH_BACKEND_URL`,
+`http://127.0.0.1:8001` as `CONTEXT_AUTH_BROWSER_URL`, and
 `http://127.0.0.1:8090` as the public URL, with that exact callback registered.
-For an SSH tunnel on local port 8091, use `http://127.0.0.1:8091` for the public
-URL and register `http://127.0.0.1:8091/auth/callback` instead. Only one callback
-per environment is registered. HTTP is accepted only for local development;
+The browser URL defaults to the backend URL when omitted, which suits a shared
+public HTTPS backend hostname. For an SSH tunnel on local port 8091, use `http://127.0.0.1:8091` for the public
+URL and register `http://127.0.0.1:8091/auth/callback` instead. Register each permitted callback exactly; wildcard callbacks are rejected. HTTP is accepted only for local development;
 use HTTPS for a public hostname. Configure ingress rate limits and redact `/auth`
 query strings and backend token request/response bodies from logs.
 
@@ -121,7 +131,7 @@ No retrieval or answer caches are used.
 | Route | Authority | Purpose |
 | --- | --- | --- |
 | `GET /` | Public | Library and admin portal shell |
-| `GET /auth/login` | Public | Start Django sign-in with state and PKCE |
+| `GET /auth/login` | Public | Start Shared Django sign-in with state and PKCE |
 | `GET /auth/callback` | Bound one-time handoff | Exchange code; set HttpOnly session |
 | `GET /auth/session` | Session cookie | Current admin identity and CSRF token |
 | `POST /auth/logout` | Session and CSRF | Remove this portal session |
@@ -210,13 +220,9 @@ quote validation prevents invented output text but is not proof of relevance.
 python -m pytest company-context/tests -q
 ```
 
-From `roo-standalone`, with Python 3.11 and synthetic environment values:
-
-```bash
-SLACK_BOT_TOKEN=test SLACK_SIGNING_SECRET=test OPENAI_API_KEY=test \
-FOUNDER_TOOLS_LINK_ORIGINS=https://mlai.au \
-python -m pytest ../tests/roo/test_company_context.py -q
-```
+Roo's grounding integration and its application tests are tracked separately in
+[PR #375](https://github.com/MLAI-AUS-Inc/roo/pull/375). This authentication release
+does not change Roo's existing routing or community response behavior.
 
 Install `pytest`, `pytest-asyncio` and `pyyaml` alongside the service requirements
 for the service test suite. All new tests use fake memory/model adapters. No service boot, provider ingestion,

@@ -705,3 +705,15 @@ are labelled as such.
   rendering, JavaScript/shell syntax and whitespace checks passed. Deployment
   requires backend support and exact callback registration first. No live sign-in,
   service restart, migration or production deployment was performed.
+
+- 2026-12-14. Generalized login with Django OAuth Toolkit 3.4.1; Company Context
+  is a registered client of shared authorize/token/userinfo endpoints and retains
+  its separate superuser policy. Chat authentication was inspected and documented,
+  with no Chat code or credential changes. Applied the explicitly approved 22
+  toolkit migrations through 0022 only to local backend PostgreSQL, verified six
+  provider tables and zero pending provider migrations, and registered the local
+  Company Context public PKCE client. Started its previously stopped local DB
+  container; no API restart or production changes. Real provider tests: 11 passed;
+  portal tests: 32 passed; real provider-to-portal integration: 1 passed in a
+  disposable SQLite database. Backend checks, dependency lock, Compose,
+  JavaScript/shell syntax and whitespace checks passed.

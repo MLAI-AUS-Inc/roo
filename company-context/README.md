@@ -79,7 +79,8 @@ it as public MLAI knowledge. Hindsight processes the published material into
 structured memories that help locate relevant sources. The portal also supports
 replacement, removal and processing-status inspection.
 
-Roo's general-answer path queries this service instead of answering from general
+The separate [Roo grounding integration](https://github.com/MLAI-AUS-Inc/roo/pull/375)
+changes Roo's general-answer path to query this service instead of answering from general
 model knowledge. It selects exact passages from published sources, validates the
 quotes and source IDs, and includes source titles. Missing evidence produces an
 honest “I don't have that information”; service failures produce an unavailable
@@ -91,7 +92,7 @@ For example:
 - “Give me a recipe for dinner” has no relevant company evidence, so Roo abstains.
 
 Published information is readable without admin access. Only administrators can
-create drafts, publish, replace or remove sources. Administrators sign in through MLAI backend’s existing Django login. The service
+create drafts, publish, replace or remove sources. Administrators sign in through MLAI backend’s shared Django login and OAuth provider. The service
 checks active superuser authority with backend-issued, short-lived tokens held
 server-side; the browser uses an HttpOnly session cookie. It runs as a
 single-process service backed by Hindsight and PostgreSQL.
@@ -129,9 +130,10 @@ more access than its authenticated user or service identity permits.
 
 ## Current scope and next steps
 
-The public corpus, admin curation portal, Hindsight integration and Roo lookup
-are implemented. MLAI backend sign-in requires the companion backend login
-endpoints and exact callback registration before rollout. Multi-source
+The public corpus, admin curation portal and Hindsight integration are implemented.
+Roo lookup is reviewed separately in PR #375; this login release does not change
+Roo routing or the Community Roo pilot. MLAI backend sign-in requires the companion shared backend provider, approved provider schema
+and exact client registration before rollout. Multi-source
 connectors, tiered read permissions, MCP access through our service and
 agent-authored proposals remain future work and need access-boundary testing.
 

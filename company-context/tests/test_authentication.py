@@ -17,7 +17,7 @@ ACCESS = 'synthetic-backend-access-token-not-a-real-credential'
 
 @pytest.fixture
 def portal(tmp_path):
-    state = SimpleNamespace(admin=True, outage=False, requests=[], verifier=None, packet=None)
+    state = SimpleNamespace(admin=True, audience='company-context', outage=False, requests=[], verifier=None, packet=None)
     def handle(request):
         state.requests.append(request)
         if state.outage:
@@ -30,7 +30,7 @@ def portal(tmp_path):
             return httpx.Response(200, json=state.packet or {
                 'access_token': ACCESS, 'token_type': 'Bearer', 'expires_in': 900})
         assert request.headers['Authorization'] == 'Bearer ' + ACCESS
-        return httpx.Response(200, json={'id': '7', 'name': 'Administrator', 'is_admin': state.admin})
+        return httpx.Response(200, json={'id': '7', 'name': 'Administrator', 'is_superuser': state.admin, 'client_id': 'company-context', 'audience': state.audience, 'scope': 'profile'})
     auth = BackendLogin('https://backend.test', 'https://context.test', transport=httpx.MockTransport(handle))
     app = create_app(tmp_path, Memory(), auth)
     with TestClient(app, base_url='https://context.test') as client:
@@ -40,7 +40,7 @@ def portal(tmp_path):
 def begin(portal):
     response = portal.client.get('/auth/login', follow_redirects=False)
     assert response.status_code == 303
-    assert response.headers['Location'].startswith('https://backend.test/api/v1/auth/company-context/authorize/?')
+    assert response.headers['Location'].startswith('https://backend.test/api/v1/auth/authorize/?')
     params = parse_qs(urlsplit(response.headers['Location']).query)
     return response, params
 
@@ -158,3 +158,20 @@ def test_sessions_are_isolated_and_logout_works_during_backend_outage(portal):
     headers = {'Origin': 'https://context.test', 'X-Context-CSRF': csrf, 'Cookie': f'{SESSION_COOKIE}={first}'}
     assert portal.client.post('/auth/logout', headers=headers).status_code == 200
     assert first not in portal.auth.sessions and second in portal.auth.sessions
+
+
+def test_browser_login_url_can_differ_from_docker_backend_address():
+    auth = BackendLogin('http://host.docker.internal:8002', 'http://127.0.0.1:8090',
+                        browser_backend_url='http://127.0.0.1:8002')
+    _, url = auth.start()
+    assert url.startswith('http://127.0.0.1:8002/api/v1/auth/authorize/?')
+    assert str(auth.client.base_url) == 'http://host.docker.internal:8002'
+    import asyncio
+    asyncio.run(auth.close())
+
+
+def test_other_resource_tokens_cannot_authorize_company_context(portal):
+    portal.state.audience = 'another-resource'
+    _, params = begin(portal)
+    assert finish(portal, params).status_code == 403
+    assert not portal.auth.sessions

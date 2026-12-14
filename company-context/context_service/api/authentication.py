@@ -13,7 +13,7 @@ from urllib.parse import urlencode, urlsplit
 import httpx
 from fastapi import HTTPException, Request
 
-BACKEND_PATH = '/api/v1/auth/company-context/'
+BACKEND_PATH = '/api/v1/auth/'
 SESSION_COOKIE = 'context_session'
 LOGIN_COOKIE = 'context_login'
 
@@ -35,12 +35,16 @@ class Session:
 
 
 class BackendLogin:
-    def __init__(self, backend_url, public_url, client_id='company-context', *, transport=None):
+    def __init__(self, backend_url, public_url, client_id='company-context', *, browser_backend_url=None, audience=None, transport=None):
         self.backend_url = root_url(backend_url)
+        self.browser_backend_url = root_url(browser_backend_url or backend_url)
         self.public_url = root_url(public_url)
         if not client_id or len(client_id) > 100:
             raise ValueError('Configure a Company Context login client ID')
         self.client_id = client_id
+        self.audience = audience or client_id
+        if not isinstance(self.audience, str) or not 1 <= len(self.audience) <= 200:
+            raise ValueError("Configure the expected login audience")
         self.redirect_uri = self.public_url + '/auth/callback'
         self.secure = self.public_url.startswith('https://')
         self.client = httpx.AsyncClient(base_url=self.backend_url, timeout=10, follow_redirects=False, transport=transport)
@@ -60,9 +64,9 @@ class BackendLogin:
         handle, state, verifier = (secrets.token_urlsafe(32) for _ in range(3))
         self.pending[handle] = {'state': state, 'verifier': verifier, 'expires': time.monotonic() + 300}
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
-        url = self.backend_url + BACKEND_PATH + 'authorize/?' + urlencode({
+        url = self.browser_backend_url + BACKEND_PATH + 'authorize/?' + urlencode({
             'response_type': 'code', 'client_id': self.client_id, 'redirect_uri': self.redirect_uri,
-            'state': state, 'code_challenge': challenge, 'code_challenge_method': 'S256',
+            'scope': 'profile', 'state': state, 'code_challenge': challenge, 'code_challenge_method': 'S256',
         })
         return handle, url
 
@@ -73,7 +77,9 @@ class BackendLogin:
                 raise HTTPException(response.status_code, 'Sign in with an MLAI administrator account.')
             response.raise_for_status()
             user = response.json()
-            if (not isinstance(user, dict) or user.get('is_admin') is not True
+            if (not isinstance(user, dict) or user.get('is_superuser') is not True
+                    or user.get('client_id') != self.client_id or user.get('audience') != self.audience
+                    or user.get('scope') != 'profile'
                     or not isinstance(user.get('id'), str) or not user['id']
                     or not isinstance(user.get('name'), str)):
                 raise HTTPException(403, 'MLAI administrator access required.')

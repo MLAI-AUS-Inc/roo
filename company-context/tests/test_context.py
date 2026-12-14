@@ -22,7 +22,7 @@ def login_backend():
     def handler(request):
         if request.headers.get('Authorization') != 'Bearer ' + TOKEN:
             return httpx.Response(401, json={'error': 'invalid_token'})
-        return httpx.Response(200, json={'id': '7', 'name': 'Test Administrator', 'is_admin': True})
+        return httpx.Response(200, json={'id': '7', 'name': 'Test Administrator', 'is_superuser': True, 'client_id': 'company-context', 'audience': 'company-context', 'scope': 'profile'})
     return BackendLogin('https://backend.test', 'https://context.test', transport=httpx.MockTransport(handler))
 
 
