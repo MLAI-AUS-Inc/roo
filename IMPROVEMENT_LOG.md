@@ -613,3 +613,8 @@ are labelled as such.
   whitespace checks passed. Deploy backend support and register the exact callback
   before portal rollout. This isolated release does not change Community Roo or
   other Roo routing. No runtime restart, live sign-in or deployment was performed.
+
+- 2026-12-14. Separated the browser-visible Django login URL from the internal
+  backend address so local Docker sign-in redirects to localhost while token
+  exchange uses host.docker.internal. All 31 service/auth/deployment tests passed;
+  configuration and operations examples cover both addresses.

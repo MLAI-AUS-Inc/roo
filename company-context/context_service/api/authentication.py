@@ -35,8 +35,9 @@ class Session:
 
 
 class BackendLogin:
-    def __init__(self, backend_url, public_url, client_id='company-context', *, transport=None):
+    def __init__(self, backend_url, public_url, client_id='company-context', *, browser_backend_url=None, transport=None):
         self.backend_url = root_url(backend_url)
+        self.browser_backend_url = root_url(browser_backend_url or backend_url)
         self.public_url = root_url(public_url)
         if not client_id or len(client_id) > 100:
             raise ValueError('Configure a Company Context login client ID')
@@ -60,7 +61,7 @@ class BackendLogin:
         handle, state, verifier = (secrets.token_urlsafe(32) for _ in range(3))
         self.pending[handle] = {'state': state, 'verifier': verifier, 'expires': time.monotonic() + 300}
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
-        url = self.backend_url + BACKEND_PATH + 'authorize/?' + urlencode({
+        url = self.browser_backend_url + BACKEND_PATH + 'authorize/?' + urlencode({
             'response_type': 'code', 'client_id': self.client_id, 'redirect_uri': self.redirect_uri,
             'state': state, 'code_challenge': challenge, 'code_challenge_method': 'S256',
         })

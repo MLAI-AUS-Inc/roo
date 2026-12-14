@@ -81,9 +81,11 @@ Replace the example domains with the provisioned hosts. Backend support must be
 deployed first; its shared Redis/Valkey cache must be available for one-time-code
 replay protection. No migrations are required for this authentication integration.
 Remove obsolete `CONTEXT_ADMIN_TOKENS`; static admin tokens are no longer accepted.
-For local Docker, use `http://host.docker.internal:8001` as the backend URL and
+For local Docker, use `http://host.docker.internal:8001` as `CONTEXT_AUTH_BACKEND_URL`,
+`http://127.0.0.1:8001` as `CONTEXT_AUTH_BROWSER_URL`, and
 `http://127.0.0.1:8090` as the public URL, with that exact callback registered.
-For an SSH tunnel on local port 8091, use `http://127.0.0.1:8091` for the public
+The browser URL defaults to the backend URL when omitted, which suits a shared
+public HTTPS backend hostname. For an SSH tunnel on local port 8091, use `http://127.0.0.1:8091` for the public
 URL and register `http://127.0.0.1:8091/auth/callback` instead. Only one callback
 per environment is registered. HTTP is accepted only for local development;
 use HTTPS for a public hostname. Configure ingress rate limits and redact `/auth`

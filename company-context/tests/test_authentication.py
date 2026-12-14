@@ -158,3 +158,13 @@ def test_sessions_are_isolated_and_logout_works_during_backend_outage(portal):
     headers = {'Origin': 'https://context.test', 'X-Context-CSRF': csrf, 'Cookie': f'{SESSION_COOKIE}={first}'}
     assert portal.client.post('/auth/logout', headers=headers).status_code == 200
     assert first not in portal.auth.sessions and second in portal.auth.sessions
+
+
+def test_browser_login_url_can_differ_from_docker_backend_address():
+    auth = BackendLogin('http://host.docker.internal:8002', 'http://127.0.0.1:8090',
+                        browser_backend_url='http://127.0.0.1:8002')
+    _, url = auth.start()
+    assert url.startswith('http://127.0.0.1:8002/api/v1/auth/company-context/authorize/?')
+    assert str(auth.client.base_url) == 'http://host.docker.internal:8002'
+    import asyncio
+    asyncio.run(auth.close())

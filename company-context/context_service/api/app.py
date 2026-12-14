@@ -20,6 +20,7 @@ def create_app(directory=None, backend=None, authentication=None):
             os.environ.get("CONTEXT_AUTH_BACKEND_URL", ""),
             os.environ.get("CONTEXT_PUBLIC_URL", ""),
             os.environ.get("CONTEXT_AUTH_CLIENT_ID", "company-context"),
+            browser_backend_url=os.environ.get("CONTEXT_AUTH_BROWSER_URL") or None,
         )
         app.state.registry = Registry(Path(directory or os.environ.get("CONTEXT_DATA_DIR", "/data")))
         app.state.mutex = asyncio.Lock()
