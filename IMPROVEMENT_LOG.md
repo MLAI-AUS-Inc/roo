@@ -630,3 +630,10 @@ are labelled as such.
   toolkit-to-portal integration passed consent, PKCE exchange, draft creation and
   live privilege revocation in a disposable test database. Backend system checks,
   pinned dependency validation, Compose and JavaScript/shell checks passed.
+
+- 2026-12-14. Renamed the backend feature to Unified Auth across modules, classes,
+  tests, CLI registration, feature flag and provider documentation. Removed the
+  backend's Company Context login guide and replaced application-specific backend
+  examples with generic clients. Updated Roo's consumer instructions to
+  `MLAI_UNIFIED_AUTH_ENABLED` and `register_unified_auth_client`. Authorization
+  endpoints and the provider schema are unchanged; Chat authentication is untouched.

@@ -92,7 +92,7 @@ For example:
 - “Give me a recipe for dinner” has no relevant company evidence, so Roo abstains.
 
 Published information is readable without admin access. Only administrators can
-create drafts, publish, replace or remove sources. Administrators sign in through MLAI backend’s shared Django login and OAuth provider. The service
+create drafts, publish, replace or remove sources. Administrators sign in through MLAI backend’s unified Django login and OAuth provider. The service
 checks active superuser authority with backend-issued, short-lived tokens held
 server-side; the browser uses an HttpOnly session cookie. It runs as a
 single-process service backed by Hindsight and PostgreSQL.
@@ -132,7 +132,7 @@ more access than its authenticated user or service identity permits.
 
 The public corpus, admin curation portal and Hindsight integration are implemented.
 Roo lookup is reviewed separately in PR #375; this login release does not change
-Roo routing or the Community Roo pilot. MLAI backend sign-in requires the companion shared backend provider, approved provider schema
+Roo routing or the Community Roo pilot. MLAI backend sign-in requires the companion unified backend provider, approved provider schema
 and exact client registration before rollout. Multi-source
 connectors, tiered read permissions, MCP access through our service and
 agent-authored proposals remain future work and need access-boundary testing.
