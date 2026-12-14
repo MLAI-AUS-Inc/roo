@@ -1,33 +1,8 @@
-"""Routing eval harness.
+"""Score labelled routing cases against Roo's fast path or live v2 router.
 
-Replays labelled routing cases (roo/routing_eval/cases/*.yaml) through Roo's
-real routing code and scores the decisions.
-
-Two modes:
-
-- deterministic: hermetic (no network, no API keys). Since Phase 3 of the
-  routing redesign deleted the regex/keyword funnel, the only deterministic
-  routing left is the exact-match fast path — every other case is scored as a
-  "fallthrough" to the v2 router. This mode is the CI tripwire that the fast
-  path keeps working and that nobody reintroduces deterministic capture.
-
-- v2: the real thing — every case goes fast-path-then-router (one LLM
-  tool-call over the SKILL.md catalog). Needs an OPENAI_API_KEY (Slack vars
-  are dummied automatically). This is the primary quality gate; run it after
-  any SKILL.md/router/model change.
-
-Verdicts per case:
-- correct          decided skill == expected skill
-- ok-fallthrough   undecided, and expected skill is "none" (in v2 mode this
-                   means the router chose respond_in_chat — a correct call)
-- fallthrough      undecided, but a skill was expected (expected in
-                   deterministic mode; a miss in v2 mode)
-- misroute         decided skill != expected skill (always bad)
-
-Gates (see ../tests/roo/test_routing_eval_gate.py):
-- every case tagged `fast-path` must be deterministically `correct`
-- no case may ever be deterministically misrouted
-- no per-case regression against the committed baseline.json
+Deterministic mode is hermetic and evaluates the exact-match fast path. Cases
+that need the v2 router are unevaluated. Live v2 mode checks both paths and
+requires explicitly configured model credentials.
 """
 from __future__ import annotations
 
@@ -48,7 +23,8 @@ REPO_ROOT = Path(__file__).resolve().parents[3] / "roo-standalone"
 CASES_DIR = Path(__file__).resolve().parent / "cases"
 BASELINE_PATH = Path(__file__).resolve().parent / "baseline.json"
 
-VERDICT_RANK = {"misroute": 0, "fallthrough": 1, "ok-fallthrough": 2, "correct": 3}
+BASELINE_VERSION = 2
+VERDICT_RANK = {"misroute": 0, "clarification": 0, "router-error": 0, "unevaluated": 1, "correct": 2}
 
 
 def _ensure_repo_on_path() -> None:
@@ -101,13 +77,14 @@ class CaseResult:
     prediction: Prediction
     verdict: str
     action_verdict: Optional[str] = None  # "correct" | "wrong" | None (unchecked)
+    mismatches: Tuple[str, ...] = ()
 
 
 def load_cases(cases_dir: Path = CASES_DIR) -> List[RoutingCase]:
     cases: List[RoutingCase] = []
     seen_ids = set()
     for path in sorted(cases_dir.glob("*.yaml")):
-        raw = yaml.safe_load(path.read_text()) or []
+        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or []
         if not isinstance(raw, list):
             raise ValueError(f"{path.name}: top level must be a list of cases")
         for entry in raw:
@@ -213,38 +190,59 @@ async def _predict_v2_async(agent, case: RoutingCase) -> Prediction:
         thread_hint=_thread_context(case),
         file_names=["attached-file"] if case.files else None,
     )
+    if decision.source == "error":
+        return Prediction(layer="v2-error", skill=None)
+    if decision.is_clarification:
+        return Prediction(layer="v2-clarify", skill=None)
     if decision.skill:
         return Prediction(
             layer="v2", skill=decision.skill, action=decision.action, params=decision.params
         )
-    if decision.is_clarification:
-        return Prediction(layer="v2-clarify", skill=None)
-    if decision.source == "error":
-        return Prediction(layer="v2-error", skill=None)
     return Prediction(layer="v2-chat", skill=None)
 
 
+def _same_parameter_value(actual: Any, expected: Any) -> bool:
+    """Compare JSON values recursively without treating booleans as numbers."""
+    if isinstance(expected, dict):
+        return (
+            isinstance(actual, dict) and actual.keys() == expected.keys()
+            and all(_same_parameter_value(actual[key], value) for key, value in expected.items())
+        )
+    if isinstance(expected, list):
+        return (
+            isinstance(actual, list) and len(actual) == len(expected)
+            and all(_same_parameter_value(item, value) for item, value in zip(actual, expected))
+        )
+    return actual == expected and isinstance(actual, bool) == isinstance(expected, bool)
+
+
 def score(case: RoutingCase, prediction: Prediction) -> CaseResult:
+    if prediction.layer == "v2-pending":
+        return CaseResult(case, prediction, "unevaluated")
+    if prediction.layer == "v2-error":
+        return CaseResult(case, prediction, "router-error")
+    if prediction.layer == "v2-clarify":
+        return CaseResult(case, prediction, "clarification")
+    if case.expect_skill != prediction.skill:
+        return CaseResult(case, prediction, "misroute", mismatches=("skill",))
     if prediction.skill is None:
-        verdict = "ok-fallthrough" if case.expect_skill is None else "fallthrough"
-    elif case.expect_skill is None:
-        verdict = "misroute"
-    elif prediction.skill == case.expect_skill:
-        verdict = "correct"
-    else:
-        verdict = "misroute"
+        verdict = "correct" if prediction.layer == "v2-chat" else "misroute"
+        return CaseResult(case, prediction, verdict)
+
+    mismatches = []
+    if case.expect_action is not None and prediction.action != case.expect_action:
+        mismatches.append("action")
+    params = prediction.params or {}
+    for key, expected in case.expect_params.items():
+        if key not in params or not _same_parameter_value(params[key], expected):
+            mismatches.append(key)
 
     action_verdict = None
-    if verdict == "correct" and case.expect_action and prediction.action:
-        action_verdict = "correct" if prediction.action == case.expect_action else "wrong"
-
-    # params subset check folds into the action verdict reporting
-    if verdict == "correct" and case.expect_params and prediction.params:
-        for key, value in case.expect_params.items():
-            if key in prediction.params and str(prediction.params[key]) != str(value):
-                action_verdict = "wrong"
-
-    return CaseResult(case=case, prediction=prediction, verdict=verdict, action_verdict=action_verdict)
+    if case.expect_action is not None or case.expect_params:
+        action_verdict = "wrong" if mismatches else "correct"
+    return CaseResult(
+        case, prediction, "misroute" if mismatches else "correct", action_verdict, tuple(mismatches),
+    )
 
 
 def run_eval(
@@ -312,6 +310,8 @@ def summarize(results: List[CaseResult]) -> Dict[str, Any]:
                 action_correct += 1
     return {
         "total": len(results),
+        "evaluated": len(results) - counts["unevaluated"],
+        "unevaluated": counts["unevaluated"],
         "counts": counts,
         "by_expected_skill": by_skill,
         "action": {"checked": action_checked, "correct": action_correct},
@@ -322,78 +322,62 @@ def report(results: List[CaseResult], *, verbose: bool = False) -> str:
     summary = summarize(results)
     lines: List[str] = []
     counts = summary["counts"]
-    decided = counts["correct"] + counts["misroute"]
+    evaluated = summary["evaluated"]
     lines.append(
-        f"cases={summary['total']}  correct={counts['correct']}  "
-        f"misroute={counts['misroute']}  fallthrough={counts['fallthrough']}  "
-        f"ok-fallthrough={counts['ok-fallthrough']}"
+        f"cases={summary['total']}  evaluated={evaluated}  unevaluated={summary['unevaluated']}  "
+        f"correct={counts['correct']}  misroute={counts['misroute']}  "
+        f"clarification={counts['clarification']}  router-error={counts['router-error']}"
     )
-    if decided:
-        lines.append(
-            f"decided-accuracy={counts['correct']}/{decided} "
-            f"({100.0 * counts['correct'] / decided:.1f}%)"
-        )
-    overall = counts["correct"] + counts["ok-fallthrough"]
-    lines.append(
-        f"overall-accuracy={overall}/{summary['total']} "
-        f"({100.0 * overall / summary['total']:.1f}%)"
-        "  [correct + acceptable-none; the headline number for v2/full modes]"
-    )
+    if evaluated:
+        lines.append(f"accuracy={counts['correct']}/{evaluated} ({100.0 * counts['correct'] / evaluated:.1f}%)")
     action = summary["action"]
     if action["checked"]:
-        lines.append(f"action-accuracy={action['correct']}/{action['checked']}")
+        lines.append(f"action-and-params={action['correct']}/{action['checked']} among matching skills")
 
-    misroutes = [result for result in results if result.verdict == "misroute"]
-    if misroutes:
-        lines.append("\nMISROUTES (deterministically wrong):")
-        for result in misroutes:
+    failures = [result for result in results if VERDICT_RANK[result.verdict] == 0]
+    if failures:
+        lines.append("\nEVALUATED FAILURES:")
+        for result in failures:
+            case, prediction = result.case, result.prediction
+            fields = f" mismatches={', '.join(result.mismatches)}" if result.mismatches else ""
             lines.append(
-                f"  {result.case.id:<38} {result.prediction.layer:<18} "
-                f"-> {result.prediction.skill or 'none':<24} expected {result.case.expect_skill or 'none':<22} "
-                f"{result.case.text[:60]!r}"
+                f"  {case.id} [{result.verdict}] got {prediction.layer}: "
+                f"{prediction.skill or 'none'} {prediction.action or ''} {prediction.params!r}. "
+                f"Expected {case.expect_skill or 'chat'} {case.expect_action or ''} {case.expect_params!r}.{fields}"
             )
 
-    action_wrong = [result for result in results if result.action_verdict == "wrong"]
-    if action_wrong:
-        lines.append("\nACTION MISMATCHES (right skill, wrong action/params):")
-        for result in action_wrong:
-            lines.append(
-                f"  {result.case.id:<38} got {result.prediction.action or result.prediction.params} "
-                f"expected {result.case.expect_action or result.case.expect_params}"
-            )
+    if verbose and summary["unevaluated"]:
+        lines.append("\nUNEVALUATED (require the v2 router):")
+        for result in results:
+            if result.verdict == "unevaluated":
+                lines.append(f"  {result.case.id}: {result.case.text[:60]!r}")
 
-    if verbose:
-        fallthroughs = [result for result in results if result.verdict == "fallthrough"]
-        if fallthroughs:
-            lines.append("\nFALLTHROUGHS (reach the LLM router; skill expected):")
-            for result in fallthroughs:
-                lines.append(
-                    f"  {result.case.id:<38} expected {result.case.expect_skill:<22} "
-                    f"{result.case.text[:60]!r}"
-                )
-
-    lines.append("\nPer expected skill (correct/misroute/fallthrough/ok):")
-    for skill_name in sorted(summary["by_expected_skill"]):
-        bucket = summary["by_expected_skill"][skill_name]
+    lines.append("\nPer expected skill (correct/misroute/clarification/router-error/unevaluated):")
+    for skill_name, bucket in sorted(summary["by_expected_skill"].items()):
         lines.append(
             f"  {skill_name:<24} {bucket['correct']:>3} / {bucket['misroute']:>3} "
-            f"/ {bucket['fallthrough']:>3} / {bucket['ok-fallthrough']:>3}"
+            f"/ {bucket['clarification']:>3} / {bucket['router-error']:>3} / {bucket['unevaluated']:>3}"
         )
     return "\n".join(lines)
 
 
 def to_baseline(results: List[CaseResult], mode: str) -> Dict[str, Any]:
+    summary = summarize(results)
     return {
+        "version": BASELINE_VERSION,
         "mode": mode,
         "generated_at": datetime.now(timezone.utc).isoformat(),
-        "counts": summarize(results)["counts"],
-        "action": summarize(results)["action"],
+        "evaluated": summary["evaluated"],
+        "unevaluated": summary["unevaluated"],
+        "counts": summary["counts"],
+        "action": summary["action"],
         "cases": {
             result.case.id: {
                 "verdict": result.verdict,
                 "layer": result.prediction.layer,
                 "skill": result.prediction.skill,
                 "action": result.prediction.action,
+                **({"mismatches": list(result.mismatches)} if result.mismatches else {}),
             }
             for result in results
         },
@@ -403,22 +387,37 @@ def to_baseline(results: List[CaseResult], mode: str) -> Dict[str, Any]:
 def load_baseline(path: Path = BASELINE_PATH) -> Optional[Dict[str, Any]]:
     if not path.exists():
         return None
-    return json.loads(path.read_text())
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def compare_to_baseline(
     results: List[CaseResult], baseline: Dict[str, Any]
 ) -> Tuple[List[str], List[str]]:
     """Return (regressions, improvements) as human-readable strings."""
-    regressions: List[str] = []
+    if baseline.get("version") != BASELINE_VERSION:
+        raise ValueError("Routing baseline uses an incompatible scoring contract. Review and regenerate it.")
+    baseline_cases = baseline.get("cases")
+    if not isinstance(baseline_cases, dict) or not baseline_cases:
+        raise ValueError("Routing baseline must contain case results")
+    counts = dict.fromkeys(VERDICT_RANK, 0)
+    for case_id, entry in baseline_cases.items():
+        verdict = entry.get("verdict") if isinstance(entry, dict) else None
+        if not isinstance(verdict, str) or verdict not in VERDICT_RANK:
+            raise ValueError(f"Routing baseline case {case_id!r} has an invalid verdict")
+        counts[verdict] += 1
+    if counts != baseline.get("counts"):
+        raise ValueError("Routing baseline counts do not match its case results")
+
+    current_ids = {result.case.id for result in results}
+    regressions = [f"{case_id}: missing from the current eval cases"
+                   for case_id in sorted(baseline_cases.keys() - current_ids)]
     improvements: List[str] = []
-    baseline_cases = baseline.get("cases", {})
     for result in results:
         previous = baseline_cases.get(result.case.id)
         if not previous:
             continue  # new case — no baseline yet
-        old_rank = VERDICT_RANK.get(previous.get("verdict"), 0)
-        new_rank = VERDICT_RANK.get(result.verdict, 0)
+        old_rank = VERDICT_RANK[previous["verdict"]]
+        new_rank = VERDICT_RANK[result.verdict]
         if new_rank < old_rank:
             regressions.append(
                 f"{result.case.id}: {previous.get('verdict')} -> {result.verdict} "

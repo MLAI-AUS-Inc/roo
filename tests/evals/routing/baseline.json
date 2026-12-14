@@ -1,190 +1,368 @@
 {
+  "version": 2,
   "mode": "deterministic",
-  "generated_at": "2026-06-12T08:40:55.002003+00:00",
+  "generated_at": "2026-12-13T05:38:46.803487+00:00",
+  "evaluated": 20,
+  "unevaluated": 286,
   "counts": {
     "misroute": 0,
-    "fallthrough": 147,
-    "ok-fallthrough": 27,
-    "correct": 10
+    "clarification": 0,
+    "router-error": 0,
+    "unevaluated": 286,
+    "correct": 20
   },
   "action": {
-    "checked": 10,
-    "correct": 10
+    "checked": 20,
+    "correct": 20
   },
   "cases": {
+    "admin-actions-list-pending": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "admin-actions-show": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "admin-actions-gmail-draft": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "admin-actions-slack-draft": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "admin-actions-notion-draft": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "admin-actions-linear-create": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "admin-actions-linear-update": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "admin-actions-memory-read": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "admin-actions-send-email-denied": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "admin-actions-payment-denied": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "admin-brain-latest-project": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "admin-brain-decision": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "admin-brain-owner": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "admin-brain-change": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "admin-brain-history": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "admin-brain-open-loops": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "admin-brain-evidence": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "admin-brain-as-of": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "admin-boundary-points": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "admin-boundary-points-balance": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "admin-boundary-luma": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "admin-boundary-luma-export": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "admin-boundary-content": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "admin-boundary-content-research": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "admin-boundary-linear": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "admin-boundary-linear-update": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "admin-boundary-write-memory": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "admin-boundary-chitchat": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
     "audit-anyone-ai-research": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "audit-medical-imaging": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "audit-sponsorship-contact": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "audit-summarise-article": {
-      "verdict": "ok-fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "audit-blog-post-opinion": {
-      "verdict": "ok-fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "audit-analyse-proposal": {
-      "verdict": "ok-fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "audit-inspect-csv": {
-      "verdict": "ok-fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "audit-book-coworking-tomorrow": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "audit-book-meeting-room": {
-      "verdict": "ok-fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "audit-linear-login-bug": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "audit-linear-ticket-thread": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "audit-how-earn-points": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "audit-whats-my-balance": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "audit-balance-question-mark": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "audit-rewrite-tone": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "audit-announce-watt-channel": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "audit-announce-general-channel": {
-      "verdict": "ok-fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "audit-luma-registered-count": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "audit-luma-export-attendees": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "audit-write-medhack-article": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "audit-connect-blog-writer": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "audit-open-tasks-question": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "audit-scan-repo-mlai": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "audit-research-paper-thoughts": {
-      "verdict": "ok-fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "audit-ecg-teammate": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "audit-meetup-topic": {
-      "verdict": "ok-fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "audit-patient-data-workshop": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "audit-summarise-thread": {
-      "verdict": "ok-fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "audit-research-linkedin-timing": {
-      "verdict": "ok-fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
+    },
+    "fast-link-founder-account": {
+      "verdict": "correct",
+      "layer": "fast",
+      "skill": "mlai-points",
+      "action": "link_founder_account"
     },
     "fast-points": {
       "verdict": "correct",
@@ -203,6 +381,18 @@
       "layer": "fast",
       "skill": "mlai-points",
       "action": "balance"
+    },
+    "fast-flex-my-points": {
+      "verdict": "correct",
+      "layer": "fast",
+      "skill": "mlai-points",
+      "action": "flex_points"
+    },
+    "fast-delete-my-flex": {
+      "verdict": "correct",
+      "layer": "fast",
+      "skill": "mlai-points",
+      "action": "delete_flex"
     },
     "fast-tasks": {
       "verdict": "correct",
@@ -247,871 +437,1417 @@
       "action": "cancel_coworking"
     },
     "blessed-write-article-harness": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-scan-domain": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-scan-repo-for-domain": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-thread-write-follow-up": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-thread-scan-follow-up": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-thread-publish-pr": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-thread-publish-bundle-pr": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-thread-turn-bundle-into-pr": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-thread-open-draft-pr": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-thread-push-bundle-to-pr": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-thread-push-article-to-pr": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-github-reconnect": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-github-authenticate-with": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-github-authenticate": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-github-connect-again": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-linear-meeting-summary": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-linear-transcript-actions": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-linear-sync-notes": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-linear-pdf": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-linear-image": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-linear-attached-file": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-points-create-task": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-points-request": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-points-topup-slash": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-points-topup-phrase": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-points-buy-roo-points": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-points-add-roo-points": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-points-need-more": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-coworking-book-me-in": {
-      "verdict": "fallthrough",
-      "layer": "v2-pending",
-      "skill": null,
-      "action": null
+      "verdict": "correct",
+      "layer": "fast",
+      "skill": "mlai-points",
+      "action": "book_coworking"
+    },
+    "blessed-coworking-book": {
+      "verdict": "correct",
+      "layer": "fast",
+      "skill": "mlai-points",
+      "action": "book_coworking"
     },
     "blessed-coworking-book-me-in-today": {
-      "verdict": "fallthrough",
-      "layer": "v2-pending",
-      "skill": null,
-      "action": null
+      "verdict": "correct",
+      "layer": "fast",
+      "skill": "mlai-points",
+      "action": "book_coworking"
+    },
+    "blessed-coworking-book-me-in-for-time-today": {
+      "verdict": "correct",
+      "layer": "fast",
+      "skill": "mlai-points",
+      "action": "book_coworking"
     },
     "blessed-coworking-checkin-mention": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-coworking-book-mention": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-coworking-report-3-months": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-coworking-summary-6-months": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "blessed-coworking-daily-chart": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "blessed-coworking-text-only": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "blessed-coworking-daily-chart-6-months": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "blessed-coworking-daily-chart-12-months": {
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-coworking-usage-week": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-coworking-usage-typo": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-coworking-busiest-day": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-coworking-trends": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-points-promote-admin": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-points-allowance": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-points-allowance-natural": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-points-revoke-admin": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-luma-past-csv": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-luma-registered-report": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "blessed-luma-registrations-date": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "dq-vibe-raising-count": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "dq-catalog": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "dq-cf-jobs-failed": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "dq-startup-drafts": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "dq-linear-synced": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "dq-trap-create-linear": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "dq-trap-luma-attendance": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "dq-synced-for-startup": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "dq-linear-tech-todo-live": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "dq-linear-tech-details-key": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "dq-linear-tech-details-number": {
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "linear-thread-to-project": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "linear-above-to-project": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "linear-project-update-pdf": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "linear-meeting-project-update": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "linear-draft-project-update": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "linear-publish-update-preview-tasks": {
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "linear-do-project-update": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "linear-todo-with-assignee": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "linear-task-for-member": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "points-event-discount-request": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "fast-event-discount-confirmation": {
+      "verdict": "correct",
+      "layer": "fast",
+      "skill": "mlai-points",
+      "action": "redeem_event_discount"
+    },
+    "fast-event-discounts-history": {
+      "verdict": "correct",
+      "layer": "fast",
+      "skill": "mlai-points",
+      "action": "list_event_redemptions"
+    },
+    "fast-event-discount-card-request": {
+      "verdict": "correct",
+      "layer": "fast",
+      "skill": "mlai-points",
+      "action": "quote_event_discount"
+    },
+    "event-finance-audit-user-phrase": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "event-finance-audit-missing-categories": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "linear-channel-statuses": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "linear-channel-filter-status": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "linear-channel-move-status": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "linear-channel-add-comment": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "linear-channel-append-description": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "linear-channel-new-issue-negative": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "linear-channel-create-with-status": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "linear-channel-synced-data-negative": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "linear-channel-delete-refused": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "meeting-room-check-exact": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "meeting-room-check-explicit-iso-date": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "meeting-room-find-free-times": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "meeting-room-find-duration-slot": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "meeting-room-find-ninety-minutes": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "meeting-room-book-whole-hours": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "meeting-room-check-tomorrow-typo": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "meeting-room-calendar-day-view": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "meeting-room-book-range": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "meeting-room-book-small": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "meeting-room-book-big": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "meeting-room-book-large-alias": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "meeting-room-list-mine": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "meeting-room-cancel-tomorrow": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "meeting-room-default-next-day": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "meeting-room-coworking-separation": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "meeting-room-general-meeting": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "conference-room-book-explicit": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "conference-room-availability-explicit": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "conference-room-cancel-explicit": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "para-founder-tools-link": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "para-monthly-update-account-link": {
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-connect-rl": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-connect-cv": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-connect-agents": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-connect-mentor": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-connect-healthcare": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-connect-edge": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-connect-robotics": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-connect-cofounder": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-connect-nlp": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-connect-evals": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-content-write-prompting": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-content-draft-blog": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-content-generate": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-content-what-next": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-content-suggest-topic": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-content-keywords-target": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-content-rescan": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-content-setup-blog": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-content-scaffold": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-content-seo-audit": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "para-committee-list-eligible": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "para-committee-email-export": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "para-committee-luma-copy": {
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-points-how-many": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "para-points-flex-earned": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "para-points-flex-contributions": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "para-points-delete-flex": {
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-points-spend-on": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-points-rewards-shop": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-points-claim-docs-task": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-points-give-me-tasks": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-points-book-friday": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "para-points-admin-book-two-today": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "para-points-admin-check-three-tomorrow": {
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-points-cancel-tomorrow": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-points-space-monday": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-points-award": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-points-history": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-points-coworking-may": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-points-make-admin": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-points-buy-pack": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-luma-signed-up": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-luma-guest-list": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-luma-attendee-csv": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-luma-who-registered": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-luma-export-two-events": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-luma-numbers": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-luma-how-many-came": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-luma-signup-csv": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-github-broken": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-github-reauthorise": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-github-link": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-github-setup-again": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-github-cant-see-repo": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-github-authorize-domain": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-linear-standup": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-linear-push-items": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-linear-issues-from-summary": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-linear-retro-followups": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-linear-attached-doc": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-linear-add-this": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "para-linear-contextual-self-task": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "para-linear-request-above": {
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-linear-raise-issue": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-linear-sync-team-meeting": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-tone-sound-like-mlai": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-tone-brand-voice": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-tone-redo-mlai-tone": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-tone-rephrase-our-tone": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-tone-friendlier": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "para-healthhack-announce-doors": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "para-healthhack-publish-lunch": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "para-healthhack-post-judging": {
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-watt-judging": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-watt-pizza": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-watt-final-demo": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-watt-wifi": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-none-summarise-thread": {
-      "verdict": "ok-fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-none-startup-idea": {
-      "verdict": "ok-fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-none-thanks": {
-      "verdict": "ok-fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-none-what-can-you-do": {
-      "verdict": "ok-fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-none-translate": {
-      "verdict": "ok-fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-none-wifi": {
-      "verdict": "ok-fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-none-remind-discussion": {
-      "verdict": "ok-fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-none-office-holiday": {
-      "verdict": "ok-fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-none-vector-db": {
-      "verdict": "ok-fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-none-rag-vs-finetune": {
-      "verdict": "ok-fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-none-fix-typo": {
-      "verdict": "ok-fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "para-none-footy": {
-      "verdict": "ok-fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "trap-claim-reward": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "trap-medhack-meeting": {
-      "verdict": "ok-fallthrough",
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "trap-healthhack-announcement-wrong-channel": {
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "trap-linear-howto": {
-      "verdict": "ok-fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "trap-earn-promotion": {
-      "verdict": "ok-fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "trap-scan-pdf": {
-      "verdict": "ok-fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "trap-book-club": {
-      "verdict": "ok-fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "thread-points-interrupt": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "thread-content-go-ahead": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null
     },
     "thread-points-do-it": {
-      "verdict": "fallthrough",
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "studio-client-balance-named-chart": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "studio-client-balance-all-projects-unpaid-hours": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "studio-client-balance-devashi-study-nash": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "studio-client-balance-devashi-last-three-months": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "studio-client-balance-project-to-date": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "studio-client-balance-last-three-months": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "studio-client-balance-full-months": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "studio-client-balance-detail-followup": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "studio-client-balance-hours-trap": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "studio-client-balance-reconcile-trap": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "studio-client-balance-points-trap": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "studio-hours-this-month": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "studio-hours-project-to-date": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "studio-hours-projects-builders": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "studio-hours-monthly-history": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "studio-hours-detail-followup": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "studio-hours-last-three-months": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "studio-hours-three-full-months": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "studio-hours-trap-coworking": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "studio-hours-named-client-without-studio": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "studio-hours-all-clients": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "studio-hours-own-reset": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "studio-hours-devashi-study-nash": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "studio-hours-devashi-project-to-date": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "studio-hours-master-app-contributor-charts": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "studio-hours-project-composition": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "studio-hours-study-nash-cumulative": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "studio-hours-contributor-chart-followup": {
+      "verdict": "unevaluated",
+      "layer": "v2-pending",
+      "skill": null,
+      "action": null
+    },
+    "studio-hours-worker-breakdown": {
+      "verdict": "unevaluated",
       "layer": "v2-pending",
       "skill": null,
       "action": null

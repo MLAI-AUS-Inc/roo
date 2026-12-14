@@ -60,9 +60,19 @@ decisions without executing skills or posting Slack replies.
 | Routing | [evals/routing/cases/](evals/routing/cases/) | [evals/routing/runner.py](evals/routing/runner.py) |
 | Addressing | [evals/addressing/cases.yaml](evals/addressing/cases.yaml) | [evals/addressing/runner.py](evals/addressing/runner.py) |
 
-The offline mode runs the same routing pytest gates used by CI: fast-path
-correctness, no deterministic misroutes, and no regression against the
-committed baseline. It does not measure live model quality.
+The offline mode runs the fast-path gate, scorer tests, and conversation replay
+used by CI. Its report counts all cases that reach the v2 router as unevaluated
+in deterministic mode. Accuracy uses evaluated cases as the denominator.
+The replay runs the real agent and router against scripted tool responses,
+Slack metadata and history, and backend eligibility. It checks the committee
+agenda request and correction, unknown channel, actor denial, provider
+timeout, and tool-call repair without external credentials. Live model quality
+is evaluated separately.
+
+A matching skill passes only when the expected action and every
+`params_subset` key match. Parameter values use their declared JSON types.
+Quote ISO dates in YAML so the loader reads them as strings. Unexpected
+clarification and router errors appear separately from successful chat.
 
 Routing's live CLI reports results; its default exit status does **not** enforce
 an accuracy threshold. Addressing exits unsuccessfully if any case fails. The
@@ -76,9 +86,10 @@ Pass suite-specific options after the mode:
 ./tests/run_evals.sh --help
 ```
 
-Do not overwrite `evals/routing/baseline.json` just to make a regression pass.
-Review intentional behavior changes before updating the baseline through the
-underlying Python CLI.
+The CLI's `--check` requires a compatible baseline and a full, unfiltered run.
+Removing a baseline case fails the comparison. Review intentional changes
+before regenerating the committed baseline with `--write-baseline` in
+deterministic mode. Export live results separately with `--json`.
 
 ## Capability honesty evals
 

@@ -52,7 +52,9 @@ export FOUNDER_TOOLS_LINK_ORIGINS=https://mlai.au
 case "$mode" in
   offline)
     export OPENAI_API_KEY=test
-    exec "$python_bin" -m pytest "$repo_dir/tests/roo/test_routing_eval_gate.py" -q "$@"
+    exec "$python_bin" -m pytest "$repo_dir/tests/roo/test_routing_eval_gate.py" \
+      "$repo_dir/tests/roo/test_routing_eval_scoring.py" \
+      "$repo_dir/tests/roo/test_routing_conversation_replay.py" -q -s "$@"
     ;;
   routing)
     exec "$python_bin" "$repo_dir/tests/evals/run_routing_eval.py" --mode v2 "$@"

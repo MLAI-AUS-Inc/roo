@@ -2,6 +2,13 @@
   text: "is the meeting room free tomorrow at 2pm?"
   expect: {skill: meeting-room-booking, action: check_room_availability}
   tags: [meeting-room]
+- id: meeting-room-check-explicit-iso-date
+  text: "Are any meeting rooms free on 2027-06-17?"
+  expect:
+    skill: meeting-room-booking
+    action: check_room_availability
+    params_subset: {date: "2027-06-17"}
+  tags: [meeting-room, availability, explicit-date]
 - id: meeting-room-find-free-times
   text: "what times are the meeting rooms available tomorrow?"
   expect: {skill: meeting-room-booking, action: check_room_availability}
