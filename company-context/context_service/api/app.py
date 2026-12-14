@@ -1,7 +1,6 @@
 """FastAPI composition root and Company Context service lifecycle."""
 import asyncio
 from contextlib import asynccontextmanager, suppress
-import json
 import os
 from pathlib import Path
 
@@ -10,18 +9,18 @@ from fastapi import FastAPI, Request
 from ..hindsight import Hindsight
 from ..storage import Registry
 from ..worker import worker
-from .routes import admin, documents, health, portal, recall
+from .authentication import BackendLogin
+from .routes import admin, auth, documents, health, portal, recall
 
 
-def create_app(directory=None, backend=None, admin_tokens=None):
+def create_app(directory=None, backend=None, authentication=None):
     @asynccontextmanager
     async def lifespan(app):
-        tokens = admin_tokens if admin_tokens is not None else json.loads(os.environ.get("CONTEXT_ADMIN_TOKENS", "{}"))
-        if (not isinstance(tokens, dict) or not tokens or
-                any(not isinstance(name, str) or not name or not isinstance(token, str) or len(token) < 32
-                    for name, token in tokens.items()) or len(set(tokens.values())) != len(tokens)):
-            raise RuntimeError("Configure distinct named admin tokens of at least 32 characters")
-        app.state.tokens = tokens
+        app.state.authentication = authentication or BackendLogin(
+            os.environ.get("CONTEXT_AUTH_BACKEND_URL", ""),
+            os.environ.get("CONTEXT_PUBLIC_URL", ""),
+            os.environ.get("CONTEXT_AUTH_CLIENT_ID", "company-context"),
+        )
         app.state.registry = Registry(Path(directory or os.environ.get("CONTEXT_DATA_DIR", "/data")))
         app.state.mutex = asyncio.Lock()
         app.state.backend = backend or Hindsight(
@@ -37,6 +36,7 @@ def create_app(directory=None, backend=None, admin_tokens=None):
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
+            await app.state.authentication.close()
             await app.state.backend.close()
             app.state.registry.close()
 
@@ -59,6 +59,7 @@ def create_app(directory=None, backend=None, admin_tokens=None):
                                  "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors 'none'"})
         return response
 
+    app.include_router(auth.router)
     app.include_router(health.router)
     app.include_router(portal.router)
     app.include_router(documents.router)

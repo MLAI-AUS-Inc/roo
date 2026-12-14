@@ -16,7 +16,9 @@ def test_compose_keeps_admin_provider_and_database_authority_separate():
     assert set(services['company-context']['networks']) == {'default','roo-admin-gateway'}
     assert not services['postgres'].get('networks') and not services['hindsight'].get('networks')
     assert services['hindsight']['environment']['HINDSIGHT_API_RUN_MIGRATIONS_ON_STARTUP'] == 'false'
-    assert 'CONTEXT_ADMIN_TOKENS' not in services['hindsight']['environment']
+    assert 'CONTEXT_AUTH_BACKEND_URL' not in services['hindsight']['environment']
+    assert 'CONTEXT_ADMIN_TOKENS' not in services['company-context']['environment']
+    assert 'CONTEXT_AUTH_BACKEND_URL' in services['company-context']['environment']
     assert 'HINDSIGHT_API_LLM_API_KEY' not in services['company-context']['environment']
     assert 'POSTGRES_PASSWORD' not in services['company-context']['environment']
     assert all('env_file' not in service for service in services.values())

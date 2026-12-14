@@ -1,19 +1,14 @@
 """Shared request authorization and registry helpers."""
-import hmac
 from uuid import UUID
 
-from fastapi import Header, HTTPException, Request
+from fastapi import HTTPException, Request
 
 from ..clock import now
 
 
-async def require_admin(request: Request, authorization: str = Header(default="")):
-    app = request.app
-    supplied = authorization.removeprefix("Bearer ") if authorization.startswith("Bearer ") else ""
-    for name, token in app.state.tokens.items():
-        if hmac.compare_digest(supplied.encode(), token.encode()):
-            return name
-    raise HTTPException(401, "Admin authentication required", headers={"WWW-Authenticate": "Bearer"})
+async def require_admin(request: Request):
+    user = await request.app.state.authentication.authorize(request)
+    return "mlai:" + user["id"]
 
 
 def record(app, document_id):

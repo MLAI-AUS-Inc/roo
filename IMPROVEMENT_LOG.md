@@ -691,3 +691,17 @@ are labelled as such.
   build and a network-disabled image entry-point/asset check passed. Existing
   endpoint paths and authorization behavior remain unchanged; no runtime restart,
   database migration or deployment was performed.
+
+- 2026-12-14. Replaced Company Context's static admin-token UI with MLAI backend
+  Django sign-in, a state/PKCE-bound one-time code exchange and dedicated
+  15-minute backend tokens held only in server memory. HttpOnly browser sessions
+  protect cookie writes with exact-Origin/CSRF checks; protected requests recheck
+  active superuser authority with the backend. Added a companion backend change
+  in an isolated checkout with current-user checks, replay protection and a
+  production shared-cache requirement. Service/auth/deployment tests: 30 passed;
+  Roo grounding: 23 passed; database-free Django auth tests: 9 passed. A synthetic
+  cross-service test exercised real code exchange, an authorized draft write and
+  privilege revocation without a database or network. Docker build, Compose
+  rendering, JavaScript/shell syntax and whitespace checks passed. Deployment
+  requires backend support and exact callback registration first. No live sign-in,
+  service restart, migration or production deployment was performed.

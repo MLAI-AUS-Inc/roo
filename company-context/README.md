@@ -91,8 +91,10 @@ For example:
 - “Give me a recipe for dinner” has no relevant company evidence, so Roo abstains.
 
 Published information is readable without admin access. Only administrators can
-create drafts, publish, replace or remove sources. The initial release uses named
-admin tokens and a single-process service backed by Hindsight and PostgreSQL.
+create drafts, publish, replace or remove sources. Administrators sign in through MLAI backend’s existing Django login. The service
+checks active superuser authority with backend-issued, short-lived tokens held
+server-side; the browser uses an HttpOnly session cookie. It runs as a
+single-process service backed by Hindsight and PostgreSQL.
 
 ## Roadmap
 
@@ -128,11 +130,12 @@ more access than its authenticated user or service identity permits.
 ## Current scope and next steps
 
 The public corpus, admin curation portal, Hindsight integration and Roo lookup
-are implemented. Multi-source connectors, tiered read permissions, organization
-sign-in, MCP access through our service and agent-authored proposals are future
-work. They require implementation and access-boundary testing before rollout.
+are implemented. MLAI backend sign-in requires the companion backend login
+endpoints and exact callback registration before rollout. Multi-source
+connectors, tiered read permissions, MCP access through our service and
+agent-authored proposals remain future work and need access-boundary testing.
 
-For setup, admin-token configuration, API endpoints, deployment, recovery and
+For setup, MLAI sign-in configuration, API endpoints, deployment, recovery and
 checks, see the [operations guide](../docs/company-context-operations.md).
 The [design and implementation plan](../plans/company-context-brain.md) records
 the architectural decisions and proposed delivery phases.

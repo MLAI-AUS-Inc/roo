@@ -9,12 +9,21 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from context_service.api.app import create_app
+from context_service.api.authentication import BackendLogin
 from context_service.worker import process_once
 from context_service.hindsight import Hindsight
 from context_service.storage import Registry
 
 TOKEN = 'synthetic-admin-token-which-is-32-characters'
 AUTH = {'Authorization': f'Bearer {TOKEN}'}
+
+
+def login_backend():
+    def handler(request):
+        if request.headers.get('Authorization') != 'Bearer ' + TOKEN:
+            return httpx.Response(401, json={'error': 'invalid_token'})
+        return httpx.Response(200, json={'id': '7', 'name': 'Test Administrator', 'is_admin': True})
+    return BackendLogin('https://backend.test', 'https://context.test', transport=httpx.MockTransport(handler))
 
 
 class Memory:
@@ -53,7 +62,7 @@ class Memory:
 @pytest.fixture
 def service(tmp_path):
     memory = Memory()
-    app = create_app(tmp_path, memory, {'curator': TOKEN})
+    app = create_app(tmp_path, memory, login_backend())
     with TestClient(app) as client:
         yield SimpleNamespace(client=client, app=app, memory=memory, directory=tmp_path)
 
@@ -212,11 +221,12 @@ def test_registry_recovery_and_process_lock(tmp_path):
     reopened.close()
 
 
-def test_weak_or_duplicate_admin_tokens_fail_closed(tmp_path):
-    for tokens in ({}, {'one':'short'}, {'one':TOKEN, 'two':TOKEN}):
-        with pytest.raises(RuntimeError, match='admin tokens'):
-            with TestClient(create_app(tmp_path, Memory(), tokens)):
-                pass
+def test_missing_or_unsafe_login_urls_fail_closed(tmp_path):
+    for backend, public in [('', ''), ('http://public.test', 'https://context.test'),
+                            ('https://user:secret@backend.test', 'https://context.test'),
+                            ('https://backend.test', 'https://context.test/path')]:
+        with pytest.raises(ValueError):
+            BackendLogin(backend, public)
 
 
 def test_hindsight_http_contract():
@@ -245,6 +255,8 @@ def test_portal_escapes_content_and_never_persists_token(service):
     js = service.client.get('/portal.js').text
     assert 'textContent' in js and 'innerHTML' not in js
     assert 'localStorage' not in js and 'sessionStorage' not in js
+    assert 'Bearer' not in js and 'Admin token' not in service.client.get('/').text
+    assert 'Sign in with MLAI' in service.client.get('/').text
     css = service.client.get('/portal.css')
     assert css.status_code == 200 and css.headers['Content-Type'].startswith('text/css')
     assert "script-src 'self'" in service.client.get('/').headers['Content-Security-Policy']
@@ -271,14 +283,14 @@ def json_text(service):
 
 def test_interrupted_processing_resumes_after_restart(tmp_path):
     memory = Memory()
-    app = create_app(tmp_path, memory, {'curator':TOKEN})
+    app = create_app(tmp_path, memory, login_backend())
     with TestClient(app) as client:
         service = SimpleNamespace(client=client, app=app, memory=memory)
         document = draft(service)
         memory.status = 'processing'
         publish(service, document)
     memory.status = 'completed'
-    restarted = create_app(tmp_path, memory, {'curator':TOKEN})
+    restarted = create_app(tmp_path, memory, login_backend())
     with TestClient(restarted) as client:
         client.portal.call(process_once, restarted)
         assert client.get('/v1/documents').json()['items'][0]['id'] == document['id']
