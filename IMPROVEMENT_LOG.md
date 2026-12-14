@@ -6,6 +6,11 @@ are labelled as such.
 
 ## 2026-12-14
 
+- Set the isolated GPT-5.4 mini worker's reasoning effort to `none`. A
+  synthetic provider check reproduced the HTTP 400 with `medium` and
+  returned a tool choice with `none`. Covered the generated task config
+  and the existing defaults for other models.
+
 - Enabled explicit per-channel Hermes rollout checks for a joined workspace.
   Verified channel isolation, bot membership loss, duplicate IDs, throttled
   readiness probes and public acknowledgement suppression with offline doubles.

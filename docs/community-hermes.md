@@ -48,7 +48,9 @@ Public Roo sends the workspace, resolved sender, channel, exact event key and in
 The controller sets `tools.tool_search.enabled` to `off`. The pinned worker
 receives the broker's read schemas directly in its first model request. This
 keeps the broker's channel search available while removing the extra tool
-discovery step. Check that a synthetic thread read calls
+discovery step. For `gpt-5.4-mini`, the controller sets
+`agent.reasoning_effort` to `none` for Chat Completions tool compatibility.
+Check that a synthetic thread read calls
 `mcp__mlai_task__read_thread` directly and passes its result to the model.
 Use a fresh labelled thread and verify a matching read, model usage and
 private answer before enabling a wider rollout.

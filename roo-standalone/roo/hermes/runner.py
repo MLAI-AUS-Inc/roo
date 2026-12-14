@@ -53,7 +53,7 @@ def _clean_path(path: Path) -> Path:
 
 def build_config(request: HermesRunRequest, runtime_workspace: str) -> dict:
     """Hermes accepts JSON as YAML. Config is controller-owned and mounted RO."""
-    return {
+    config = {
         "model": {"provider": "custom", "default": request.model,
                   "base_url": request.model_proxy_url, "api_key": request.model_proxy_token,
                   "api_mode": "chat_completions"},
@@ -79,6 +79,11 @@ def build_config(request: HermesRunRequest, runtime_workspace: str) -> dict:
         "fallback_providers": [],
         "mcp_servers": {},
     }
+    # This Chat Completions route rejects the ACP default "medium" with
+    # function tools. The pinned client serializes "none" explicitly.
+    if request.model == "gpt-5.4-mini":
+        config["agent"]["reasoning_effort"] = "none"
+    return config
 
 
 class HermesRunner:
