@@ -618,3 +618,15 @@ are labelled as such.
   backend address so local Docker sign-in redirects to localhost while token
   exchange uses host.docker.internal. All 31 service/auth/deployment tests passed;
   configuration and operations examples cover both addresses.
+
+- 2026-12-14. Switched Company Context to the shared MLAI authorization endpoint
+  as a registered client. Shared Django OAuth Toolkit owns protocol and token
+  storage; Company Context separately validates current superuser, client and
+  audience claims. Applied the explicitly approved 22 toolkit migrations through
+  0022 to the existing local backend PostgreSQL database only, verified all six
+  provider tables and zero pending provider migrations, and registered the local
+  Company Context public PKCE client. Chat authentication remains unchanged.
+  The real toolkit suite passed 11 tests; the portal passed 32, and a real
+  toolkit-to-portal integration passed consent, PKCE exchange, draft creation and
+  live privilege revocation in a disposable test database. Backend system checks,
+  pinned dependency validation, Compose and JavaScript/shell checks passed.
