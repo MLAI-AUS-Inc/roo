@@ -16,7 +16,8 @@ from ..proactive.config import root_url
 
 
 _PATH = "/api/v1/agent-runtime/internal/tasks/admit-slack/"
-_TIMEOUT = 1.5
+# Admission runs in the background while the backend checks live Slack membership.
+_TIMEOUT = 12.0
 _LIMIT = 16_384
 _DIRECT = re.compile(r"^<@([UW][A-Z0-9]{1,29})(?:\|[^<>\r\n|]+)?>[ ,:]+(.+)$", re.S)
 _POLITE = r"(?:(?:can|could|would) you )?(?:please )?"

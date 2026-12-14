@@ -198,6 +198,20 @@ async def test_errors_and_ambiguous_results_never_claim_success_or_follow_redire
     assert "sensitive" not in result.text and not result.task_id
 
 
+async def test_slow_membership_check_still_acknowledges_one_queued_task():
+    calls = []
+
+    async def accept(request):
+        calls.append(json.loads(request.content)["source_event_id"])
+        await asyncio.sleep(1.7)
+        return httpx.Response(202, json=ACCEPTED)
+
+    result = await submit(accept)
+    assert calls == ["slack:T1:Ev1"]
+    assert result.new and result.status == "queued" and result.task_id == TASK
+    assert "queued" in result.text
+
+
 async def test_timeout_is_uncertain_without_retry(monkeypatch):
     calls = []
     monkeypatch.setattr("roo.community.hermes._TIMEOUT", 0.02)
