@@ -6,6 +6,9 @@ are labelled as such.
 
 ## 2026-12-16
 
+- Set the meme awards to 1, 2, 3, 4 and 10 points for scores from 6 through
+  10. Checked each amount, the lower scores, concurrent retries, reposts
+  and distinct submissions by one member.
 - Added [Astra meme ratings](docs/community-conversations.md#meme-ratings)
   and limited high-score awards for MLAI's public meme channel. Verified
   both Slack upload formats through the offline Responses client, duplicate
