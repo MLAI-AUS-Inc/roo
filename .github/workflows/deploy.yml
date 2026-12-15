@@ -686,6 +686,15 @@ jobs:
                 python -m roo.agenda_release install
             unset ROO_AGENDA_BOOTSTRAP
 
+            # Count recent routing fallbacks before replacing the old container.
+            # Only the fixed counters leave the host.
+            if [ -n "$previous_container_id" ] && [ -n "${ROO_AGENDA_GRANT:-}" ] && \
+              ! git -C "$DEPLOY_DIR" diff --quiet "$previous_release_sha" "$RELEASE_SHA" -- \
+                roo-standalone/roo/agenda_request.py roo-standalone/roo/committee_agenda.py; then
+              docker logs --since=1h --tail=10000 "$previous_container_id" 2>&1 \
+                | python3 roo/community/diagnostics.py || echo "Prior routing counts unavailable"
+            fi
+
             # Restart the app only after schema validation succeeds.
             service_change_started=1
             docker compose --env-file .env -f ../infra/docker-compose.yml up -d --no-build --remove-orphans

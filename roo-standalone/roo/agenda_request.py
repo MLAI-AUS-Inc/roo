@@ -10,8 +10,14 @@ from zoneinfo import ZoneInfo
 from .coworking_dates import DATE_REFERENCE, resolve_coworking_date
 from .request_context import parse_slack_timestamp
 
+# Keep Slack's original link markup until the Notion writer separates the
+# display label from the target. Slack may abbreviate the label to a domain.
+WEB_LINK = re.compile(r"<(https?://[^<>|\s]+)(?:\|([^<>\r\n]*))?>|(https?://[^\s<>]+)", re.I)
 _PREFIX = re.compile(
-    r"\s*(?:(?:hey|hi|hello)\s+)?<@(?P<bot>[UW][A-Z0-9]+)(?:\|[^>]+)?>[,:!]?\s*"
+    # Only standalone web links may precede the greeting. Never search arbitrary
+    # prose or quoted messages for a command.
+    rf"\s*(?P<links>(?:(?:{WEB_LINK.pattern})\s+)*)"
+    r"(?:(?:hey|hi|hello)[,!]?\s+)?<@(?P<bot>[UW][A-Z0-9]+)(?:\|[^<>\r\n]+)?>[,:!]?\s*"
     r"(?:(?:can|could|would|will)\s+(?:we|you)\s+)?(?:please\s+)?"
     r"(?:add|put|include|append)\s+",
     re.I,
@@ -76,9 +82,11 @@ def _meeting_day(destination: str, today: date) -> date | None:
 
 def parse_request(text: str, timestamp: str, timezone: str) -> AgendaRequest | str:
     """Only explicit, dated additions can write. Other attempts get a usage reply."""
+    if not isinstance(text, str) or len(text) > 4000:
+        return _QUESTION
     prefix = _PREFIX.match(text)
     stamp = parse_slack_timestamp(timestamp)
-    if not prefix or stamp is None or len(text) > 4000:
+    if not prefix or stamp is None:
         return _QUESTION
     try:
         today = datetime.fromtimestamp(int(stamp), ZoneInfo(timezone)).date()
@@ -109,7 +117,7 @@ def parse_request(text: str, timestamp: str, timezone: str) -> AgendaRequest | s
             before = ""
         if before and after and not re.match(r"<?https?://", after, re.I):
             return _QUESTION
-        item = " ".join(part for part in (before, after) if part)
+        item = " ".join(part for part in (before, after, prefix["links"].strip()) if part)
         if (not item or _PLACEHOLDER.fullmatch(item) or len(item) > 1800
                 or re.search(r"<[!@#]|\b(?:unless|only if|do not add|don['’]t add)\b", item, re.I)):
             return _QUESTION

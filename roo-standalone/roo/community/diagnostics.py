@@ -1,6 +1,8 @@
 """Low-cardinality conversation health. Never export raw application logs."""
 
 from collections import Counter
+import json
+import re
 
 
 _STAGES = {
@@ -8,6 +10,7 @@ _STAGES = {
     "model_failed", "sent", "quiet", "unknown", "skipped", "scope_denied",
     "ratelimited", "missing_scope", "not_in_channel", "channel_not_found",
     "thread_not_found", "timeout", "unavailable",
+    "agenda_command", "agenda_clarify", "agenda_denied", "agenda_notion",
 }
 
 
@@ -42,11 +45,28 @@ def counts(lines):
             totals["admission_failed"] += 1
         elif line.startswith("ROOM_VALIDATION_UNAVAILABLE"):
             totals["validation_failed"] += 1
+        elif line.startswith("COMMITTEE_AGENDA_UNAVAILABLE "):
+            totals["agenda_unavailable"] += 1
+        elif line.startswith("ROUTING_DECISION ") and '"committee_agenda"' in line:
+            try:
+                route = json.loads(line.removeprefix("ROUTING_DECISION "))
+            except (ValueError, RecursionError):
+                continue
+            if (not isinstance(route, dict) or route.get("requested_resource") != "committee_agenda"
+                    or route.get("layer") != "v2-unsupported" or route.get("destination_type") != "channel"):
+                continue
+            totals["agenda_draft"] += 1
+            # The chat router logs redacted URLs or Slack display labels.
+            # Export only counts, never text or identifiers.
+            text = route.get("text")
+            if route.get("in_thread") is True and isinstance(text, str) and re.match(
+                r"^\s*(?:<?\[url\]|[\w.-]+\.[a-z]{2,}/)", text, re.I
+            ):
+                totals["agenda_link_first_thread_draft"] += 1
     return dict(totals)
 
 
 if __name__ == "__main__":
-    import json
     import sys
 
     print("Room health totals", json.dumps(counts(sys.stdin), sort_keys=True))

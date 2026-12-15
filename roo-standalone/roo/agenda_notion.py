@@ -12,10 +12,9 @@ from uuid import UUID
 
 import httpx
 
-from .agenda_request import AgendaRequest
+from .agenda_request import WEB_LINK, AgendaRequest
 from .community.storage import locked, save
 
-_LINK = re.compile(r"<(https?://[^<>|\s]+)(?:\|([^<>]*))?>|(https?://[^\s<>]+)", re.I)
 _HEADINGS = {"heading_1", "heading_2", "heading_3"}
 _UNCERTAIN = (
     "I couldn't verify the agenda item in Notion. Please check the meeting note "
@@ -44,7 +43,7 @@ def _bullet(item: str, source: str) -> dict:
     """Preserve links without retrieving the referenced content or running Markdown."""
     spans = []
     start = 0
-    for match in _LINK.finditer(item):
+    for match in WEB_LINK.finditer(item):
         url = _unescape(match[1] or match[3])
         parsed = urlsplit(url)
         if not parsed.hostname or parsed.username is not None or any(c.isspace() for c in url):
