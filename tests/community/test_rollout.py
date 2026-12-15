@@ -1,5 +1,6 @@
 """Scope switches and read-only deployment checks using no database."""
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -190,6 +191,24 @@ def test_existing_points_flex_accepts_only_compatible_layouts(tmp_path):
         columns.remove("slack_user_id")
         with pytest.raises(RuntimeError, match="points_flex_shares"):
             rollout.existing_stores(values)
+
+
+def test_agenda_diagnostics_count_only_known_routes():
+    from roo.community.diagnostics import counts
+
+    def decision(**fields):
+        values = dict(requested_resource="committee_agenda", destination_type="channel",
+                      layer="v2-unsupported", in_thread=True, text="example.org/private/… Hey, add this")
+        return "ROUTING_DECISION " + json.dumps({**values, **fields})
+
+    assert counts([
+        decision(), decision(text="[url] add this"), decision(in_thread=False),
+        decision(destination_type="dm"), decision(layer="v2"), decision(requested_resource="general"),
+        'ROUTING_DECISION {"requested_resource": "committee_agenda",',
+        "ROOM_HEALTH agenda_command", "ROOM_HEALTH agenda_denied", "ROOM_HEALTH agenda_notion",
+        "ROOM_HEALTH agenda_clarify", "COMMITTEE_AGENDA_UNAVAILABLE error_type=Private",
+    ]) == dict(agenda_draft=3, agenda_link_first_thread_draft=2, agenda_command=1, agenda_denied=1,
+               agenda_notion=1, agenda_clarify=1, agenda_unavailable=1)
 
 
 def test_live_diagnostics_only_publish_known_counters(capsys):

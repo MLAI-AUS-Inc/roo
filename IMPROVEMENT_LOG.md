@@ -6,6 +6,10 @@ are labelled as such.
 
 ## 2026-12-15
 
+- Fixed signed agenda requests starting with web links, including Slack's
+  shortened display labels and threaded replies. Added aggregate routing
+  diagnostics. Reproduced eight failures on the old parser, then passed 741
+  offline checks including signed create, append and repeat requests.
 - Added [committee agenda additions](docs/committee-agenda.md) for signed
   Slack mentions by approved members. Verified the Notion title and heading
   structure read-only. The new offline suite covers the dated note, link

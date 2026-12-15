@@ -4,6 +4,7 @@ In the configured private committee channel, mention the actual Roo bot and incl
 and the topic or link in one message. For example,
 
 - `Hey @Roo, can we add this to the agenda for the committee meeting tonight? https://example.org/proposal`
+- `https://example.org/proposal Hey @Roo, can we add this to tonight's committee agenda?`
 - `@Roo put the venue quote on tomorrow's committee agenda`
 - `@Roo add to next Thursday's committee meeting agenda: discuss sponsorship options`
 - `@Roo add to the committee agenda for 2027-01-12: confirm the AGM date`
@@ -13,6 +14,8 @@ message timestamp in `TIMEZONE` (default `Australia/Melbourne`). “Next Thursda
 means the next occurrence strictly after the message date. For uncertain dates,
 use YYYY-MM-DD. If the request is missing a date or item, send another complete
 mention. Roo does not import discussion history, fetch links or read attachments.
+Links can come before the greeting or after the request, including on another
+line in the same message. Slack's shortened label keeps its original URL.
 
 Roo looks in one Notion data source for the ISO date in the `Name` title.
 The creation timestamp can precede the meeting by weeks. The expected title is
@@ -28,7 +31,8 @@ since a differently formatted date could be missed.
 - Each bullet links back to the Slack request. Roo reads the note back before
   replying in the originating thread with a link to the verified bullet. The
   reply contains no other meeting content. An identical Roo topic and links
-  already present on that date get the existing link.
+  already present on that date get the existing link. For a standalone
+  web link, the URL identifies the item even when its display label changes.
 
 ## Setup
 
@@ -100,6 +104,16 @@ No grant means disabled. The workflow rejects a bootstrap key without a
 grant and rejects combining an enabled rollout with the schema migration.
 
 ## Recovery and checks
+
+The diagnostics-only workflow reports aggregate counts for the last 30 minutes.
+`agenda_draft` counts channel requests handled by the chat fallback.
+`agenda_link_first_thread_draft` counts the subset of threaded drafts that
+start with a redacted URL or a domain and path. `agenda_command` counts
+requests that entered the signed handler. `agenda_denied`, `agenda_clarify`
+and `agenda_notion` distinguish rejected requests, requests needing details
+and calls to the Notion handler. Only a verified bullet confirms a successful
+addition. When the command parser or handler changes, deployment also counts
+the previous container's last hour of logs before restarting.
 
 Use a single host with a shared persistent directory for all Roo writers. A
 per-date lock serializes additions. Before a write, Roo saves a digest of the

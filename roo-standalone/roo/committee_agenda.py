@@ -7,6 +7,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from . import agenda_notion, slack_client
 from .agenda_request import addressed_bot, parse_request
+from .community import diagnostics
 from .community.citations import valid_permalink
 from .config import Settings
 from .request_context import parse_slack_timestamp
@@ -54,19 +55,28 @@ def _channel_ok(team: str, channel: str, bot: str) -> bool:
 
 
 def _reply(settings: Settings, event: dict) -> str | None:
+    diagnostics.record("agenda_command")
     identity = slack_client.get_slack_app_identity()
     team, channel, stamp = settings.COMMITTEE_AGENDA_SLACK_TEAM_ID, event["channel"], event["ts"]
     if (identity["team_id"] != team or identity["user_id"] != addressed_bot(event["text"])
             or identity["user_id"] == event["user"] or not _channel_ok(team, channel, identity["user_id"])):
+        diagnostics.record("agenda_denied")
         return None
     if event["user"] not in settings.committee_agenda_users:
+        diagnostics.record("agenda_denied")
         return "I can only add agenda items for approved committee members. I haven't saved anything."
     request = parse_request(event["text"], stamp, settings.TIMEZONE)
     if isinstance(request, str):
+        diagnostics.record("agenda_clarify")
         return request
     source = (slack_client.get_message_permalink(channel, stamp) or "").split("?", 1)[0]
     if not valid_permalink(source, channel, stamp):
+        diagnostics.record("agenda_denied")
         return "I couldn't verify the Slack request link. I haven't saved an agenda item."
+    # Recover the thread from the signed event. Discard other URL parameters.
+    if event.get("thread_ts") and event["thread_ts"] != stamp:
+        source += f"?thread_ts={event['thread_ts']}&cid={channel}"
+    diagnostics.record("agenda_notion")
     return agenda_notion.add_item(settings, request, source)
 
 
