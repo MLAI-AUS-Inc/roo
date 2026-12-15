@@ -192,7 +192,7 @@ def setup(tmp_path, monkeypatch):
     monkeypatch.setattr(agenda_notion.httpx, "Client",
                         lambda **kw: original(transport=httpx.MockTransport(notes), **kw))
     monkeypatch.setattr(slack_client, "get_slack_app_identity", lambda: {"user_id": "UBOT", "team_id": "T1"})
-    channel = dict(id="CCOMMITTEE", is_member=True, is_shared=False, is_archived=False)
+    channel = dict(id="CCOMMITTEE", is_member=True, is_private=True, is_shared=False, is_archived=False)
     slack = Mock()
     slack.conversations_info.return_value = {"ok": True, "channel": channel}
     monkeypatch.setattr(slack_client, "get_slack_client", lambda: slack)
@@ -277,7 +277,7 @@ def test_ambiguous_notes_never_write(setup, case):
     assert not notes.writes and "https://" not in post.call_args.kwargs["text"]
 
 
-@pytest.mark.parametrize("case", ["wrong_bot", "user", "ambiguous", "shared", "membership", "permalink", "token"])
+@pytest.mark.parametrize("case", ["wrong_bot", "user", "ambiguous", "shared", "public", "membership", "permalink", "token"])
 def test_no_notion_access_when_gate_fails(setup, case, monkeypatch, tmp_path):
     settings, notes, channel, post = setup
     data = envelope()
@@ -289,6 +289,8 @@ def test_no_notion_access_when_gate_fails(setup, case, monkeypatch, tmp_path):
         data["event"]["text"] = "<@UBOT> add this to tonight's committee agenda"
     elif case == "shared":
         channel["is_shared"] = True
+    elif case == "public":
+        channel["is_private"] = False
     elif case == "membership":
         channel["is_member"] = False
     elif case == "permalink":

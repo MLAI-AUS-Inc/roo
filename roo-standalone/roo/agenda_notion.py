@@ -242,6 +242,15 @@ def _save_locked(client: httpx.Client, data_source: str, request: AgendaRequest,
     return _UNCERTAIN
 
 
+def notion_client(token: str) -> httpx.Client:
+    if not re.fullmatch(r"(?:ntn_|secret_)[A-Za-z0-9_.-]{20,512}", token):
+        raise ValueError("Missing dedicated connection")
+    return httpx.Client(
+        base_url="https://api.notion.com/v1/", timeout=6, trust_env=False,
+        headers={"Authorization": f"Bearer {token}", "Notion-Version": "2026-03-11"},
+    )
+
+
 def add_item(settings, request: AgendaRequest, source: str) -> str:
     """Run off the event loop. Serialize writers sharing Roo's persistent volume."""
     root = Path(settings.COMMITTEE_AGENDA_DIR)
@@ -253,12 +262,7 @@ def add_item(settings, request: AgendaRequest, source: str) -> str:
         return "Please send the topic with a valid web link. I haven't saved anything."
     try:
         token = (root / "notion-token").read_text().strip()
-        if not re.fullmatch(r"(?:ntn_|secret_)[A-Za-z0-9_-]{20,512}", token):
-            raise ValueError("Missing dedicated connection")
-        with locked(pending), httpx.Client(
-            base_url="https://api.notion.com/v1/", timeout=6, trust_env=False,
-            headers={"Authorization": f"Bearer {token}", "Notion-Version": "2026-03-11"},
-        ) as client:
+        with locked(pending), notion_client(token) as client:
             return _save_locked(client, data_source, request, bullet, pending)
     except AgendaConflict:
         if pending.exists():

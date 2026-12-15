@@ -36,21 +36,28 @@ def candidate(settings: Settings, payload: dict) -> bool:
     )
 
 
-def _channel_ok(team: str, channel: str) -> bool:
-    result = slack_client.get_slack_client().conversations_info(channel=channel)
+def _channel_ok(team: str, channel: str, bot: str) -> bool:
+    client = slack_client.get_slack_client()
+    result = client.conversations_info(channel=channel)
     info = result.get("channel") or {}
-    return bool(result.get("ok") and info.get("id") == channel
-                and info.get("context_team_id", team) == team
-                and info.get("is_member") is True and info.get("is_archived") is False
-                and info.get("is_shared") is False and not info.get("is_ext_shared")
-                and not info.get("is_mpim") and not info.get("is_im"))
+    if not (result.get("ok") and info.get("id") == channel
+            and info.get("context_team_id", team) == team
+            and info.get("is_private") is True and info.get("is_archived") is False
+            and info.get("is_shared") is False and not info.get("is_ext_shared")
+            and not info.get("is_mpim") and not info.get("is_im")):
+        return False
+    if "is_member" in info:
+        return info["is_member"] is True
+    # Some private conversation objects omit is_member. Require positive proof.
+    roster = client.conversations_members(channel=channel, limit=200)
+    return bool(roster.get("ok") and bot in (roster.get("members") or []))
 
 
 def _reply(settings: Settings, event: dict) -> str | None:
     identity = slack_client.get_slack_app_identity()
     team, channel, stamp = settings.COMMITTEE_AGENDA_SLACK_TEAM_ID, event["channel"], event["ts"]
     if (identity["team_id"] != team or identity["user_id"] != addressed_bot(event["text"])
-            or identity["user_id"] == event["user"] or not _channel_ok(team, channel)):
+            or identity["user_id"] == event["user"] or not _channel_ok(team, channel, identity["user_id"])):
         return None
     if event["user"] not in settings.committee_agenda_users:
         return "I can only add agenda items for approved committee members. I haven't saved anything."

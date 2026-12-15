@@ -1,6 +1,6 @@
 # Adding committee agenda items from Slack
 
-In the configured committee channel, mention the actual Roo bot and include the date
+In the configured private committee channel, mention the actual Roo bot and include the date
 and the topic or link in one message. For example,
 
 - `Hey @Roo, can we add this to the agenda for the committee meeting tonight? https://example.org/proposal`
@@ -35,7 +35,7 @@ since a differently formatted date could be missed.
 This is a separate, disabled-by-default Public Roo command. DMs, implicit
 responses, bot messages, Chat relays, model tool calls, Admin Roo and the internal
 mention endpoint have no write path. The signed Slack event handler checks the
-workspace, channel, actual app identity, current bot membership, sharing status,
+workspace, private channel, actual app identity, current bot membership, sharing status,
 member allowlist and Slack permalink. Use a channel whose full audience may
 receive links to committee notes. Use a Notion destination whose audience may
 see the supplied item and its Slack source. Review the member list when roles
@@ -79,6 +79,26 @@ The API client pins `2026-03-11` and uses the
 [append block children](https://developers.notion.com/reference/patch-block-children)
 endpoints. It never replaces the page or modifies existing blocks.
 
+## Production release
+
+The [deployment workflow](../.github/workflows/deploy.yml) manages these flags.
+For the first release, set two GitHub Actions secrets through a secure input.
+
+- Keep `ROO_AGENDA_GRANT` in the form
+  `TEAM_ID:PRIVATE_CHANNEL_ID:USER_ID,USER_ID:DATA_SOURCE_UUID`.
+  It fixes the roster for future releases. Review changes to that list before
+  redeploying. Removing this secret and redeploying disables new requests.
+- Set `ROO_AGENDA_BOOTSTRAP` to the dedicated Notion key for the first
+  deployment only. Delete this secret after the release passes. The workflow
+  sends the key on standard input to Public Roo, which validates access before
+  installing it in private storage. Read-only checks run again in the started
+  container. Future releases use the existing file. The installer refuses to
+  replace a different key. Rotate through the server's private file while the
+  feature is disabled and verify the new key before revoking the old one.
+
+No grant means disabled. The workflow rejects a bootstrap key without a
+grant and rejects combining an enabled rollout with the schema migration.
+
 ## Recovery and checks
 
 Use a single host with a shared persistent directory for all Roo writers. A
@@ -94,6 +114,6 @@ writes are disabled. Keep the directory across restarts.
 Run the offline tests with the repository's test environment from `roo-standalone`.
 
 ```sh
-python -m pytest ../tests/roo/test_committee_agenda.py -q
+python -m pytest ../tests/roo/test_committee_agenda.py ../tests/roo/test_agenda_release.py -q
 python -m pytest ../tests/roo/test_conversation_replies.py -q
 ```

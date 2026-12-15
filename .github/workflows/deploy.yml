@@ -48,7 +48,7 @@ jobs:
           python -m pytest ../tests/roo/test_community_chat_trial.py -q
           python -m pytest ../tests/roo/test_community_thread_history.py -q
           python -m pytest ../tests/roo/test_conversation_replies.py -q
-          python -m pytest ../tests/roo/test_committee_agenda.py -q
+          python -m pytest ../tests/roo/test_committee_agenda.py ../tests/roo/test_agenda_release.py -q
           python -m pytest ../tests/roo/test_prompt_trust_boundaries.py -q
           python -m pytest ../tests/roo/test_capability_honesty.py::test_agenda_reply_screen_accepts_curly_apostrophe_disclosure ../tests/roo/test_capability_honesty.py::test_agenda_reply_screen_rejects_observed_unsupported_redirects ../tests/roo/test_capability_honesty.py::test_unverified_agenda_success_is_not_delivered -q
 
@@ -295,6 +295,8 @@ jobs:
           COWORKING_REPORT_SLACK_TEAM_ID: ${{ vars.COWORKING_REPORT_SLACK_TEAM_ID }}
           COWORKING_REPORT_SLACK_CHANNEL_ID: ${{ vars.COWORKING_REPORT_SLACK_CHANNEL_ID }}
           ROO_HERMES_ROLLOUT: ${{ vars.ROO_HERMES_ROLLOUT || 'off' }}
+          ROO_AGENDA_GRANT: ${{ secrets.ROO_AGENDA_GRANT || '' }}
+          ROO_AGENDA_BOOTSTRAP: ${{ secrets.ROO_AGENDA_BOOTSTRAP || '' }}
           PROACTIVE_TASK_API_KEY: ${{ secrets.PROACTIVE_TASK_API_KEY || '' }}
           ROO_ROOM_ROLLOUT: ${{ vars.ROO_ROOM_ROLLOUT || 'off' }}
           COWORKING_INTENTS_V3_MIGRATION_APPROVED: ${{ vars.COWORKING_INTENTS_V3_MIGRATION_APPROVED || 'false' }}
@@ -302,7 +304,7 @@ jobs:
           host: ${{ secrets.DO_HOST }}
           username: ${{ secrets.DO_USERNAME }}
           key: ${{ secrets.DO_SSH_KEY }}
-          envs: SIM_PATIENT_API_KEY,SIM_PATIENT_SAFETY_SALT,POINTS_SUPER_ADMIN_SLACK_ID,POINTS_SUPER_ADMIN_SLACK_TEAM_ID,ROO_API_KEY,ROO_PUBLIC_HOST,ROO_PRIVATE_BASE_URL,ROO_PRIVATE_COMMAND_API_KEY,MEETING_ROOM_BOOKING_ENABLED,LINEAR_CHANNEL_ISSUE_WRITES_ENABLED,LINEAR_MEETING_ASTRA_PROJECTS,FOUNDER_ACCOUNT_LINK_ENABLED,COWORKING_REPORT_SLACK_TEAM_ID,COWORKING_REPORT_SLACK_CHANNEL_ID,COWORKING_INTENTS_V3_MIGRATION_APPROVED,ROO_MANUAL_TIME_SLACK_WORKSPACE_ID,ROO_MANUAL_TIME_SLACK_REVIEW_CHANNEL_ID,BADGE_SLACK_ACTIONS_ENABLED,ROO_POINTS_CLAIMS_ENABLED,BADGE_NOMINATIONS_ENABLED,BADGE_ACTION_SIGNING_SECRET,EVENT_PHOTO_SLACK_TEAM_ID,EVENT_PHOTO_SLACK_CHANNEL_ID,EVENT_PHOTO_NATIVE_ROUTE_ENABLED,RELEASE_SHA,ROO_ROOM_ROLLOUT,ROO_HERMES_ROLLOUT,PROACTIVE_TASK_API_KEY
+          envs: SIM_PATIENT_API_KEY,SIM_PATIENT_SAFETY_SALT,POINTS_SUPER_ADMIN_SLACK_ID,POINTS_SUPER_ADMIN_SLACK_TEAM_ID,ROO_API_KEY,ROO_PUBLIC_HOST,ROO_PRIVATE_BASE_URL,ROO_PRIVATE_COMMAND_API_KEY,MEETING_ROOM_BOOKING_ENABLED,LINEAR_CHANNEL_ISSUE_WRITES_ENABLED,LINEAR_MEETING_ASTRA_PROJECTS,FOUNDER_ACCOUNT_LINK_ENABLED,COWORKING_REPORT_SLACK_TEAM_ID,COWORKING_REPORT_SLACK_CHANNEL_ID,COWORKING_INTENTS_V3_MIGRATION_APPROVED,ROO_MANUAL_TIME_SLACK_WORKSPACE_ID,ROO_MANUAL_TIME_SLACK_REVIEW_CHANNEL_ID,BADGE_SLACK_ACTIONS_ENABLED,ROO_POINTS_CLAIMS_ENABLED,BADGE_NOMINATIONS_ENABLED,BADGE_ACTION_SIGNING_SECRET,EVENT_PHOTO_SLACK_TEAM_ID,EVENT_PHOTO_SLACK_CHANNEL_ID,EVENT_PHOTO_NATIVE_ROUTE_ENABLED,RELEASE_SHA,ROO_ROOM_ROLLOUT,ROO_HERMES_ROLLOUT,PROACTIVE_TASK_API_KEY,ROO_AGENDA_GRANT,ROO_AGENDA_BOOTSTRAP
           script: |
             # Stop if any command fails
             set -eu
@@ -638,6 +640,17 @@ jobs:
             $room_env
             ROOM_FLAGS
             upsert_env "PROACTIVE_TASK_API_KEY" "$PROACTIVE_TASK_API_KEY"
+            if [ -n "${ROO_AGENDA_GRANT:-}" ]; then
+              test "$COWORKING_INTENTS_V3_MIGRATION_APPROVED" = false
+            else
+              test -z "${ROO_AGENDA_BOOTSTRAP:-}"
+            fi
+            agenda_env="$(printf '%s\n' "${ROO_AGENDA_GRANT:-}" | python3 roo/agenda_release.py env)"
+            while IFS='=' read -r key value; do
+              upsert_env "$key" "$value"
+            done <<AGENDA_FLAGS
+            $agenda_env
+            AGENDA_FLAGS
 
             # Build first, then run or validate the explicitly approved schema
             # migration before any new application process can report ready.
@@ -661,6 +674,17 @@ jobs:
 
             docker compose --env-file .env -f ../infra/docker-compose.yml run -T --rm --no-deps roo \
               python -m roo.community.rollout verify "$ROO_ROOM_ROLLOUT" "$ROO_HERMES_ROLLOUT" </dev/null
+
+            # Stream the optional first-install key straight to the public volume.
+            # Keep it out of command arguments, Compose settings and the checkout.
+            agenda_check=verify
+            if [ -n "${ROO_AGENDA_BOOTSTRAP:-}" ]; then
+              agenda_check=verify-live
+            fi
+            printf '%s\n%s' "${ROO_AGENDA_GRANT:-}" "${ROO_AGENDA_BOOTSTRAP:-}" | \
+              docker compose --env-file .env -f ../infra/docker-compose.yml run -T --rm --no-deps roo \
+                python -m roo.agenda_release install
+            unset ROO_AGENDA_BOOTSTRAP
 
             # Restart the app only after schema validation succeeds.
             service_change_started=1
@@ -687,6 +711,10 @@ jobs:
 
             docker compose --env-file .env -f ../infra/docker-compose.yml exec -T \
               roo python -m roo.community.rollout verify "$ROO_ROOM_ROLLOUT" "$ROO_HERMES_ROLLOUT"
+
+            printf '%s\n' "${ROO_AGENDA_GRANT:-}" | \
+              docker compose --env-file .env -f ../infra/docker-compose.yml exec -T \
+                roo python -m roo.agenda_release "$agenda_check"
 
             docker compose --env-file .env -f ../infra/docker-compose.yml exec -T \
               -e EXPECTED_LINEAR_MEETING_ASTRA_PROJECTS="$LINEAR_MEETING_ASTRA_PROJECTS" \
