@@ -41,7 +41,8 @@ the module or skill in scope.
 - `roo-standalone/skills`: runtime skill packages
 - `roo-standalone/bridge`: bridge service
 - `tests/bridge`: bridge tests
-- `tests/evals`: routing and addressing evals
+- `tests/evals`: routing and addressing evals, and the fake-community sandbox
+  for unprompted replies (`docs/roo-reads-the-room.md`)
 - `infra`: Compose files and NGINX configuration
 - `roo-standalone/slack-app-manifests`: requested Slack scopes and events
 - `docs`: service operations and incident notes

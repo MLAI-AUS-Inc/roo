@@ -1,0 +1,52 @@
+# A made-up community for the Roo sandbox. Every person, place, event, date,
+# address and fact here is invented. Nothing is copied from MLAI's real
+# members, channels or messages, and no real token or id appears.
+name: Fixture community
+timezone: Australia/Melbourne
+roo:
+  id: UROO
+  name: Roo
+
+members:
+  - {id: U_AROHA, key: aroha, name: Aroha, role: "organiser, runs events", admin: true}
+  - {id: U_PRIYA, key: priya, name: Priya, role: "founder of a made-up startup"}
+  - {id: U_TOM, key: tom, name: Tom, role: "student, new to the community"}
+  - {id: U_DEZ, key: dez, name: Dez, role: "engineer, the channel's joker"}
+  - {id: U_MEI, key: mei, name: Mei, role: "joined this week"}
+  - {id: U_CALLUM, key: callum, name: Callum, role: "engineer"}
+  - {id: U_SOFIA, key: sofia, name: Sofia, role: "designer and founder"}
+  - {id: U_HAMID, key: hamid, name: Hamid, role: "mentor"}
+
+bots:
+  - {id: B_CALENDAR, key: calendar, name: Fixture Calendar}
+
+channels:
+  - {id: C_GENERAL, key: general, name: general, purpose: "Day-to-day community chat", public: true, ambient: true}
+  - {id: C_HELP, key: help, name: help, purpose: "Ask for help with the community, the hub and your account", public: true, ambient: true}
+  - {id: C_EVENTS, key: events, name: events, purpose: "Upcoming events and who is going", public: true, ambient: true}
+  - {id: C_RANDOM, key: random, name: random, purpose: "Off-topic chat and jokes", public: true, ambient: true}
+  # Public, but nobody has switched unprompted replies on here.
+  - {id: C_COMMITTEE, key: committee, name: committee, purpose: "Committee business", public: true, ambient: false}
+  # Switched on by mistake: a private channel must still be refused.
+  - {id: G_FOUNDERS, key: founders-private, name: founders-private, purpose: "Private founder chat", public: false, ambient: true}
+
+# What Roo is allowed to know when it speaks unprompted.
+knowledge:
+  - id: event-social
+    text: "The December social is on Thursday 17 December at 6 pm, at the Fixture Hub, level 3, 12 Example Lane. It is free. RSVP on the events page."
+  - id: event-hack
+    text: "The Summer Hack runs on Saturday 16 and Sunday 17 January. Teams of up to four. Registration closes on Friday 8 January."
+  - id: points-earn
+    text: "Members earn Roo Points by volunteering at events (20 points a shift) and by giving a talk (50 points)."
+  - id: points-spend
+    text: "Roo Points can be spent on event tickets and room bookings. One hour in a meeting room costs 10 points."
+  - id: rooms
+    text: "Meeting rooms at the Fixture Hub are booked by tagging Roo and saying 'book a room'. Rooms are open 8 am to 8 pm on weekdays."
+  - id: help
+    text: "For account or sign-in trouble, post in #help or email help@example.invalid. A volunteer answers within one business day."
+  - id: cowork
+    text: "Co-working day is every Wednesday, 9 am to 5 pm, at the Fixture Hub. No booking is needed."
+  - id: wifi
+    text: "Guest wifi at the Fixture Hub is the network 'FixtureGuest'. The password is written on the whiteboard at the front desk."
+  - id: mentor
+    text: "Mentor office hours are on the first Tuesday of each month, 4 pm to 6 pm, booked through the mentors page."
