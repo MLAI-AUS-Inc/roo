@@ -34,7 +34,10 @@ _DESTINATION = re.compile(
     rf")(?: (?:for |on )?DATE)?",
 )
 _TARGET = re.compile(r"(?:^|\s)(?:to|on|onto|in)\s+", re.I)
-_PLACEHOLDER = re.compile(r"(?:this|it|that)(?: (?:item|link|topic|thread))?", re.I)
+_PLACEHOLDER = re.compile(
+    r"(?:this|it|that|these|those)(?: (?:items?|links?|topic|thread|artifacts?|files?|"
+    r"images?|photos?|screenshots?|attachments?|documents?))?", re.I,
+)
 _QUESTION = (
     "Which meeting date and topic or link should I use? Please send them together, "
     "like `@Roo add to tonight’s committee agenda: review the venue quote`. "
@@ -80,7 +83,7 @@ def _meeting_day(destination: str, today: date) -> date | None:
     return None
 
 
-def parse_request(text: str, timestamp: str, timezone: str) -> AgendaRequest | str:
+def parse_request(text: str, timestamp: str, timezone: str, *, has_files: bool = False) -> AgendaRequest | str:
     """Only explicit, dated additions can write. Other attempts get a usage reply."""
     if not isinstance(text, str) or len(text) > 4000:
         return _QUESTION
@@ -118,7 +121,9 @@ def parse_request(text: str, timestamp: str, timezone: str) -> AgendaRequest | s
         if before and after and not re.match(r"<?https?://", after, re.I):
             return _QUESTION
         item = " ".join(part for part in (before, after, prefix["links"].strip()) if part)
-        if (not item or _PLACEHOLDER.fullmatch(item) or len(item) > 1800
+        if _PLACEHOLDER.fullmatch(item):
+            item = ""
+        if ((not item and not has_files) or len(item) > 1800
                 or re.search(r"<[!@#]|\b(?:unless|only if|do not add|don['’]t add)\b", item, re.I)):
             return _QUESTION
         return AgendaRequest(day, item)

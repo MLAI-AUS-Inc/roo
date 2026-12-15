@@ -6,6 +6,10 @@ are labelled as such.
 
 ## 2026-12-15
 
+- Added requester names, one-sentence topics and linked references to
+  [committee agenda items](docs/committee-agenda.md). Verified 136 offline
+  agenda and release cases, including signed uploads, bounded summaries,
+  legacy entries, repeated requests and exact Notion read-back.
 - Fixed signed agenda requests starting with web links, including Slack's
   shortened display labels and threaded replies. Added aggregate routing
   diagnostics. Reproduced eight failures on the old parser, then passed 741

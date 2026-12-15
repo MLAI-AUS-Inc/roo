@@ -1,11 +1,12 @@
 # Adding committee agenda items from Slack
 
 In the configured private committee channel, mention the actual Roo bot and include the date
-and the topic or link in one message. For example,
+and a topic, link or upload in one message. For example,
 
 - `Hey @Roo, can we add this to the agenda for the committee meeting tonight? https://example.org/proposal`
 - `https://example.org/proposal Hey @Roo, can we add this to tonight's committee agenda?`
 - `@Roo put the venue quote on tomorrow's committee agenda`
+- `@Roo add this screenshot to tonight's agenda` with the image attached
 - `@Roo add to next Thursday's committee meeting agenda: discuss sponsorship options`
 - `@Roo add to the committee agenda for 2027-01-12: confirm the AGM date`
 
@@ -13,9 +14,34 @@ An approved member's explicit request authorizes one addition. Roo uses the Slac
 message timestamp in `TIMEZONE` (default `Australia/Melbourne`). “Next Thursday”
 means the next occurrence strictly after the message date. For uncertain dates,
 use YYYY-MM-DD. If the request is missing a date or item, send another complete
-mention. Roo does not import discussion history, fetch links or read attachments.
+mention. Roo only uses the current message.
 Links can come before the greeting or after the request, including on another
 line in the same message. Slack's shortened label keeps its original URL.
+
+## What goes in the note
+
+Each bullet starts with the requester's Slack display name in square brackets,
+followed by one sentence, any supplied references and a link to the request.
+For example, a message with a proposal and an uploaded floor plan might produce
+
+- \[Taylor\] Discuss whether to book the venue. [Proposal](https://example.org/proposal) · Floor plan · Slack request
+
+Include a few words about the decision or topic for the most useful summary.
+Roo can use a matching Slack preview title, link label or filename. With an
+unlabelled link it describes what was shared, such as a Claude artifact.
+It never opens the destination or downloads the files. File links use the
+original workspace permissions. When a file has no verified Slack permalink,
+open the Slack request to see the attachments. If the display name is
+unavailable, the label is \[Slack member\].
+
+Short topics are formatted locally. For longer or multi-sentence topics,
+Roo sends just the topic text to its configured text model without tools.
+Names from profiles, reference URLs, previews and file metadata stay out of
+that prompt. A timeout or invalid sentence falls back to a short local
+version. The model cannot choose the person credited, meeting, links,
+permissions, action or Slack response.
+
+## Where Roo saves the item
 
 Roo looks in one Notion data source for the ISO date in the `Name` title.
 The creation timestamp can precede the meeting by weeks. The expected title is
@@ -31,7 +57,8 @@ since a differently formatted date could be missed.
 - Each bullet links back to the Slack request. Roo reads the note back before
   replying in the originating thread with a link to the verified bullet. The
   reply contains no other meeting content. An identical Roo topic and links
-  already present on that date get the existing link. For a standalone
+  already present on that date get the existing link and keep the original
+  credit, even if another member asks. For a standalone
   web link, the URL identifies the item even when its display label changes.
 
 ## Setup
@@ -124,6 +151,11 @@ If not, Roo pauses additions for that date. An operator should inspect the
 correct note and Slack request, confirm the original write has finished and
 resolve any partial content before clearing that specific reservation while
 writes are disabled. Keep the directory across restarts.
+
+Roo keeps a private `.topic` file for each new item alongside the reservation.
+It maps a digest of the topic and references to a digest of the rendered
+bullet. It contains no raw topic, names or links. Roo checks the live Agenda
+section for that exact bullet before recognising a repeat.
 
 Run the offline tests with the repository's test environment from `roo-standalone`.
 

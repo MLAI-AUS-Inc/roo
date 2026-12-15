@@ -3,14 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from uuid import NAMESPACE_URL, uuid5
 
-from . import agenda_notion, slack_client
-from .agenda_request import addressed_bot, parse_request
+from . import agenda_format, agenda_notion, slack_client
+from .agenda_request import AgendaRequest, addressed_bot, parse_request
 from .community import diagnostics
 from .community.citations import valid_permalink
 from .config import Settings
 from .request_context import parse_slack_timestamp
+
+
+def _files(event: dict) -> list[dict]:
+    return [file for file in event.get("files") or [] if isinstance(file, dict)
+            and re.fullmatch(r"F[A-Z0-9]+", str(file.get("id") or ""))]
 
 
 def candidate(settings: Settings, payload: dict) -> bool:
@@ -27,8 +33,9 @@ def candidate(settings: Settings, payload: dict) -> bool:
         and event.get("channel") == settings.COMMITTEE_AGENDA_SLACK_CHANNEL_ID
         and event.get("channel_type") in (None, "channel", "group")
         and not payload.get("is_ext_shared_channel")
+        and (not event.get("subtype") or (event["subtype"] == "file_share" and _files(event)))
         and not any(event.get(key) for key in (
-            "bot_id", "app_id", "subtype", "edited", "is_ext_shared_channel",
+            "bot_id", "app_id", "edited", "is_ext_shared_channel",
             "implicit_addressing", "_verified_bridge_context",
         ))
         and event.get("user") and parse_slack_timestamp(event.get("ts")) is not None
@@ -54,7 +61,30 @@ def _channel_ok(team: str, channel: str, bot: str) -> bool:
     return bool(roster.get("ok") and bot in (roster.get("members") or []))
 
 
-def _reply(settings: Settings, event: dict) -> str | None:
+def _file_links(files: list[dict], source: str) -> tuple[tuple[str, str], ...]:
+    """Use only workspace permalinks for these uploads. The request also links to all files."""
+    workspace = source.split("/archives/")[0]
+    links = []
+    for file in files:
+        file_id = file["id"]
+        if not file.get("permalink"):
+            try:
+                resolved = slack_client.get_file_info(file_id)
+            except Exception:
+                continue
+            if not isinstance(resolved, dict) or resolved.get("id") != file_id:
+                continue
+            file = resolved
+        url = re.split(r"[?#]", file.get("permalink") or "", 1)[0]
+        if not re.fullmatch(re.escape(workspace) + r"/files/(?:[UW][A-Z0-9]+/)?"
+                            + re.escape(file_id) + r"(?:/[^/\\\s<>]+)?", url):
+            continue
+        fallback = "Image" if (file.get("mimetype") or "").startswith("image/") else "File"
+        links.append((file.get("title") or file.get("name") or fallback, url))
+    return tuple(links)
+
+
+def _prepare(settings: Settings, event: dict) -> tuple[AgendaRequest, str, agenda_format.Entry] | str | None:
     diagnostics.record("agenda_command")
     identity = slack_client.get_slack_app_identity()
     team, channel, stamp = settings.COMMITTEE_AGENDA_SLACK_TEAM_ID, event["channel"], event["ts"]
@@ -65,7 +95,8 @@ def _reply(settings: Settings, event: dict) -> str | None:
     if event["user"] not in settings.committee_agenda_users:
         diagnostics.record("agenda_denied")
         return "I can only add agenda items for approved committee members. I haven't saved anything."
-    request = parse_request(event["text"], stamp, settings.TIMEZONE)
+    files = _files(event)
+    request = parse_request(event["text"], stamp, settings.TIMEZONE, has_files=bool(files))
     if isinstance(request, str):
         diagnostics.record("agenda_clarify")
         return request
@@ -76,8 +107,16 @@ def _reply(settings: Settings, event: dict) -> str | None:
     # Recover the thread from the signed event. Discard other URL parameters.
     if event.get("thread_ts") and event["thread_ts"] != stamp:
         source += f"?thread_ts={event['thread_ts']}&cid={channel}"
-    diagnostics.record("agenda_notion")
-    return agenda_notion.add_item(settings, request, source)
+    try:
+        entry = agenda_format.prepare(
+            request.item, slack_client.get_display_name(event["user"]),
+            files=_file_links(files, source),
+            file_ids=tuple(file["id"] for file in files),
+            previews=[p for p in event.get("attachments") or [] if isinstance(p, dict)],
+        )
+    except ValueError:
+        return "Please send the topic with valid web links. I haven't saved anything."
+    return request, source, entry
 
 
 async def handle(settings: Settings, payload: dict) -> None:
@@ -85,7 +124,14 @@ async def handle(settings: Settings, payload: dict) -> None:
     if not candidate(settings, payload):
         return
     event = payload["event"]
-    reply = await asyncio.to_thread(_reply, settings, event)
+    prepared = await asyncio.to_thread(_prepare, settings, event)
+    if isinstance(prepared, tuple):
+        request, source, entry = prepared
+        entry = await agenda_format.summarise(entry)
+        diagnostics.record("agenda_notion")
+        reply = await asyncio.to_thread(agenda_notion.add_item, settings, request, source, entry)
+    else:
+        reply = prepared
     if not reply:
         return
     key = f"committee-agenda:{payload['team_id']}:{event['channel']}:{event['ts']}"
