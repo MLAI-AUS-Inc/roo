@@ -159,19 +159,33 @@ def _fingerprint(block: dict) -> str:
     return hashlib.sha256(json.dumps(_signature(block)).encode()).hexdigest()
 
 
+def _same_link_item(block: dict, expected: list[tuple[str, str | None]]) -> bool:
+    """Match a standalone link by its target even if Slack changed its display label."""
+    if len(expected) != 3 or not expected[0][1] or expected[1] != (" · ", None):
+        return False
+    spans = block.get("bulleted_list_item", {}).get("rich_text", [])
+    if len(spans) == 3:
+        # A manual entry may have a Notion Slack mention as its source.
+        if spans[1].get("plain_text") != " · " or spans[2].get("plain_text") != "Slack request":
+            return False
+    elif len(spans) != 1:
+        return False
+    link = spans[0].get("text", {}).get("link") or {}
+    return link.get("url") == expected[0][1]
+
+
 def _receipt(page: str, blocks: list[dict], bullet: dict, title: str, *, added: bool) -> str | None:
     """Only a matching bullet and Slack source in the right section prove success."""
     expected = _signature(bullet)
     section = _section(blocks)
     for block in blocks:
         actual = _signature(block)
-        if not actual:
-            continue
         # A member resending the same topic gets the existing item. The
         # read-back of a new write must also match this exact Slack source.
-        same_topic = (not added and actual[:-1] == expected[:-1]
+        same_topic = (not added and actual and actual[:-1] == expected[:-1]
                       and actual[-1][0] == "Slack request" and actual[-1][1])
-        if (actual == expected or same_topic) and block in section:
+        same_link = not added and _same_link_item(block, expected)
+        if (actual == expected or same_topic or same_link) and block in section:
             url = f"https://www.notion.so/{UUID(page).hex}#{UUID(block['id']).hex}"
             message = "Added to" if added else "Already on"
             return f"{message} the committee agenda in <{url}|{title}>."

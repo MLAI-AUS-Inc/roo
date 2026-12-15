@@ -23,6 +23,7 @@ DAY = date(2026, 12, 15)
 STAMP = f"{int(datetime.fromisoformat('2026-12-14T14:15:00+00:00').timestamp())}.123456"
 ZONE = "Australia/Melbourne"
 SOURCE = f"https://example.slack.com/archives/CCOMMITTEE/p{STAMP.replace('.', '')}"
+THREAD_SOURCE = SOURCE + "?thread_ts=100.123456&cid=CCOMMITTEE"
 LINK = "https://claude.ai/artifact/demo?a=1&b=2"
 REQUEST = ("Hey <@UBOT>, can we add this to agenda for committe meeting tonight\n"
            "<https://claude.ai/artifact/demo?a=1&amp;b=2|Claude Artifact>")
@@ -252,7 +253,7 @@ def test_signed_screenshot_request_creates_and_verifies_once(setup, capsys):
     assert notes.blocks[0]["heading_1"]["rich_text"][0]["plain_text"] == "Agenda"
     spans = notes.blocks[1]["bulleted_list_item"]["rich_text"]
     assert spans[0]["text"] == {"content": "Claude Artifact", "link": {"url": LINK}}
-    assert spans[-1]["text"]["link"]["url"] == SOURCE
+    assert spans[-1]["text"]["link"]["url"] == THREAD_SOURCE
     post.assert_called_once()
     reply = post.call_args.kwargs
     assert reply["channel"] == "CCOMMITTEE" and reply["thread_ts"] == "100.123456"
@@ -276,15 +277,30 @@ def test_signed_link_first_thread_preserves_target_and_deduplicates(setup, exist
     assert notes.writes[0][0] == ("PATCH" if existing else "POST")
     spans = notes.blocks[1]["bulleted_list_item"]["rich_text"]
     assert spans[0]["text"] == {"content": "claude.ai/artifact/…", "link": {"url": LINK}}
-    assert spans[-1]["text"]["link"]["url"] == SOURCE
+    assert spans[-1]["text"]["link"]["url"] == THREAD_SOURCE
     assert post.call_args.kwargs["thread_ts"] == "100.123456"
     assert "Added" in post.call_args.kwargs["text"]
     # A fresh mention with the same item after the command finds the original.
-    again = envelope(text=f"<@UBOT> add this to tonight's agenda {LEADING_LINK}", ts=STAMP[:-1] + "7")
+    again = envelope(text=f"<@UBOT> add this to tonight's agenda {LINK}", ts=STAMP[:-1] + "7")
     again["event_id"] = "Ev2"
     asyncio.run(send(again))
     assert len(notes.writes) == 1
     assert "Already" in post.call_args.kwargs["text"]
+
+
+def test_link_first_finds_manual_entry_with_slack_mention_but_keeps_distinct_topics(setup):
+    settings, notes, _, post = setup
+    notes.rows = [page()]
+    item = block("bulleted_list_item", "Claude artifact")
+    spans = item["bulleted_list_item"]["rich_text"]
+    spans[0]["text"]["link"] = {"url": LINK}
+    spans.extend([{"type": "text", "plain_text": " · ", "text": {"content": " · "}},
+                  {"type": "mention", "plain_text": "Slack request"}])
+    notes.blocks = [block("heading_1", "Agenda"), item]
+    asyncio.run(committee_agenda.handle(settings, envelope(text=LINK_FIRST)))
+    assert not notes.writes and "Already" in post.call_args.kwargs["text"]
+    assert "Added" in agenda_notion.add_item(settings, AgendaRequest(DAY, f"New topic {LINK}"), SOURCE)
+    assert len(notes.writes) == 1
 
 
 def test_append_at_section_end_with_pagination(setup):

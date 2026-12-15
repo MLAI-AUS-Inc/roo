@@ -31,7 +31,8 @@ since a differently formatted date could be missed.
 - Each bullet links back to the Slack request. Roo reads the note back before
   replying in the originating thread with a link to the verified bullet. The
   reply contains no other meeting content. An identical Roo topic and links
-  already present on that date get the existing link.
+  already present on that date get the existing link. For a standalone
+  web link, the URL identifies the item even when its display label changes.
 
 ## Setup
 

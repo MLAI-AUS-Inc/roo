@@ -73,6 +73,9 @@ def _reply(settings: Settings, event: dict) -> str | None:
     if not valid_permalink(source, channel, stamp):
         diagnostics.record("agenda_denied")
         return "I couldn't verify the Slack request link. I haven't saved an agenda item."
+    # Recover the thread from the signed event. Discard other URL parameters.
+    if event.get("thread_ts") and event["thread_ts"] != stamp:
+        source += f"?thread_ts={event['thread_ts']}&cid={channel}"
     diagnostics.record("agenda_notion")
     return agenda_notion.add_item(settings, request, source)
 
