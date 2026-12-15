@@ -56,14 +56,14 @@ For frontend development, start the API from the repository root with
 `./company-context/scripts/run-local.sh`, then run `npm run dev` from
 `company-context/frontend` and open the Next.js URL. The script uses
 `company-context/.venv`, or an active Python virtual environment;
-install `company-context/requirements.txt` in that interpreter first. It uses
+install `company-context/requirements.txt` and then `hindsight-all==1.3.1` with `--no-deps` in that interpreter first. It uses
 local Django on port 8000 and stores the registry in `company-context/data`.
 Its environment variables can be overridden before starting it. Next.js
 proxies API and login requests to port 8010. To test sign-in through Next.js,
 set the API's `CONTEXT_PUBLIC_URL` to the exact frontend origin and register that
-origin's `/auth/callback` with Unified Auth. The script defaults Hindsight to
-`127.0.0.1:8888`; expose or otherwise configure a running Hindsight service
-there to enable ingestion and retrieval.
+origin's `/auth/callback` with Unified Auth. Set `HINDSIGHT_API_DATABASE_URL`
+to the dedicated local PostgreSQL database and configure the provider credentials.
+The Python package starts Hindsight on localhost inside the service container.
 
 ## Service architecture
 

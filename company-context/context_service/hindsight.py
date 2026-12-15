@@ -1,5 +1,7 @@
 """Narrow HTTP boundary: one public-only bank, never a caller-selected bank."""
 from urllib.parse import quote
+import asyncio
+import os
 
 import httpx
 
@@ -11,6 +13,33 @@ class Hindsight:
             headers={"Authorization": f"Bearer {api_key}"} if api_key else {},
         )
         self.bank = f"/v1/default/banks/{quote(bank, safe='')}"
+
+    @classmethod
+    async def start_managed(cls, bank: str):
+        """Start the bundled local daemon against the configured persistent database."""
+        from hindsight import HindsightEmbedded
+        database_url = os.environ.get("HINDSIGHT_API_DATABASE_URL", "")
+        if not database_url.startswith(("postgresql://", "postgres://")):
+            raise RuntimeError("HINDSIGHT_API_DATABASE_URL must point to the dedicated PostgreSQL database")
+        runtime = HindsightEmbedded(profile="company-context", database_url=database_url, ui=False)
+        # The embedded daemon otherwise binds all container interfaces. The
+        # manager accepts HINDSIGHT_API_* settings in this configuration map.
+        runtime.config["HINDSIGHT_API_HOST"] = "127.0.0.1"
+        instance = None
+        try:
+            url = await asyncio.to_thread(lambda: runtime.url)
+            if not url.startswith("http://127.0.0.1:"):
+                raise RuntimeError("Hindsight must bind to localhost")
+            instance = cls(url, bank)
+            instance.runtime = runtime
+            response = await instance.client.put(instance.bank, json={"name": "MLAI Public Company Context"})
+            response.raise_for_status()
+            return instance
+        except BaseException:
+            if instance is not None:
+                await instance.client.aclose()
+            await asyncio.to_thread(runtime.close, stop_daemon=True)
+            raise
 
     async def request(self, method, path, **kwargs):
         response = await self.client.request(method, self.bank + path, **kwargs)
@@ -71,3 +100,5 @@ class Hindsight:
 
     async def close(self):
         await self.client.aclose()
+        if hasattr(self, "runtime"):
+            await asyncio.to_thread(self.runtime.close, stop_daemon=True)

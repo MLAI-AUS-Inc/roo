@@ -7,7 +7,7 @@ verification records belong in the [improvement log](../IMPROVEMENT_LOG.md).
 ## Components
 
 - FastAPI API and curator portal in one image, one process.
-- Hindsight API/internal worker on a private Compose network.
+- Hindsight Python-managed local daemon and internal worker within the Company Context container.
 - Dedicated PostgreSQL/pgvector container and named volume for Hindsight memory.
 - Durable JSON registry for drafts, sources, job IDs and content-free audit events.
 
@@ -168,7 +168,7 @@ must be provisioned before exposing the API directly to the internet.
 builds on service changes. Deployment is an explicit manual dispatch from main,
 protected by the `company-context-production` GitHub environment. It uses the
 existing `DO_HOST`, `DO_USERNAME`, `DO_SSH_KEY` secrets and the shared production
-concurrency group. It never applies database migrations.
+concurrency group. Hindsight applies its schema updates on startup to the dedicated Company Context database.
 
 The independent workflow deploys only `roo-company-context`. Existing Public Roo
 and Admin Brain deployments remain enabled and are not switched over by this
@@ -180,19 +180,16 @@ On first deployment, [the bootstrap script](../company-context/scripts/deploy.sh
    credentials. Login URLs must be provisioned explicitly before startup. It uses the existing production Roo provider key on the VM; no
    development credentials are uploaded. An operator can provision `context.env`
    in advance to use a separate production provider key.
-2. Pins the reviewed Hindsight image and verifies all 125 migration checksums.
-3. Starts only the dedicated PostgreSQL service. Initializes the schema only if
-   that database has no public tables; an existing schema must already match the
-   reviewed head. It never upgrades another database or an unknown existing schema.
-4. Starts Company Context and Hindsight, creates the empty public bank, then
-   verifies the exact release SHA and readiness. No documents are ingested.
+2. Builds the pinned Hindsight Python bundle and starts dedicated PostgreSQL,
+   retaining its existing volume.
+3. Stops any previous standalone Hindsight container, then starts Company Context.
+   Its local Hindsight daemon initializes or upgrades the dedicated database and
+   creates the public bank if needed.
+4. Checks readiness and the release SHA. Deployment does not ingest documents.
 
-The VM must have Docker Compose, the existing `roo-admin-gateway` network and at
-least 768 MiB of available memory for a first installation. Startup migrations
-remain disabled. The bootstrap applies only the reviewed schema to a new empty
-Company Context database; later schema upgrades require a separately reviewed
-release. The provider and database credentials remain on the VM; user access tokens
-remain only in the API process memory.
+Hindsight runs on localhost inside Company Context. Keep database backups before
+upgrades. Provider and database credentials remain on the VM; user access tokens
+remain in API memory.
 
 The portal remains bound to `127.0.0.1:8090`; exposing a public HTTPS hostname is
 separate from deploying the service. Backups and broader production acceptance

@@ -30,10 +30,8 @@ def create_app(directory=None, backend=None, authentication=None):
         )
         app.state.registry = Registry(Path(directory or os.environ.get("CONTEXT_DATA_DIR", "/data")))
         app.state.mutex = asyncio.Lock()
-        app.state.backend = backend or Hindsight(
-            os.environ.get("HINDSIGHT_URL", "http://hindsight:8888"),
+        app.state.backend = backend or await Hindsight.start_managed(
             os.environ.get("HINDSIGHT_BANK_ID", "mlai-public-context"),
-            os.environ.get("HINDSIGHT_API_KEY", ""),
         )
         task = asyncio.create_task(worker(app))
         app.state.worker = task

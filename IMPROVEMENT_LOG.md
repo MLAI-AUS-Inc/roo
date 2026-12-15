@@ -663,3 +663,10 @@ are labelled as such.
 
 - Compared Unified Auth PR #383 with combined portal/lookup PR #375. The API organization, provider integration and worker changes are preserved in the combined branch; the newer portal replaces the static UI.
 - Restored the Unified Auth naming and register_unified_auth_client setup command from #383. Documentation-only follow-up; validated diff whitespace and command against the backend management command.
+
+
+## Python-managed Hindsight runtime
+
+- Moved Hindsight startup into the Company Context container with the pinned Python bundle and retained the dedicated PostgreSQL volume. The daemon binds localhost, the service owns its lifecycle, and Compose no longer creates a Hindsight container.
+- Updated rollout to stop the old standalone daemon, local configuration and schema-upgrade documentation.
+- Verified the built image, 44 service tests, Compose validation, local daemon startup/restart, read-key protection and live retrieval against the existing local database. Local browser sign-in could not be completed because Unified Auth was unavailable on the configured local backend.

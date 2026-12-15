@@ -11,20 +11,16 @@ def test_compose_keeps_admin_provider_and_database_authority_separate():
     assert compose['name'] == 'roo-company-context'
     services = compose['services']
     assert not services['postgres'].get('ports')
-    assert not services['hindsight'].get('ports')
+    assert 'hindsight' not in services
     assert services['company-context']['ports'] == ['127.0.0.1:8090:8010']
     assert set(services['company-context']['networks']) == {'default','roo-admin-gateway'}
-    assert not services['postgres'].get('networks') and not services['hindsight'].get('networks')
-    assert services['hindsight']['environment']['HINDSIGHT_API_RUN_MIGRATIONS_ON_STARTUP'] == 'false'
-    assert 'CONTEXT_AUTH_BACKEND_URL' not in services['hindsight']['environment']
+    assert not services['postgres'].get('networks')
+    assert services['company-context']['environment']['HINDSIGHT_API_RUN_MIGRATIONS_ON_STARTUP'] == 'true'
     assert 'CONTEXT_ADMIN_TOKENS' not in services['company-context']['environment']
-    assert 'CONTEXT_AUTH_BACKEND_URL' in services['company-context']['environment']
-    assert 'HINDSIGHT_API_LLM_API_KEY' not in services['company-context']['environment']
-    assert 'POSTGRES_PASSWORD' not in services['company-context']['environment']
     assert all('env_file' not in service for service in services.values())
 
 
-def test_deployment_requires_exact_reviewed_schema_and_never_applies_it():
+def test_deployment_uses_managed_runtime_and_preserves_database():
     workflow = yaml.safe_load((ROOT / '.github/workflows/company-context.yml').read_text())
     deploy = workflow['jobs']['deploy']
     assert deploy['environment'] == 'company-context-production'
@@ -33,9 +29,8 @@ def test_deployment_requires_exact_reviewed_schema_and_never_applies_it():
     assert 'git checkout --detach "$RELEASE_SHA"' in script
     assert 'bash company-context/scripts/deploy.sh' in script
     bootstrap = (ROOT / 'company-context/scripts/deploy.sh').read_text()
-    assert 'Refusing to initialize a nonempty, unversioned database.' in bootstrap
-    assert 'actual==expected' in bootstrap
-    assert 'up -d --no-build hindsight company-context' in bootstrap
+    assert 'docker stop --time 75' in bootstrap
+    assert 'up -d --no-build company-context' in bootstrap
     assert 'down -v' not in bootstrap and '--remove-orphans' not in bootstrap
     old = yaml.safe_load((ROOT / '.github/workflows/deploy-admin-production.yml').read_text())
     triggers = old.get('on', old.get(True))

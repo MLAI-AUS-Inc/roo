@@ -14,12 +14,8 @@ if [ -z "${CONTEXT_READ_API_KEY:-}" ] && [ -r "$SERVICE_DIR/data/read-api-key" ]
     CONTEXT_READ_API_KEY=$(cat "$SERVICE_DIR/data/read-api-key")
     export CONTEXT_READ_API_KEY
 fi
-export HINDSIGHT_URL="${HINDSIGHT_URL:-http://127.0.0.1:8888}"
 export HINDSIGHT_BANK_ID="${HINDSIGHT_BANK_ID:-mlai-public-context}"
-if [ -z "${HINDSIGHT_API_KEY:-}" ] && [ -r "$SERVICE_DIR/data/hindsight-local-key" ]; then
-    HINDSIGHT_API_KEY=$(cat "$SERVICE_DIR/data/hindsight-local-key")
-    export HINDSIGHT_API_KEY
-fi
+: "${HINDSIGHT_API_DATABASE_URL:?Set HINDSIGHT_API_DATABASE_URL to the local Company Context database}"
 
 if [ -x "$SERVICE_DIR/.venv/bin/python" ]; then
     PYTHON="$SERVICE_DIR/.venv/bin/python"
@@ -32,9 +28,10 @@ else
     exit 1
 fi
 
-if ! "$PYTHON" -c 'import sys; assert sys.version_info >= (3, 11); import fastapi, httpx, uvicorn' >/dev/null 2>&1; then
+if ! "$PYTHON" -c 'import sys; assert sys.version_info >= (3, 11); import fastapi, httpx, uvicorn, hindsight' >/dev/null 2>&1; then
     printf '%s\n' "Python 3.11+ and Company Context dependencies are required in $PYTHON." \
-        "Install them with: $PYTHON -m pip install -r $SERVICE_DIR/requirements.txt" >&2
+        "Install them with: $PYTHON -m pip install -r $SERVICE_DIR/requirements.txt" \
+        "Then: $PYTHON -m pip install --no-deps hindsight-all==1.3.1" >&2
     exit 1
 fi
 

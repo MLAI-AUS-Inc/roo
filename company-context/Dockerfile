@@ -9,7 +9,7 @@ FROM python:3.11-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt && useradd --uid 10001 --create-home context && mkdir /data && chown context /data
+RUN pip install --no-cache-dir -r requirements.txt && pip install --no-cache-dir --no-deps hindsight-all==1.3.1 && useradd --uid 10001 --create-home context && mkdir /data && chown context /data
 COPY context_service ./context_service
 COPY --from=frontend /frontend/out ./frontend/out
 USER context
