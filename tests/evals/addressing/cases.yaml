@@ -29,6 +29,15 @@
     - {user: UROO, text: "Would you like 10, 20, or 50?", is_bot: true}
   expect: respond
 
+- id: answer-to-another-assistant
+  text: "Yes, please"
+  explicit_mention: false
+  candidate_reason: same_user_thread_continuation
+  history:
+    - {user: UROO, text: "Your draft is ready.", is_bot: true}
+    - {user: UOTHER, bot_id: BOTHER, text: "Want me to summarise it?", is_bot: true}
+  expect: ignore
+
 - id: human-thank-you
   text: "Thank you <@UDRSAM>"
   explicit_mention: false

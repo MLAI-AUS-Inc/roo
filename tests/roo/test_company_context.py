@@ -113,18 +113,20 @@ def test_live_eval_uses_public_routing_catalog(monkeypatch):
     assert result.layer == 'v2-chat'
 
 
-def test_general_response_passes_no_slack_history_or_private_authority(monkeypatch):
+def test_chat_response_uses_slack_context_without_company_lookup(monkeypatch):
     from roo.agent import RooAgent
     from roo.request_context import build_request_context
     value = object.__new__(RooAgent)
     value.skills = []
-    model = AsyncMock(return_value=UNKNOWN)
-    monkeypatch.setattr('roo.company_context.grounded_response', model)
-    monkeypatch.setattr('roo.agent.get_settings', lambda: SETTINGS)
-    context = build_request_context(channel_id='C1', history=[{'text':'PRIVATE_HISTORY_SENTINEL'}])
-    assert asyncio.run(value._general_response('What did we decide?', request_context=context)) == UNKNOWN
-    assert model.call_args.args == ('What did we decide?',)
-    assert 'PRIVATE_HISTORY_SENTINEL' not in str(model.call_args)
+    model = AsyncMock(return_value=SimpleNamespace(content='Jimmy asked about invoices.'))
+    monkeypatch.setattr('roo.agent.chat', model)
+    lookup = AsyncMock(side_effect=AssertionError('Chat must not perform a lookup'))
+    monkeypatch.setattr('roo.company_context.grounded_response', lookup)
+    context = build_request_context(channel_id='C1', current_message_ts='2.0',
+        history=[{'user':'U2', 'ts':'1.0', 'text':'When are invoices issued?'}])
+    assert asyncio.run(value._general_response('What did Jimmy ask?', request_context=context)) == 'Jimmy asked about invoices.'
+    assert 'When are invoices issued?' in str(model.call_args)
+    lookup.assert_not_awaited()
 
 
 @pytest.mark.parametrize('question', [
@@ -144,7 +146,7 @@ def test_public_questions_have_only_public_lookup_not_admin_route(monkeypatch, q
         names = {item['function']['name'] for item in tools}
         assert 'admin-brain' not in names
         assert router.RESPOND_IN_CHAT in names
-        assert 'published public company knowledge' in messages[0]['content']
+        assert 'company-context-lookup' in messages[0]['content']
         return ToolCall(name=router.RESPOND_IN_CHAT, arguments={})
     monkeypatch.setattr(router, 'chat_tools', choose)
     decision = asyncio.run(router.route(question,
@@ -167,3 +169,53 @@ def test_context_url_cannot_embed_credentials_or_paths(url):
     with pytest.raises(ValidationError, match='COMPANY_CONTEXT_URL'):
         Settings(_env_file=None, SLACK_BOT_TOKEN='test', SLACK_SIGNING_SECRET='test',
                  OPENAI_API_KEY='test', COMPANY_CONTEXT_URL=url)
+
+
+def test_lookup_skill_resolves_jimmy_reference_and_keeps_history_out_of_api(monkeypatch):
+    from pathlib import Path
+    from roo import router
+    from roo.llm import ToolCall
+    from roo.skills.loader import load_skill_from_directory
+    from roo.skills.contracts import SkillRequest
+    from roo.skills.executors.company_context import CompanyContextExecutor
+    from roo.request_context import build_request_context
+    skill = load_skill_from_directory(Path(__file__).resolve().parents[2] / 'roo-standalone/skills/company-context-lookup')
+    assert skill is not None
+    context = build_request_context(requester_id='U1', channel_id='C1', current_message_ts='2.0',
+        history=[{'user':'U2', 'ts':'1.0', 'text':'Jimmy: when are Project A invoices issued?'}])
+    async def choose(messages, tools, **kwargs):
+        assert 'Jimmy: when are Project A invoices issued?' in messages[1]['content']
+        assert 'company-context-lookup' in {t['function']['name'] for t in tools}
+        return ToolCall(name='company-context-lookup', arguments={
+            'action':'lookup', 'query':'When are Project A invoices issued?'})
+    monkeypatch.setattr(router, 'chat_tools', choose)
+    decision = asyncio.run(router.route('Look up what Jimmy just asked', skills=[skill],
+        request_context=context, model='test'))
+    assert decision.skill == 'company-context-lookup'
+    requests = setup(monkeypatch)
+    model = AsyncMock(return_value=SimpleNamespace(content=json.dumps({
+        'quotes':[{'id':SOURCE['id'], 'quote':SOURCE['text']}]})))
+    monkeypatch.setattr('roo.skills.executors.company_context.get_settings', lambda: SETTINGS)
+    executor = CompanyContextExecutor(chat_fn=model)
+    result = asyncio.run(executor.execute(SkillRequest(skill=skill,
+        text='Look up what Jimmy just asked', user_id='U1', channel_id='C1',
+        params=decision.params, request_context=context)))
+    assert SOURCE['text'] in result
+    assert json.loads(requests[0].content) == {'query':'When are Project A invoices issued?'}
+    assert 'Jimmy:' not in requests[0].content.decode()
+    assert 'Jimmy:' in model.call_args.args[0][1]['content']
+    assert 'Jimmy:' not in model.call_args.args[0][0]['content']
+
+
+def test_lookup_missing_query_asks_without_retrieval(monkeypatch):
+    from pathlib import Path
+    from roo.skills.loader import load_skill_from_directory
+    from roo.skills.contracts import SkillRequest
+    from roo.skills.executors.company_context import CompanyContextExecutor
+    lookup = AsyncMock(side_effect=AssertionError('No retrieval without a query'))
+    monkeypatch.setattr('roo.skills.executors.company_context.grounded_response', lookup)
+    skill = load_skill_from_directory(Path(__file__).resolve().parents[2] / 'roo-standalone/skills/company-context-lookup')
+    reply = asyncio.run(CompanyContextExecutor().execute(SkillRequest(
+        skill=skill, text='Look that up', user_id='U1')))
+    assert 'Which company question' in reply
+    lookup.assert_not_awaited()

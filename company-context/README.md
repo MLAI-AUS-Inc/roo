@@ -141,7 +141,7 @@ structured memories that help locate relevant sources. The portal also supports
 replacement, removal and processing-status inspection.
 
 The separate [Roo grounding integration](https://github.com/MLAI-AUS-Inc/roo/pull/375)
-changes Roo's general-answer path to query this service instead of answering from general
+adds the company-context-lookup skill to retrieve missing company facts. respond_in_chat uses supplied Slack conversation context instead of requiring a lookup. Retrieval answers never fall back to general
 model knowledge. It selects exact passages from published sources, validates the
 quotes and source IDs, and includes source titles. Missing evidence produces an
 honest “I don't have that information”; service failures produce an unavailable

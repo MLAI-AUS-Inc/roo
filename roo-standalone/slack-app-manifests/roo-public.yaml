@@ -37,6 +37,8 @@ settings:
     bot_events:
       - app_mention
       - message.channels
+      - member_left_channel
+      - channel_archive
       - message.groups
       - message.im
       - reaction_added

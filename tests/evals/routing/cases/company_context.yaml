@@ -1,11 +1,11 @@
-# Public Roo: no separate admin memory route. No action skill means company lookup.
+# Public Roo: retrieve missing company facts; respond directly from available context.
 - id: public-context-decision
   text: "What did we decide about the venue?"
-  expect: {skill: none}
+  expect: {skill: company-context-lookup, action: lookup}
   tags: [company-context, public-surface]
 - id: public-context-invoice-rule
   text: "When do Project A invoices go out each month?"
-  expect: {skill: none}
+  expect: {skill: company-context-lookup, action: lookup}
   tags: [company-context, public-surface]
 - id: public-context-dinner
   text: "Give me a recipe for dinner"

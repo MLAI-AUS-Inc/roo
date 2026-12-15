@@ -22,8 +22,11 @@ from roo.skills.loader import Skill
 
 @pytest.fixture(autouse=True)
 def offline_bot_identity(monkeypatch):
-    # Unit tests must never call Slack auth.test, even on exception paths.
+    # Context rendering can look up metadata even on failure paths.
+    from roo.request_context import ChannelMetadata
+
     monkeypatch.setattr("roo.slack_client.get_bot_user_id", lambda: "U_ROO_TEST")
+    monkeypatch.setattr("roo.slack_client.get_channel_metadata", lambda _: ChannelMetadata())
 
 
 def _make_agent() -> RooAgent:
@@ -75,6 +78,34 @@ def test_v2_on_routes_via_router_and_passes_action_params(monkeypatch):
     assert result["skill_used"] == "mlai-points"
     assert captured["routed_text"] == "book me a coworking spot for friday"
     assert captured["param_overrides"] == {"action": "book_coworking", "date": "2026-06-13"}
+
+
+def test_room_grant_and_raw_snapshot_never_reach_generic_skill_arguments(monkeypatch):
+    from unittest.mock import AsyncMock
+    from roo.community.intake import Room
+    from roo.community.snapshot import Snapshot
+
+    agent = _make_agent()
+    agent._surface = "public"
+    settings = _on_settings()
+    settings.ROO_SURFACE = "public"
+    settings.ROO_ROOM_TEAM_ID = "T1"
+    settings.ROO_ROOM_CHANNEL_IDS = "C1"
+    settings.ROO_ROOM_ALL_PUBLIC = False
+    monkeypatch.setattr("roo.agent.get_settings", lambda: settings)
+    agent._route_v2 = AsyncMock(return_value=RouteDecision(skill="mlai-points", action="book_coworking"))
+    agent.skill_executor.execute = AsyncMock(return_value=SimpleNamespace(
+        message="ok", data=None, blocks=None, suppress_post=False,
+    ))
+    asyncio.run(agent.handle_mention(
+        "Please reserve a desk", "U1", channel_id="C1", thread_ts="2.0",
+        slack_team_id="T1", current_message_ts="2.0",
+        community_room=Room("T1", "C1", "demo", "UBOT"),
+        conversation_snapshot=Snapshot("T1", "C1", "2.0", "2.0", ()),
+    ))
+    agent.skill_executor.execute.assert_awaited_once()
+    kwargs = agent.skill_executor.execute.await_args.kwargs
+    assert "community_room" not in kwargs and "conversation_snapshot" not in kwargs
 
 
 def test_generic_booking_bypasses_model_and_books_coworking_today(monkeypatch):
@@ -608,26 +639,31 @@ def test_phase2_unsupported_hint_respects_implicit_suppression(monkeypatch):
 def test_phase2_renderer_uses_fixed_context_not_model_reason(monkeypatch, reason):
     agent = _phase2_agent(monkeypatch)
     captured = []
-    async def lookup(text, **kwargs):
-        captured.append(text)
-        return "Published reply"
-    monkeypatch.setattr("roo.company_context.grounded_response", lookup)
+
+    async def chat(messages, **kwargs):
+        captured.extend(messages)
+        return SimpleNamespace(content="existing reply")
+
+    monkeypatch.setattr("roo.agent.chat", chat)
     result = asyncio.run(agent._general_response("hello", fallback_reason=reason))
-    assert result == "Published reply"
-    assert captured == ["hello"]
+    assert result == "existing reply"
     assert PHASE2_SECRET not in repr(captured)
+    if reason == "unsupported_capability":
+        assert "do not describe this as a temporary outage" in captured[0]["content"]
 
 
 def test_phase2_chat_provider_failure_does_not_log_exception_text(monkeypatch, capsys):
-    from roo.company_context import UNAVAILABLE
     agent = _phase2_agent(monkeypatch)
-    # No configured knowledge service must never invoke the general model.
+
     async def chat(*args, **kwargs):
-        pytest.fail("No free-chat fallback")
+        raise TimeoutError(PHASE2_SECRET)
+
     monkeypatch.setattr("roo.agent.chat", chat)
     result = asyncio.run(agent._general_response("hello"))
-    assert result == UNAVAILABLE
-    assert PHASE2_SECRET not in result + capsys.readouterr().out
+    assert result == "G'day! Sorry, I'm having a bit of trouble at the moment. Mind trying again? 🦘"
+    output = capsys.readouterr().out
+    assert PHASE2_SECRET not in result + output
+    assert "provider_timeout" in output
 
 
 

@@ -231,3 +231,16 @@ does not change Roo's existing routing or community response behavior.
 Install `pytest`, `pytest-asyncio` and `pyyaml` alongside the service requirements
 for the service test suite. All new tests use fake memory/model adapters. No service boot, provider ingestion,
 production query, database migration or deployment is needed for these checks.
+
+
+### Roo response routing
+
+The router selects `respond_in_chat` for an immediate response from the supplied
+Slack context. It selects the read-only `company-context-lookup` skill when
+company information needs retrieval, resolving references into a self-contained
+`query`. If a reference is ambiguous, Roo asks for the missing detail. No extra
+LLM routing call or agent loop is introduced. Only the resolved query is sent
+to the Context API. Selected Slack context is supplied separately to the answer
+model as untrusted context, and company answers remain verified published quotes.
+Explicit `ROO_ENABLED_SKILLS` overrides must include `company-context-lookup`
+to offer this skill; it is included in the default public catalog.
