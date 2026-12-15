@@ -115,6 +115,32 @@ speaker consent and explicit reply permission. A signed metadata callback
 contains no transcript. The adapter re-reads authorised original messages.
 The relay and backend check the evidence digest again for delivery.
 
+## Meme ratings
+
+Public Roo can rate new, untagged, top-level image posts in MLAI's verified
+public `#random-and-memes`. The deployment variable `ROO_MEME_MODE` selects
+`off` (default), `ratings` or `rewards`. The public room grant, contribution
+and personality switches must also be enabled. The handler checks the
+workspace, channel ID, name, membership and message author. It rechecks the
+caption and Slack file IDs before reading the uploads and before replying.
+
+Roo sends the caption and resized pixels to OpenAI `gpt-6.3-astra` in one
+Responses request with storage disabled. It accepts up to three member-owned
+Slack JPEG, PNG, GIF or WebP uploads totalling 8 MiB. Animated files use up
+to three sampled frames. Links, videos and replies are outside this path.
+An ordinary photo or a sensitive post should produce silence. If the model
+accepts a meme, Roo posts the score and one line in its thread. Ratings
+honour room mutes, tags-only mode and the shared model attempt limit.
+They run independently of quiet hours and volunteer joke quotas.
+
+In `rewards` mode, a successfully posted 9 or 10 can earn the author one
+point per Melbourne calendar day. Roo reserves the member-day and rendered
+image hashes under a file lock. Repeated images are ineligible for 30 days.
+Only a confirmed ledger receipt adds the trophy to Roo's reply. Ambiguous
+awards retain their reservation and require a ledger check before recovery.
+The diagnostics count skips, rejected responses, posted scores, failed
+notices and confirmed or uncertain awards. The rating flow saves no pixels.
+
 ## Member controls and timing
 
 - In the relevant conversation, say “Roo, shush” to stop untagged replies

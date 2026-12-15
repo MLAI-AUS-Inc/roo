@@ -180,7 +180,16 @@ def _observe(settings, team, event):
             }
         ],
     )
-    if subtype or author == room.bot or msg.get("edited"):
+    if author == room.bot or msg.get("edited"):
+        return None
+    if subtype:
+        # Slack can omit the subtype on the same upload in conversations.history.
+        # Only the dedicated image handler receives live file_share events.
+        if subtype == "file_share" and kind == "message":
+            from .memes import candidate
+
+            if candidate(settings, room, event):
+                return room
         return None
     diagnostics.record("mention" if kind == "app_mention" else "observed")
     return room

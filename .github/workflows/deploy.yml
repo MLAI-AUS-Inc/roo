@@ -298,13 +298,14 @@ jobs:
           ROO_AGENDA_GRANT: ${{ secrets.ROO_AGENDA_GRANT || '' }}
           ROO_AGENDA_BOOTSTRAP: ${{ secrets.ROO_AGENDA_BOOTSTRAP || '' }}
           PROACTIVE_TASK_API_KEY: ${{ secrets.PROACTIVE_TASK_API_KEY || '' }}
+          ROO_MEME_MODE: ${{ vars.ROO_MEME_MODE || 'off' }}
           ROO_ROOM_ROLLOUT: ${{ vars.ROO_ROOM_ROLLOUT || 'off' }}
           COWORKING_INTENTS_V3_MIGRATION_APPROVED: ${{ vars.COWORKING_INTENTS_V3_MIGRATION_APPROVED || 'false' }}
         with:
           host: ${{ secrets.DO_HOST }}
           username: ${{ secrets.DO_USERNAME }}
           key: ${{ secrets.DO_SSH_KEY }}
-          envs: SIM_PATIENT_API_KEY,SIM_PATIENT_SAFETY_SALT,POINTS_SUPER_ADMIN_SLACK_ID,POINTS_SUPER_ADMIN_SLACK_TEAM_ID,ROO_API_KEY,ROO_PUBLIC_HOST,ROO_PRIVATE_BASE_URL,ROO_PRIVATE_COMMAND_API_KEY,MEETING_ROOM_BOOKING_ENABLED,LINEAR_CHANNEL_ISSUE_WRITES_ENABLED,LINEAR_MEETING_ASTRA_PROJECTS,FOUNDER_ACCOUNT_LINK_ENABLED,COWORKING_REPORT_SLACK_TEAM_ID,COWORKING_REPORT_SLACK_CHANNEL_ID,COWORKING_INTENTS_V3_MIGRATION_APPROVED,ROO_MANUAL_TIME_SLACK_WORKSPACE_ID,ROO_MANUAL_TIME_SLACK_REVIEW_CHANNEL_ID,BADGE_SLACK_ACTIONS_ENABLED,ROO_POINTS_CLAIMS_ENABLED,BADGE_NOMINATIONS_ENABLED,BADGE_ACTION_SIGNING_SECRET,EVENT_PHOTO_SLACK_TEAM_ID,EVENT_PHOTO_SLACK_CHANNEL_ID,EVENT_PHOTO_NATIVE_ROUTE_ENABLED,RELEASE_SHA,ROO_ROOM_ROLLOUT,ROO_HERMES_ROLLOUT,PROACTIVE_TASK_API_KEY,ROO_AGENDA_GRANT,ROO_AGENDA_BOOTSTRAP
+          envs: SIM_PATIENT_API_KEY,SIM_PATIENT_SAFETY_SALT,POINTS_SUPER_ADMIN_SLACK_ID,POINTS_SUPER_ADMIN_SLACK_TEAM_ID,ROO_API_KEY,ROO_PUBLIC_HOST,ROO_PRIVATE_BASE_URL,ROO_PRIVATE_COMMAND_API_KEY,MEETING_ROOM_BOOKING_ENABLED,LINEAR_CHANNEL_ISSUE_WRITES_ENABLED,LINEAR_MEETING_ASTRA_PROJECTS,FOUNDER_ACCOUNT_LINK_ENABLED,COWORKING_REPORT_SLACK_TEAM_ID,COWORKING_REPORT_SLACK_CHANNEL_ID,COWORKING_INTENTS_V3_MIGRATION_APPROVED,ROO_MANUAL_TIME_SLACK_WORKSPACE_ID,ROO_MANUAL_TIME_SLACK_REVIEW_CHANNEL_ID,BADGE_SLACK_ACTIONS_ENABLED,ROO_POINTS_CLAIMS_ENABLED,BADGE_NOMINATIONS_ENABLED,BADGE_ACTION_SIGNING_SECRET,EVENT_PHOTO_SLACK_TEAM_ID,EVENT_PHOTO_SLACK_CHANNEL_ID,EVENT_PHOTO_NATIVE_ROUTE_ENABLED,RELEASE_SHA,ROO_ROOM_ROLLOUT,ROO_MEME_MODE,ROO_HERMES_ROLLOUT,PROACTIVE_TASK_API_KEY,ROO_AGENDA_GRANT,ROO_AGENDA_BOOTSTRAP
           script: |
             # Stop if any command fails
             set -eu
@@ -633,7 +634,7 @@ jobs:
             upsert_env "LINEAR_MEETING_ASTRA_PROJECTS" "$LINEAR_MEETING_ASTRA_PROJECTS"
             
             # Only deployment-owned Public Roo flags. No conversation grants on Admin Roo.
-            room_env="$(python3 roo/community/rollout.py env "$ROO_ROOM_ROLLOUT" "$ROO_HERMES_ROLLOUT")"
+            room_env="$(python3 roo/community/rollout.py env "$ROO_ROOM_ROLLOUT" "$ROO_HERMES_ROLLOUT" "$ROO_MEME_MODE")"
             while IFS='=' read -r key value; do
               upsert_env "$key" "$value"
             done <<ROOM_FLAGS
@@ -673,7 +674,7 @@ jobs:
             fi
 
             docker compose --env-file .env -f ../infra/docker-compose.yml run -T --rm --no-deps roo \
-              python -m roo.community.rollout verify "$ROO_ROOM_ROLLOUT" "$ROO_HERMES_ROLLOUT" </dev/null
+              python -m roo.community.rollout verify "$ROO_ROOM_ROLLOUT" "$ROO_HERMES_ROLLOUT" "$ROO_MEME_MODE" </dev/null
 
             # Stream the optional first-install key straight to the public volume.
             # Keep it out of command arguments, Compose settings and the checkout.
@@ -719,7 +720,7 @@ jobs:
             docker compose --env-file .env -f ../infra/docker-compose.yml exec -T -e EXPECTED_RELEASE_SHA="$RELEASE_SHA" -e EXPECTED_FOUNDER_ACCOUNT_LINK_ENABLED="$FOUNDER_ACCOUNT_LINK_ENABLED" roo python -c 'import os; from roo.config import get_settings; settings = get_settings(); actions = settings.implicit_action_allowlist; assert os.environ.get("ROO_RELEASE_SHA") == os.environ["EXPECTED_RELEASE_SHA"]; assert settings.FOUNDER_ACCOUNT_LINK_ENABLED is (os.environ["EXPECTED_FOUNDER_ACCOUNT_LINK_ENABLED"] == "true"); assert ("mlai-points:link_founder_account" in actions) is settings.FOUNDER_ACCOUNT_LINK_ENABLED; assert "mlai-points:link_account" not in actions; print({"release_sha": os.environ["ROO_RELEASE_SHA"], "founder_account_link_enabled": settings.FOUNDER_ACCOUNT_LINK_ENABLED, "link_action_enabled": "mlai-points:link_founder_account" in actions})'
 
             docker compose --env-file .env -f ../infra/docker-compose.yml exec -T \
-              roo python -m roo.community.rollout verify "$ROO_ROOM_ROLLOUT" "$ROO_HERMES_ROLLOUT"
+              roo python -m roo.community.rollout verify "$ROO_ROOM_ROLLOUT" "$ROO_HERMES_ROLLOUT" "$ROO_MEME_MODE"
 
             printf '%s\n' "${ROO_AGENDA_GRANT:-}" | \
               docker compose --env-file .env -f ../infra/docker-compose.yml exec -T \

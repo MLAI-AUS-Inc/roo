@@ -4,6 +4,14 @@ A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
 
+## 2026-12-16
+
+- Added [Astra meme ratings](docs/community-conversations.md#meme-ratings)
+  and limited high-score awards for MLAI's public meme channel. Verified
+  both Slack upload formats through the offline Responses client, duplicate
+  deliveries, changed uploads, concurrent claims and missing ledger receipts.
+  The offline checks use synthetic media and scripted model decisions.
+
 ## 2026-12-15
 
 - Public Roo now decides when to join a conversation and writes the line in

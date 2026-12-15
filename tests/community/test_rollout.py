@@ -34,6 +34,19 @@ def test_bad_grants_fail_closed(bad):
         rollout.room_settings(bad)
 
 
+def test_meme_mode_requires_a_room_and_an_explicit_choice():
+    assert rollout.room_settings("T1:joined")["ROO_MEME_MODE"] == "off"
+    assert rollout.room_settings("off", "rewards")["ROO_MEME_MODE"] == "off"
+    with pytest.raises(ValueError):
+        rollout.room_settings("T1:joined", "unlimited")
+    with patch.object(rollout, "existing_stores"):
+        for mode in ("ratings", "rewards"):
+            s = settings("T1:joined", ROO_MEME_MODE=mode)
+            rollout.verify(s, "T1:joined", meme_mode=mode)
+            with pytest.raises(RuntimeError, match="ROO_MEME_MODE"):
+                rollout.verify(s, "T1:joined")
+
+
 def test_pilot_promotion_and_rollback_are_exclusive():
     with patch.object(rollout, "existing_stores") as preflight:
         for grant, expected in (

@@ -139,6 +139,7 @@ class Settings(BaseSettings):
     ROO_ROOM_REFERENCES_ENABLED: bool = False
     ROO_ROOM_CONTRIBUTIONS_ENABLED: bool = False
     ROO_ROOM_MODEL: str = ""
+    ROO_MEME_MODE: Literal["off", "ratings", "rewards"] = "off"
     ROO_ROOM_MANAGERS: str = ""
     ROO_NATIVE_GRANTS: str = ""
     ROO_NATIVE_EVENT_KEY: Optional[str] = None
@@ -481,6 +482,7 @@ class Settings(BaseSettings):
         if self.ROO_SURFACE != "public" and any((
                 rooms, self.ROO_ROOM_ALL_PUBLIC, self.ROO_ROOM_HISTORY_ENABLED,
                 self.ROO_ROOM_REFERENCES_ENABLED, self.ROO_ROOM_CONTRIBUTIONS_ENABLED,
+                self.ROO_MEME_MODE != "off",
                 self.ROO_NATIVE_GRANTS, self.ROO_NATIVE_EVENT_KEY, self.PROACTIVE_TASKS_ENABLED,
                 self.PROACTIVE_TASK_API_KEY)):
             raise ValueError("Community conversation and task capabilities belong to Public Roo")

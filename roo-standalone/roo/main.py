@@ -37,6 +37,7 @@ from .conversation_sessions import get_contextual_conversation_store
 from .community import snapshot as conversation
 from .community import inbox, intake
 from .community import delivery as room_delivery
+from .community import memes
 from .community.controls import Controls, command as room_command
 from .community.hermes import admit_hermes, review_room_available
 from .content_factory_pricing import ArticleQuoteUnavailableError
@@ -3636,6 +3637,11 @@ async def slack_events(
                 _handle_mention(_with_slack_delivery_context(event, payload))
             )
             return _slack_event_response(request, work_pending=True)
+
+        if isinstance(scope, intake.Room) and memes.candidate(settings, scope, event):
+            await _complete_slack_event_receipt(request)
+            start_slack_action(memes.rate(settings, scope, _with_slack_delivery_context(event, payload)))
+            return _slack_event_response(request)
 
         workflow = _is_contextual_channel_enabled(settings, event.get("channel")) or (
             (getattr(settings, "MEETING_ROOM_BOOKING_ENABLED", False)

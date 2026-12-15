@@ -7,7 +7,7 @@ import sqlite3
 import time
 
 
-def room_settings(grant):
+def room_settings(grant, meme_mode="off"):
     """Use an exact workspace plus one channel, or an explicit joined-public grant."""
     if grant == "off":
         team = channel = ""
@@ -15,7 +15,10 @@ def room_settings(grant):
         team, channel = grant.split(":")
     else:
         raise ValueError("Expected off, TEAM:CHANNEL or TEAM:joined")
+    if meme_mode not in ("off", "ratings", "rewards"):
+        raise ValueError("Invalid meme rating mode")
     return {
+        "ROO_MEME_MODE": meme_mode if team else "off",
         "ROO_ROOM_TEAM_ID": team,
         "ROO_ROOM_CHANNEL_IDS": "" if channel == "joined" else channel,
         "ROO_ROOM_ALL_PUBLIC": channel == "joined",
@@ -123,10 +126,10 @@ def verify_worker(settings):
     raise RuntimeError("Hermes worker or backend is not ready")
 
 
-def verify(settings, grant, review="off"):
+def verify(settings, grant, review="off", meme_mode="off"):
     if settings.ROO_SURFACE != "public":
         raise RuntimeError("Expected Public Roo")
-    for key, value in room_settings(grant).items():
+    for key, value in room_settings(grant, meme_mode).items():
         if getattr(settings, key) != value:
             raise RuntimeError(f"Unexpected room setting {key}")
     for key, value in task_settings(grant, review).items():
@@ -155,14 +158,17 @@ def verify(settings, grant, review="off"):
 if __name__ == "__main__":
     import sys
 
-    mode, grant, review = sys.argv[1:]
+    mode, grant, review, *optional = sys.argv[1:]
+    meme_mode, = optional or ["off"]
     if mode == "env":
-        for key, value in {**room_settings(grant), **task_settings(grant, review)}.items():
+        for key, value in {**room_settings(grant, meme_mode), **task_settings(grant, review)}.items():
             print(key + "=" + (str(value).lower() if isinstance(value, bool) else value))
     elif mode == "verify":
         from ..config import get_settings
 
-        verify(get_settings(), grant, review)
+        settings = get_settings()
+        verify(settings, grant, review, meme_mode)
+        print("Verified meme mode", settings.ROO_MEME_MODE)
         count = review.count(",") + 1 if review != "off" else 0
         scope = {0: "off", 1: "single channel"}.get(count, f"{count} channels")
         print("Verified private review admission", scope)

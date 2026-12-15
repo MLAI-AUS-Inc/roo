@@ -92,6 +92,18 @@ class Controls:
         with self.state(now) as s:
             s["sent"][digest(post_id)] = [now, digest(root), source]
 
+    def reserve_meme_reward(self, scene, image_keys, now):
+        """Only one post can claim this member-day and these rendered images."""
+        day = datetime.fromtimestamp(float(scene.ts), ZONE).date()
+        key = digest(f"{scene.room}:{scene.author}:{day}")
+        with self.state(now) as s:
+            recent = {k: t for k, t in s.get("meme_rewards", {}).items() if t > now - 30 * 86400}
+            if key in recent or any(k in recent for k in image_keys):
+                return None
+            recent.update(dict.fromkeys([key, *image_keys], now))
+            s["meme_rewards"] = recent
+            return "meme:" + key
+
     def last_source(self, root, now):
         with self.state(now) as s:
             receipts = [v for v in s["sent"].values() if v[1] == digest(root)]
@@ -118,13 +130,13 @@ class Controls:
             return False
 
     @staticmethod
-    def allowed(s, scene, now):
+    def allowed(s, scene, now, *, rating=False):
         if scene.tagged:
             return True
         if s["tags"] or "*" in s["muted"] or digest(scene.root) in s["muted"]:
             diagnostics.record("muted")
             return False
-        if scene.invited:
+        if scene.invited or rating:
             return True
         local = datetime.fromtimestamp(now, ZONE)
         if quiet(local) and not (scene.active and 21 <= local.hour < 23):
@@ -136,7 +148,7 @@ class Controls:
             return False
         return True
 
-    def claim(self, scene, now, *, control=False):
+    def claim(self, scene, now, *, control=False, rating=False):
         from .inbox import current_lease
 
         lease = current_lease(scene.event_id)
@@ -146,9 +158,11 @@ class Controls:
             if key in s["seen"] and not (lease and prior and prior[1] <= now):
                 diagnostics.record("duplicate")
                 return False
-            if (lease and lease[1] <= now) or (not control and not self.allowed(s, scene, now)):
+            if (lease and lease[1] <= now) or (
+                not control and not self.allowed(s, scene, now, rating=rating)
+            ):
                 return False
-            if not scene.invited:
+            if rating or not scene.invited:
                 # Limit model work independently of the much smaller reply budget.
                 attempts = [t for t in s.get("attempts", ()) if t > now - 3600]
                 if len(attempts) >= 60 or sum(t > now - 60 for t in attempts) >= 6:
@@ -169,7 +183,9 @@ class Controls:
             if lease or key in s["leases"]:
                 if not lease or s["leases"].get(key) != list(lease) or lease[1] <= now:
                     return False
-            if key not in s["seen"] or (reply.kind != "control" and not self.allowed(s, scene, now)):
+            if key not in s["seen"] or (
+                reply.kind != "control" and not self.allowed(s, scene, now, rating=reply.kind == "meme")
+            ):
                 return False
             # One effect per event. Uncertain provider outcomes never auto-retry.
             if s["seen"][key] > now + 1800:
