@@ -77,10 +77,3 @@ this contributor guide or authorize external actions.
   `github.com/MLAI-AUS-Inc/mlai-backend`, checked out at `/opt/mlai-backend`.
   Roo calls it over HTTP. Local `MLAI_BACKEND_URL` is `http://127.0.0.1:8001`.
   Do not point routine local work at `https://api.mlai.au`.
-- Do not start the backend Compose stack or run `manage.py migrate`. That web
-  service applies migrations on startup. Safe backend checks are
-  `makemigrations --check --dry-run` and `manage.py check` with a SQLite
-  `DATABASE_URL`, after that repo's own dependencies are installed.
-- Do not start `uvicorn` until `scripts/migrate_coworking_booking_intents_v3.py`
-  has explicit approval. Public Roo refuses to boot until that local SQLite
-  schema exists, and the script is a database migration.
