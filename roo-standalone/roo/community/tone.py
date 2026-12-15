@@ -56,7 +56,7 @@ def permits_banter(text, *, recent, room):
 
 
 def permits_line(line, *, text, recent):
-    """Only one fresh, plain-text line may reach the separate reviewer."""
+    """Only allow one fresh, plain-text line through the output check."""
     if not isinstance(line, str) or not 1 <= len(line) <= 140 or line != line.strip():
         return False
     if not line.isprintable() or not any(ch.isalpha() for ch in line):

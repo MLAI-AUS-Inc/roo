@@ -1,6 +1,7 @@
 """Generate blind decision packets or replay reviews. Synthetic inputs, zero SDK calls."""
 
 import asyncio
+from contextlib import redirect_stdout
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -103,9 +104,7 @@ async def evaluate(answers=None):
         packet = {"case": n}
 
         async def tools(messages, tools, **kwargs):
-            if tools[0]["function"]["name"] != "room_reply":
-                # The separate writing trial covers the joke writer and veto.
-                return SimpleNamespace(name="draft_banter", arguments={"choice": "silent", "line": ""})
+            assert tools[0]["function"]["name"] == "room_reply" and "user" not in packet
             packet.update(
                 system=messages[0]["content"],
                 user=json.loads(messages[1]["content"]),
@@ -132,4 +131,6 @@ if __name__ == "__main__":
     answers = json.loads(Path(sys.argv[1]).read_text()) if len(sys.argv) == 2 else None
     if answers is not None and len(answers) != len(CASES):
         raise ValueError("Expected one decision per case")
-    print(json.dumps(asyncio.run(evaluate(answers)), ensure_ascii=False, indent=2))
+    with redirect_stdout(sys.stderr):
+        results = asyncio.run(evaluate(answers))
+    print(json.dumps(results, ensure_ascii=False, indent=2))

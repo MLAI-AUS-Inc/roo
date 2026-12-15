@@ -9,6 +9,7 @@ This measures neither model quality, production throughput nor live delivery.
 
 import asyncio
 from collections import Counter
+from contextlib import redirect_stdout
 from datetime import datetime
 import json
 from pathlib import Path
@@ -232,4 +233,6 @@ async def run_week():
 
 
 if __name__ == "__main__":
-    print(json.dumps(asyncio.run(run_week()), indent=2, sort_keys=True))
+    with redirect_stdout(sys.stderr):
+        result = asyncio.run(run_week())
+    print(json.dumps(result, indent=2, sort_keys=True))

@@ -10,6 +10,7 @@ from . import diagnostics, history, intake, snapshot
 from .controls import Controls, command, managers
 from .native import NativeAdapter, NativeGrant, NativeService, NativeUnavailable
 from .participation import Conversation, Reply, propose
+from .tone import permits_banter
 from ..request_context import parse_slack_timestamp
 
 
@@ -50,6 +51,7 @@ async def participate(
             return "quiet"
     age = now - float(scene.ts)
     if age < -5 or age > (900 if scene.tagged else 180):
+        diagnostics.record("stale")
         return "skipped"
     controls = Controls(settings, scene.room)
     if not await asyncio.to_thread(controls.claim, scene, now, control=bool(action)):
@@ -84,6 +86,7 @@ async def participate(
         reply = await propose(scene, settings, tools, managers=managers(settings))
     if not reply.text:
         return "quiet"
+    diagnostics.record("proposed_" + reply.kind)
     if reply.volunteered:
         wait = (5 if reply.kind == "joke" else 45) - (clock() - float(scene.ts))
         if wait > 0:
@@ -91,12 +94,14 @@ async def participate(
     if not await refresh(reply):
         return "quiet"
     if not await asyncio.to_thread(controls.reserve, scene, reply, clock()):
+        diagnostics.record("reservation_denied")
         return "quiet"
     try:
         status, post_id = await deliver(reply)
     except Exception:
         return "unknown"
     if status == "sent" and post_id:
+        diagnostics.record("sent_" + reply.kind)
         await asyncio.to_thread(controls.remember_post, post_id, scene.root, clock(), reply.source)
     return status
 
@@ -229,11 +234,30 @@ def _slack_rows(settings, room, event):
 
 
 def _used_rows(scene):
-    """Include the writer's recent turns as well as the decision model's evidence."""
+    """Revalidate the inputs to pace, tone and the model's evidence selection."""
     stamps = {t.timestamp for t in scene.context()}
-    recent = scene.thread if scene.root != scene.ts else scene.rows
-    stamps.update(r["ts"] for r in recent[-6:])
+    stamps.update(r["ts"] for r in (*scene.rows[-6:], *scene.tone_rows()))
     return tuple(r for r in scene.rows if r["ts"] in stamps)
+
+
+def _separate_post(row, scene):
+    """Only tolerate clearly separate, ordinary top-level chatter."""
+    if not isinstance(row, dict):
+        return False
+    text = row.get("text")
+    stamp = parse_slack_timestamp(row.get("ts"))
+    if (
+        not stamp or stamp <= parse_slack_timestamp(scene.ts)
+        or not row.get("user") or row["user"] == scene.author
+        or any(row.get(k) for k in ("bot_id", "app_id", "bot_profile", "subtype", "edited"))
+        or (row.get("thread_ts") or row["ts"]) != row["ts"]
+        or not isinstance(text, str) or len(text) > 500
+        or re.search(r"[?<>]|https?://|\broo\b", text, re.I)
+        or not permits_banter(text, recent=(), room=scene.name)
+    ):
+        return False
+    topics = set(re.findall(r"\w{5,}", scene.text.casefold()))
+    return topics.isdisjoint(re.findall(r"\w{5,}", text.casefold()))
 
 
 def _slack_recheck(settings, room, scene, reply):
@@ -262,12 +286,20 @@ def _slack_recheck(settings, room, scene, reply):
     ):
         return False
     if any(parse_slack_timestamp(m.get("ts")) > parse_slack_timestamp(scene.ts) for m in rows):
+        diagnostics.record("newer_reply")
         return False
     if reply.volunteered and scene.root == scene.ts:
         channel = get_slack_client().conversations_history(
-            channel=room.channel, oldest=scene.ts, inclusive=False, limit=1
+            channel=room.channel, oldest=scene.ts, inclusive=False, limit=3
         )
-        if not channel.get("ok") or channel.get("messages") != [] or channel.get("has_more"):
+        newer = channel.get("messages")
+        if (
+            not channel.get("ok") or channel.get("has_more")
+            or (channel.get("response_metadata") or {}).get("next_cursor")
+            or not isinstance(newer, list) or len(newer) > 2
+            or (newer and (reply.kind != "joke" or not all(_separate_post(m, scene) for m in newer)))
+        ):
+            diagnostics.record("channel_moved")
             return False
     return True
 
@@ -311,6 +343,7 @@ async def slack_event(settings, room, event, *, tools=None, clock=time.time, sle
         if store := intake.archive(settings):
             latest = await asyncio.to_thread(store.recent, room.key, before_ts=f"{clock():.6f}", limit=1)
             if latest and latest[-1]["ts"] != event["ts"]:
+                diagnostics.record("burst_coalesced")
                 return "quiet"
     root = event.get("thread_ts") or event["ts"]
     if action == "source":

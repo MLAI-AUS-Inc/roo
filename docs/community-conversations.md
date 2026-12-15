@@ -40,9 +40,14 @@ The model chooses silence, an answer, help, a correction or a joke from the
 permitted set. An uninvited factual reply quotes a verified short source.
 Corrections additionally require an approved manager's source. Help cannot
 repeat an earlier quote if a later amendment in that thread is visible.
-A separate writer and editor handle occasional jokes. Administration, distress
-and operational topics get plain treatment. No joke library or user text is
-loaded as a prompt. See the [synthetic evaluations](../tests/evals/community/).
+One model call decides whether to join in and writes any joke. Roo can use
+the last six turns of the thread for humour. For a new root, it uses up to
+six other roots from the last ten minutes. An old unrelated tag cannot veto
+a new joke. For untagged posts, Roo removes HTTP links and their Slack labels
+from the current message before considering the caption. Administration,
+distress and operational topics get plain treatment. A joke must be a fresh
+plain-text line of at most 140 characters without mentions, links or a source.
+See the [synthetic evaluations](../tests/evals/community/).
 
 ## Rollout controls
 
@@ -96,7 +101,7 @@ speaker cannot inherit an approval. No new room decision can invoke a skill.
 | `ROO_ROOM_CONTRIBUTIONS_ENABLED` | Allow independent help, corrections and eligible jokes. Keep off while assessing invitation quality. |
 | `ROO_ROOM_MANAGERS` | Comma-separated verified user IDs or native public keys for corrections and room settings. |
 | `ROO_ROOM_MODEL` | Optional decision model. Defaults to the configured router model. |
-| `ROO_COMMUNITY_PERSONALITY_ENABLED`, `ROO_COMMUNITY_OPENAI_MODEL`, `ROO_COMMUNITY_PREFERENCES_FILE` | Optional comic style, OpenAI writer override and reviewed aggregate style counts. A model override never grants authority. |
+| `ROO_COMMUNITY_PERSONALITY_ENABLED`, `ROO_COMMUNITY_OPENAI_MODEL`, `ROO_COMMUNITY_PREFERENCES_FILE` | Optional comic style, OpenAI model override for decisions offering jokes and reviewed aggregate style counts. A model override never grants authority. |
 | `ROO_NATIVE_GRANTS`, `ROO_NATIVE_EVENT_KEY` | Explicit [Chat grants](community-native.md) and a distinct callback credential. The private reverse proxy must forward only the exact callback path over a trusted internal connection. The backend expects an HTTPS service origin. |
 | `PROACTIVE_TASKS_ENABLED` | Separate opt-in [private task admission](community-hermes.md). Requires the matching backend, personal consent and an isolated controller. |
 
@@ -126,14 +131,28 @@ The relay and backend check the evidence digest again for delivery.
   recorded Slack room post suppresses further untagged replies there for four
   hours. A correction from a member never overwrites somebody else's message.
 
-Volunteer limits use Melbourne time. Wait five seconds for a joke and 45 for
-help. Quiet hours run from 21:00 to 08:00. Permit at most one voluntary reply
-per rolling hour and per thread per day, five per room per day, including at
-most one joke. Background decision attempts are capped at six a minute and 60
-an hour per room. Tags and invitations do not spend that allowance. A later
-human answer, stale source, withdrawn access, mute or uncertain preflight
-suppresses a volunteer reply. Reservations happen before sending. An ambiguous
-send can lose a reply and is never automatically repeated.
+Volunteer limits use Melbourne time. An active conversation has at least three
+distinct member messages in the preceding 15 minutes among the last six turns,
+and at least two human speakers including the current author.
+
+| Current pace | Hours | Minimum gap | Daily room limit | Jokes within that limit |
+| --- | --- | --- | --- | --- |
+| Ordinary | 08:00–21:00 | 30 minutes | 5 | 2 |
+| Active | 08:00–23:00 | 12 minutes | 8 | 4 |
+
+Both use the same daily totals and allow one volunteer reply per thread per day.
+Jokes can go out from five seconds until just before 90 seconds after the post.
+Help and corrections have a 45 to 180 second window. A new reply in the thread,
+stale evidence, withdrawn access, mute or uncertain check stops delivery. Only
+a joke on a new root can tolerate up to two apparently unrelated newer Slack
+posts. It stays in the original thread. Background decisions are capped at six
+a minute and 60 an hour per room. Invitations use a separate path. Reservations
+happen before sending. Uncertain sends are never automatically repeated.
+
+The room health summary counts fixed stage names. Compare `joke_offered`,
+`model_silent`, `joke_rejected`, `proposed_joke` and `sent_joke` with timing,
+verification and interruption counts. Each event can have several stages.
+These counters contain no messages, member names or channel identifiers.
 
 ## Verification and limits
 

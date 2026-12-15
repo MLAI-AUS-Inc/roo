@@ -7,6 +7,7 @@ import json
 import re
 from contextlib import contextmanager
 
+from . import diagnostics
 from .facts import ZONE, quiet
 from .storage import locked, save
 
@@ -121,12 +122,19 @@ class Controls:
         if scene.tagged:
             return True
         if s["tags"] or "*" in s["muted"] or digest(scene.root) in s["muted"]:
+            diagnostics.record("muted")
             return False
         if scene.invited:
             return True
-        if quiet(datetime.fromtimestamp(now, ZONE)):
+        local = datetime.fromtimestamp(now, ZONE)
+        if quiet(local) and not (scene.active and 21 <= local.hour < 23):
+            diagnostics.record("quiet_hours")
             return False
-        return not any(now - t < 3600 for t, _, _ in s["used"])
+        interval = (12 if scene.active else 30) * 60
+        if any(now - t < interval for t, _, _ in s["used"]):
+            diagnostics.record("cooldown")
+            return False
+        return True
 
     def claim(self, scene, now, *, control=False):
         from .inbox import current_lease
@@ -136,6 +144,7 @@ class Controls:
             key = digest(scene.event_id)
             prior = s["leases"].get(key)
             if key in s["seen"] and not (lease and prior and prior[1] <= now):
+                diagnostics.record("duplicate")
                 return False
             if (lease and lease[1] <= now) or (not control and not self.allowed(s, scene, now)):
                 return False
@@ -143,6 +152,7 @@ class Controls:
                 # Limit model work independently of the much smaller reply budget.
                 attempts = [t for t in s.get("attempts", ()) if t > now - 3600]
                 if len(attempts) >= 60 or sum(t > now - 60 for t in attempts) >= 6:
+                    diagnostics.record("attempt_limit")
                     return False
                 s["attempts"] = attempts + [now]
             s["seen"][key] = now + 1800
@@ -166,15 +176,20 @@ class Controls:
                 return False
             if reply.volunteered:
                 age = now - float(scene.ts)
-                if not (5 <= age < 25 if reply.kind == "joke" else 45 <= age < 180):
+                if not (5 <= age < 90 if reply.kind == "joke" else 45 <= age < 180):
+                    diagnostics.record("stale")
                     return False
                 local_day = datetime.fromtimestamp(now, ZONE).date()
                 today = [m for m in s["used"] if datetime.fromtimestamp(m[0], ZONE).date() == local_day]
-                if (
-                    len(today) >= 5
-                    or any(m[1] == digest(scene.root) for m in today)
-                    or (reply.kind == "joke" and any(m[2] == "joke" for m in today))
-                ):
+                if any(m[1] == digest(scene.root) for m in today):
+                    diagnostics.record("thread_limit")
+                    return False
+                total_limit, joke_limit = (8, 4) if scene.active else (5, 2)
+                if len(today) >= total_limit:
+                    diagnostics.record("daily_limit")
+                    return False
+                if reply.kind == "joke" and sum(m[2] == "joke" for m in today) >= joke_limit:
+                    diagnostics.record("joke_limit")
                     return False
                 s["used"].append([now, digest(scene.root), reply.kind])
             s["leases"].pop(key, None)
