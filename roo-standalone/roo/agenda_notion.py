@@ -7,11 +7,11 @@ import json
 from pathlib import Path
 import re
 import time
-from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
 
+from .agenda_format import Entry, unescape
 from .agenda_request import WEB_LINK, AgendaRequest
 from .community.storage import locked, save
 
@@ -20,12 +20,6 @@ _UNCERTAIN = (
     "I couldn't verify the agenda item in Notion. Please check the meeting note "
     "before trying again. I won't repeat an unconfirmed write."
 )
-
-
-def _unescape(text: str) -> str:
-    # Slack escapes only these three characters. An HTML decoder would also
-    # rewrite valid URL query parameters such as "&copy" and "&region".
-    return text.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
 
 
 class AgendaConflict(Exception):
@@ -39,24 +33,12 @@ def _text(content: str, url: str | None = None) -> dict:
     return {"type": "text", "text": value}
 
 
-def _bullet(item: str, source: str) -> dict:
-    """Preserve links without retrieving the referenced content or running Markdown."""
-    spans = []
-    start = 0
-    for match in WEB_LINK.finditer(item):
-        url = _unescape(match[1] or match[3])
-        parsed = urlsplit(url)
-        if not parsed.hostname or parsed.username is not None or any(c.isspace() for c in url):
-            raise ValueError("Invalid link")
-        if match.start() > start:
-            spans.append(_text(_unescape(item[start:match.start()])))
-        spans.append(_text(_unescape(match[2]) if match[2] else url, url))
-        start = match.end()
-    if start < len(item):
-        spans.append(_text(_unescape(item[start:])))
-    if len(spans) > 95:
-        raise ValueError("Too many links")
-    spans.extend([_text(" · "), _text("Slack request", source)])
+def _bullet(entry: Entry, source: str) -> dict:
+    """Notion text spans keep authors, prose and link destinations independent."""
+    spans = [_text(f"[{entry.author}] {entry.summary} ")]
+    for label, url in entry.references:
+        spans.extend([_text(label, url), _text(" · ")])
+    spans.append(_text("Slack request", source))
     return {"object": "block", "type": "bulleted_list_item", "bulleted_list_item": {"rich_text": spans}}
 
 
@@ -159,33 +141,46 @@ def _fingerprint(block: dict) -> str:
     return hashlib.sha256(json.dumps(_signature(block)).encode()).hexdigest()
 
 
-def _same_link_item(block: dict, expected: list[tuple[str, str | None]]) -> bool:
-    """Match a standalone link by its target even if Slack changed its display label."""
-    if len(expected) != 3 or not expected[0][1] or expected[1] != (" · ", None):
-        return False
+def _same_link_item(block: dict, target: str) -> bool:
+    """Recognise a standalone resubmission, including a hand-written Slack mention."""
     spans = block.get("bulleted_list_item", {}).get("rich_text", [])
-    if len(spans) == 3:
-        # A manual entry may have a Notion Slack mention as its source.
-        if spans[1].get("plain_text") != " · " or spans[2].get("plain_text") != "Slack request":
-            return False
-    elif len(spans) != 1:
-        return False
-    link = spans[0].get("text", {}).get("link") or {}
-    return link.get("url") == expected[0][1]
+    if (len(spans) >= 3 and spans[-1].get("plain_text") == "Slack request"
+            and spans[-2].get("plain_text") == " · "):
+        spans = spans[:-2]
+    if len(spans) == 2 and re.match(r"^\[[^]]+\] ", spans[0].get("plain_text", "")):
+        spans = spans[1:]
+    return len(spans) == 1 and (spans[0].get("text", {}).get("link") or {}).get("url") == target
 
 
-def _receipt(page: str, blocks: list[dict], bullet: dict, title: str, *, added: bool) -> str | None:
+def _legacy_topic(item: str) -> list[tuple[str, str | None]]:
+    """Original Roo bullets ended with a separator and Slack request."""
+    spans = []
+    start = 0
+    for match in WEB_LINK.finditer(item):
+        url = unescape(match[1] or match[3])
+        if match.start() > start:
+            spans.append((unescape(item[start:match.start()]), None))
+        spans.append((unescape(match[2]) if match[2] else url, url))
+        start = match.end()
+    spans.append((unescape(item[start:]) + " · ", None))
+    return spans
+
+
+def _receipt(page: str, blocks: list[dict], bullet: dict, title: str, *, added: bool,
+             previous: str = "", standalone: str = "", legacy: tuple = ()) -> str | None:
     """Only a matching bullet and Slack source in the right section prove success."""
     expected = _signature(bullet)
     section = _section(blocks)
     for block in blocks:
         actual = _signature(block)
-        # A member resending the same topic gets the existing item. The
-        # read-back of a new write must also match this exact Slack source.
-        same_topic = (not added and actual and actual[:-1] == expected[:-1]
-                      and actual[-1][0] == "Slack request" and actual[-1][1])
-        same_link = not added and _same_link_item(block, expected)
-        if (actual == expected or same_topic or same_link) and block in section:
+        # New writes always require exact read-back including author, references and source.
+        existing = not added and (
+            (previous and _fingerprint(block) == previous)
+            or (standalone and _same_link_item(block, standalone))
+            or (legacy and actual and tuple(actual[:-1]) == legacy
+                and actual[-1][0] == "Slack request" and actual[-1][1])
+        )
+        if (actual == expected or existing) and block in section:
             url = f"https://www.notion.so/{UUID(page).hex}#{UUID(block['id']).hex}"
             message = "Added to" if added else "Already on"
             return f"{message} the committee agenda in <{url}|{title}>."
@@ -216,7 +211,8 @@ def _write(client: httpx.Client, data_source: str, title: str, page: str | None,
 
 
 def _save_locked(client: httpx.Client, data_source: str, request: AgendaRequest,
-                 bullet: dict, pending: Path) -> str:
+                 entry: Entry, source: str, pending: Path) -> str:
+    bullet = _bullet(entry, source)
     title = f"{request.day} Meeting Notes"
     page = _find_note(client, data_source, request)
     blocks = _blocks(client, page) if page else []
@@ -227,12 +223,25 @@ def _save_locked(client: httpx.Client, data_source: str, request: AgendaRequest,
         if not any(_fingerprint(block) == reservation for block in section):
             return _UNCERTAIN
         pending.unlink()
+    # A retry may render differently. Bind the original topic and URLs to the
+    # actual bullet digest. Never attest to anything absent from the live section.
+    urls = [url for _, url in entry.references]
+    key = [entry.topic, urls, entry.file_ids]
+    digest = hashlib.sha256(json.dumps(key).encode()).hexdigest()
+    index = pending.with_suffix(f".{digest}.topic")
     if page:
-        receipt = _receipt(page, blocks, bullet, title, added=False)
+        legacy = _legacy_topic(request.item)
+        receipt = _receipt(
+            page, blocks, bullet, title, added=False,
+            previous=json.loads(index.read_text()) if index.exists() else "",
+            standalone=urls[0] if not entry.topic and not entry.file_ids and len(urls) == 1 else "",
+            legacy=tuple(legacy) if not entry.file_ids else (),
+        )
         if receipt:
             return receipt
 
     # Persist a reservation before sending, including across worker death.
+    save(index, _fingerprint(bullet))
     save(pending, _fingerprint(bullet))
     try:
         page = _write(client, data_source, title, page, section, bullet)
@@ -264,19 +273,15 @@ def notion_client(token: str) -> httpx.Client:
     )
 
 
-def add_item(settings, request: AgendaRequest, source: str) -> str:
+def add_item(settings, request: AgendaRequest, source: str, entry: Entry) -> str:
     """Run off the event loop. Serialize writers sharing Roo's persistent volume."""
     root = Path(settings.COMMITTEE_AGENDA_DIR)
     data_source = str(UUID(settings.COMMITTEE_AGENDA_DATA_SOURCE_ID))
     pending = root / f"{data_source}-{request.day}.pending"
     try:
-        bullet = _bullet(request.item, source)
-    except ValueError:
-        return "Please send the topic with a valid web link. I haven't saved anything."
-    try:
         token = (root / "notion-token").read_text().strip()
         with locked(pending), notion_client(token) as client:
-            return _save_locked(client, data_source, request, bullet, pending)
+            return _save_locked(client, data_source, request, entry, source, pending)
     except AgendaConflict:
         if pending.exists():
             return _UNCERTAIN

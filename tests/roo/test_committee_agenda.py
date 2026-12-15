@@ -13,7 +13,7 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 
-from roo import agenda_notion, committee_agenda, main, slack_client
+from roo import agenda_format, agenda_notion, committee_agenda, main, slack_client
 from roo.agenda_request import AgendaRequest, addressed_bot, parse_request
 from roo.config import Settings, get_settings
 from roo.slack_security import get_slack_receipt_store
@@ -212,6 +212,8 @@ def setup(tmp_path, monkeypatch):
     monkeypatch.setattr(agenda_notion.httpx, "Client",
                         lambda **kw: original(transport=httpx.MockTransport(notes), **kw))
     monkeypatch.setattr(slack_client, "get_slack_app_identity", lambda: {"user_id": "UBOT", "team_id": "T1"})
+    monkeypatch.setattr(slack_client, "get_display_name", lambda user: {"U1": "Taylor", "U2": "Alex"}[user])
+    monkeypatch.setattr(agenda_format.llm, "chat", AsyncMock(return_value=Mock(content="")))
     channel = dict(id="CCOMMITTEE", is_member=True, is_private=True, is_shared=False, is_archived=False)
     slack = Mock()
     slack.conversations_info.return_value = {"ok": True, "channel": channel}
@@ -240,6 +242,10 @@ async def send(payload, *, secret="synthetic-secret"):
         return result.status_code
 
 
+def save_item(settings, request, source):
+    return agenda_notion.add_item(settings, request, source, agenda_format.prepare(request.item, "Taylor"))
+
+
 def test_signed_screenshot_request_creates_and_verifies_once(setup, capsys):
     _, notes, _, post = setup
     payload = envelope(thread_ts="100.123456")
@@ -252,7 +258,8 @@ def test_signed_screenshot_request_creates_and_verifies_once(setup, capsys):
     assert [b["type"] for b in notes.blocks] == ["heading_1", "bulleted_list_item"]
     assert notes.blocks[0]["heading_1"]["rich_text"][0]["plain_text"] == "Agenda"
     spans = notes.blocks[1]["bulleted_list_item"]["rich_text"]
-    assert spans[0]["text"] == {"content": "Claude Artifact", "link": {"url": LINK}}
+    assert spans[0]["text"] == {"content": "[Taylor] Review the shared Claude artifact. "}
+    assert spans[1]["text"] == {"content": "Claude artifact", "link": {"url": LINK}}
     assert spans[-1]["text"]["link"]["url"] == THREAD_SOURCE
     post.assert_called_once()
     reply = post.call_args.kwargs
@@ -276,7 +283,8 @@ def test_signed_link_first_thread_preserves_target_and_deduplicates(setup, exist
     assert len(notes.writes) == 1
     assert notes.writes[0][0] == ("PATCH" if existing else "POST")
     spans = notes.blocks[1]["bulleted_list_item"]["rich_text"]
-    assert spans[0]["text"] == {"content": "claude.ai/artifact/…", "link": {"url": LINK}}
+    assert spans[0]["text"] == {"content": "[Taylor] Review the shared Claude artifact. "}
+    assert spans[1]["text"] == {"content": "Claude artifact", "link": {"url": LINK}}
     assert spans[-1]["text"]["link"]["url"] == THREAD_SOURCE
     assert post.call_args.kwargs["thread_ts"] == "100.123456"
     assert "Added" in post.call_args.kwargs["text"]
@@ -299,7 +307,7 @@ def test_link_first_finds_manual_entry_with_slack_mention_but_keeps_distinct_top
     notes.blocks = [block("heading_1", "Agenda"), item]
     asyncio.run(committee_agenda.handle(settings, envelope(text=LINK_FIRST)))
     assert not notes.writes and "Already" in post.call_args.kwargs["text"]
-    assert "Added" in agenda_notion.add_item(settings, AgendaRequest(DAY, f"New topic {LINK}"), SOURCE)
+    assert "Added" in save_item(settings, AgendaRequest(DAY, f"New topic {LINK}"), SOURCE)
     assert len(notes.writes) == 1
 
 
@@ -383,7 +391,7 @@ def test_no_false_success_or_blind_retry(setup, case, tmp_path, capsys):
 def test_parallel_additions_create_one_page(setup):
     settings, notes, _, _ = setup
     with ThreadPoolExecutor(2) as pool:
-        replies = list(pool.map(lambda i: agenda_notion.add_item(
+        replies = list(pool.map(lambda i: save_item(
             settings, AgendaRequest(DAY, f"item {i}"), SOURCE + str(i)), [1, 2]))
     assert all("Added" in message for message in replies)
     assert [verb for verb, _ in notes.writes] == ["POST", "PATCH"]
@@ -399,13 +407,14 @@ def test_resubmission_and_normalised_notion_rich_text(setup):
     notes.rows = [page()]
     notes.blocks = [block("heading_1", "Notes")]
     request = AgendaRequest(DAY, "Venue &amp; catering")
-    assert "Added" in agenda_notion.add_item(settings, request, SOURCE)
+    assert "Added" in save_item(settings, request, SOURCE)
     assert [b["type"] for b in notes.blocks] == ["heading_1", "heading_1", "bulleted_list_item"]
     assert notes.blocks[1]["heading_1"]["rich_text"][0]["plain_text"] == "Agenda"
     spans = notes.blocks[2]["bulleted_list_item"]["rich_text"]
-    spans[0]["text"]["content"] += spans.pop(1)["text"]["content"]
-    assert spans[0]["text"]["content"] == "Venue & catering · "
-    assert "Already" in agenda_notion.add_item(settings, request, SOURCE + "1")
+    assert spans[0]["text"]["content"] == "[Taylor] Discuss Venue & catering. "
+    spans[0]["text"]["content"] = "Discuss Venue & catering. "
+    spans.insert(0, {"type": "text", "text": {"content": "[Taylor] "}})
+    assert "Already" in save_item(settings, request, SOURCE + "1")
     assert len(notes.writes) == 1
 
 
@@ -421,9 +430,9 @@ def test_slack_notification_failure_releases_receipt_without_duplicate_writes(se
 def test_same_source_changed_content_does_not_attest_success(setup):
     settings, notes, _, _ = setup
     request = AgendaRequest(DAY, "Venue")
-    assert "Added" in agenda_notion.add_item(settings, request, SOURCE)
+    assert "Added" in save_item(settings, request, SOURCE)
     notes.blocks[-1]["bulleted_list_item"]["rich_text"][0]["text"]["content"] = "Changed"
-    reply = agenda_notion.add_item(settings, request, SOURCE)
+    reply = save_item(settings, request, SOURCE)
     assert "https://" not in reply and len(notes.writes) == 1
 
 
@@ -431,6 +440,177 @@ def test_web_link_never_selects_a_different_target(setup):
     settings, notes, _, _ = setup
     url = "https://www.notion.so/other-page?a=1&copy=2"
     request = AgendaRequest(DAY, f"Review <{url}|discussion>")
-    assert "Added" in agenda_notion.add_item(settings, request, SOURCE)
+    assert "Added" in save_item(settings, request, SOURCE)
     assert notes.blocks[-1]["bulleted_list_item"]["rich_text"][1]["text"]["link"]["url"] == url
     assert len(notes.writes) == 1 and notes.writes[0][1]["parent"] == page()["parent"]
+
+
+UPLOAD = "https://example.slack.com/files/U1/F123/venue.png"
+IMAGE = {"id": "F123", "title": "Venue floor plan", "mimetype": "image/png",
+         "permalink": UPLOAD + "?temporary=private", "url_private": "https://files.slack.com/private"}
+ADD = "<@UBOT> add to tonight’s committee agenda: "
+
+
+@pytest.mark.parametrize("topic,sentence", [
+    ("Should we accept the quote?", "Discuss whether to accept the quote."),
+    ("Can we review the proposal?", "Review the proposal."),
+    ("We would like to discuss the event calendar", "Discuss the event calendar."),
+    ("The venue quote", "Discuss the venue quote."),
+    ("Is the venue large enough?", "Is the venue large enough?"),
+    ("this <https://example.org|Venue options>", "Review “Venue options”."),
+    ("https://example.org/a.jpg and https://example.org/b.jpg", "Review the shared materials."),
+])
+def test_short_topics_do_not_need_a_model(topic, sentence):
+    assert agenda_format.prepare(topic, "Taylor").summary == sentence
+
+
+def test_display_name_is_single_line_and_cannot_add_labels_or_links():
+    assert agenda_format.prepare("budget", "Taylor]\n[Other").author == "Taylor Other"
+    assert agenda_format.prepare("budget", "unknown@example.test").author == "Slack member"
+
+
+def test_different_inaccessible_images_cannot_collapse_into_one_entry(setup, monkeypatch):
+    settings, notes, _, _ = setup
+    monkeypatch.setattr(slack_client, "get_file_info", Mock(return_value={}))
+    for suffix in ("1", "2"):
+        asyncio.run(committee_agenda.handle(settings, envelope(
+            text=ADD + "review the venue", files=[{"id": "F" + suffix}], ts=STAMP[:-1] + suffix)))
+    assert len(notes.writes) == 2
+
+
+def test_signed_upload_and_urls_have_one_summary_followed_by_links(setup):
+    _, notes, _, post = setup
+    text = ADD + f"review the venue layout <{LINK}|Floor plan> {LINK} <https://example.org/quote|Quote>"
+    asyncio.run(send(envelope(text=text, files=[IMAGE], subtype="file_share")))
+    assert len(notes.writes) == 1
+    assert agenda_notion._signature(notes.blocks[1]) == [
+        ("[Taylor] Review the venue layout. ", None), ("Floor plan", LINK),
+        (" · ", None), ("Quote", "https://example.org/quote"),
+        (" · ", None), ("Venue floor plan", UPLOAD), (" · ", None), ("Slack request", SOURCE),
+    ]
+    assert "private" not in json.dumps(notes.writes)
+    assert "Added" in post.call_args.kwargs["text"]
+    agenda_format.llm.chat.assert_not_awaited()
+
+
+def test_file_only_request_resolves_matching_metadata_and_keeps_first_author(setup, monkeypatch):
+    settings, notes, _, post = setup
+    lookup = Mock(return_value=IMAGE)
+    monkeypatch.setattr(slack_client, "get_file_info", lookup)
+    text = "<@UBOT> add this screenshot to tonight's agenda"
+    asyncio.run(send(envelope(text=text, subtype="file_share", files=[{"id": "F123"}])))
+    lookup.assert_called_once_with("F123")
+    assert agenda_notion._signature(notes.blocks[1])[0:2] == [
+        ("[Taylor] Review “Venue floor plan”. ", None), ("Venue floor plan", UPLOAD),
+    ]
+    asyncio.run(committee_agenda.handle(settings, envelope(
+        user="U2", text=text, files=[IMAGE], ts=STAMP[:-1] + "8")))
+    assert "Already" in post.call_args.kwargs["text"]
+    assert len(notes.writes) == 1
+    assert "[Alex]" not in json.dumps(notes.writes)
+
+
+@pytest.mark.parametrize("resolved", [
+    dict(IMAGE, id="FOTHER"), dict(IMAGE, permalink=UPLOAD.replace("F123", "FOTHER")),
+    dict(IMAGE, permalink=UPLOAD.replace("example.slack.com", "other.slack.com")),
+    dict(IMAGE, permalink="https://files.slack.com/private"), RuntimeError("unavailable"),
+])
+def test_inaccessible_upload_falls_back_to_signed_message_only(setup, monkeypatch, resolved):
+    _, notes, _, _ = setup
+    monkeypatch.setattr(slack_client, "get_file_info", Mock(side_effect=[resolved]))
+    asyncio.run(send(envelope(text=ADD + "review the room options", files=[{"id": "F123"}])))
+    assert agenda_notion._signature(notes.blocks[1]) == [
+        ("[Taylor] Review the room options. ", None), ("Slack request", SOURCE)]
+
+
+@pytest.mark.parametrize("change", [
+    {"subtype": "file_share", "files": []}, {"subtype": "file_share", "files": [{}]},
+    {"subtype": "file_share", "files": [IMAGE], "bot_id": "B1"},
+    {"subtype": "message_changed", "files": [IMAGE]}, {"type": "message", "files": [IMAGE]},
+])
+def test_upload_does_not_bypass_signed_mention_gate(change):
+    assert not committee_agenda.candidate(configured(), envelope(**change))
+
+
+def test_unapproved_user_cannot_trigger_metadata_or_summary(setup, monkeypatch):
+    settings, notes, _, _ = setup
+    lookup = Mock(side_effect=AssertionError)
+    monkeypatch.setattr(slack_client, "get_file_info", lookup)
+    monkeypatch.setattr(slack_client, "get_display_name", lookup)
+    asyncio.run(committee_agenda.handle(settings, envelope(
+        user="UOTHER", text=ADD + "consider the proposal " * 8, files=[{"id": "F1"}])))
+    lookup.assert_not_called()
+    agenda_format.llm.chat.assert_not_awaited()
+    assert not notes.calls
+
+
+def test_only_a_matching_preview_can_describe_a_link(setup):
+    _, notes, _, _ = setup
+    previews = [{"original_url": "https://other.test", "title": "Unrelated"},
+                {"original_url": LINK, "title": "Annual events ballot", "image_url": "https://other.test"}]
+    asyncio.run(send(envelope(text=LINK_FIRST, attachments=previews)))
+    assert agenda_notion._signature(notes.blocks[1])[:2] == [
+        ("[Taylor] Review “Annual events ballot”. ", None), ("Annual events ballot", LINK)]
+    assert "other.test" not in json.dumps(notes.writes)
+
+
+def test_verbose_topic_is_summarised_without_links_or_identity_and_retry_is_stable(setup, tmp_path):
+    settings, notes, _, post = setup
+    topic = "The venue can hold 150 people. Can we decide whether to book it before Friday?"
+    text = ADD + topic + " " + LINK
+    agenda_format.llm.chat.side_effect = [
+        Mock(content="Decide whether to book the 150-person venue before Friday."), TimeoutError()]
+    asyncio.run(send(envelope(text=text, files=[IMAGE])))
+    assert agenda_format.llm.chat.await_args.args[0][-1] == {"role": "user", "content": topic}
+    assert agenda_notion._signature(notes.blocks[1])[0] == (
+        "[Taylor] Decide whether to book the 150-person venue before Friday. ", None)
+    asyncio.run(committee_agenda.handle(settings, envelope(
+        text=text, files=[IMAGE], user="U2", ts=STAMP[:-1] + "8")))
+    assert "Already" in post.call_args.kwargs["text"] and len(notes.writes) == 1
+    assert all(len(json.loads(path.read_text())) == 64 for path in tmp_path.glob("*.topic"))
+
+
+@pytest.mark.parametrize("reply", [
+    TimeoutError(), "Discuss a quote. Also visit https://bad.test", "[Alex] Review this.",
+    "Review the $500 quote.", "Discuss @everyone", "Review " + "words " * 40,
+])
+def test_summary_failure_or_unsafe_output_uses_one_local_sentence(setup, reply):
+    _, notes, _, _ = setup
+    agenda_format.llm.chat.side_effect = [reply if isinstance(reply, Exception) else Mock(content=reply)]
+    text = ADD + "Review the venue quote. We also have a floor plan on file."
+    asyncio.run(send(envelope(text=text)))
+    assert agenda_notion._signature(notes.blocks[1]) == [
+        ("[Taylor] Review the venue quote. ", None), ("Slack request", SOURCE)]
+
+
+def test_prior_or_manually_enriched_entries_are_not_duplicated(setup):
+    settings, notes, _, post = setup
+    notes.rows = [page()]
+    item = block("bulleted_list_item", "[Taylor] Discuss the event calendar. ")
+    item["bulleted_list_item"]["rich_text"].extend([
+        {"type": "text", "text": {"content": "Ballot", "link": {"url": LINK}}, "plain_text": "Ballot"},
+        {"type": "text", "text": {"content": " · "}, "plain_text": " · "},
+        {"type": "mention", "plain_text": "Slack request"},
+    ])
+    old = block("bulleted_list_item", "venue quote · ")
+    old["bulleted_list_item"]["rich_text"].append({
+        "type": "text", "text": {"content": "Slack request", "link": {"url": SOURCE + "9"}}})
+    notes.blocks = [block("heading_1", "Agenda"), item, old]
+    for text in (LINK_FIRST, ADD + "venue quote"):
+        asyncio.run(committee_agenda.handle(settings, envelope(text=text)))
+        assert "Already" in post.call_args.kwargs["text"] and not notes.writes
+
+
+def test_changed_attribution_during_readback_cannot_prove_success(setup, monkeypatch):
+    _, notes, _, post = setup
+    write = agenda_notion._write
+
+    def changed(*args):
+        page_id = write(*args)
+        notes.blocks[1]["bulleted_list_item"]["rich_text"][0]["text"]["content"] = "[Other] Review it. "
+        return page_id
+
+    monkeypatch.setattr(agenda_notion, "_write", changed)
+    asyncio.run(send(envelope()))
+    assert "couldn't verify" in post.call_args.kwargs["text"]
+    assert len(notes.writes) == 1
