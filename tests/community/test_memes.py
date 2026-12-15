@@ -185,30 +185,34 @@ async def test_file_origin_size_and_animated_gif():
 
 
 @pytest.mark.parametrize("score,mode,expected", [
-    (8, "rewards", False), (10, "ratings", False), (9, "rewards", True), (10, "rewards", True),
+    (1, "rewards", 0), (5, "rewards", 0), (10, "ratings", 0),
+    (6, "rewards", 1), (7, "rewards", 2), (8, "rewards", 3),
+    (9, "rewards", 4), (10, "rewards", 10),
 ])
 async def test_threshold_and_ledger_confirmation(rig, score, mode, expected):
     rig.s.ROO_MEME_MODE = mode
     rig.tools.return_value = vote(score)
-    receipt = {"success": True, "points_awarded": 1, "ledger_id": 11}
+    receipt = {"success": True, "points_awarded": expected, "ledger_id": 11}
     with patch("roo.clients.mlai_backend.MLAIBackendClient.system_award_points") as award:
         award.return_value = receipt
         await rig.run()
-        assert award.await_count == int(expected)
-        assert rig.client.chat_update.call_count == int(expected)
+        assert award.await_count == int(expected > 0)
+        assert rig.client.chat_update.call_count == int(expected > 0)
         if expected:
             fields = award.await_args.kwargs
             assert fields["target_slack_id"] == POST["user"] and fields["admin_slack_id"] == ROOM.bot
-            assert fields["idempotency_key"].startswith("meme:") and fields["points"] == 1
+            assert fields["idempotency_key"].startswith("meme:") and fields["points"] == expected
             update = rig.client.chat_update.call_args.kwargs
-            assert update["text"].endswith("🏆 +1 point") and update["ts"] == "1797343329.200100"
+            unit = "point" if expected == 1 else "points"
+            assert update["text"].endswith(f"🏆 +{expected} {unit}")
+            assert update["ts"] == "1797343329.200100"
 
 
 async def test_reward_timeout_reuses_key_and_missing_receipt_never_announced(rig):
     rig.s.ROO_MEME_MODE = "rewards"
     rig.tools.return_value = vote(10)
     with patch("roo.clients.mlai_backend.MLAIBackendClient.system_award_points") as award:
-        award.side_effect = [TimeoutError(), {"success": True, "points_awarded": 1}]
+        award.side_effect = [TimeoutError(), {"success": True, "points_awarded": 10}]
         await rig.run()
         assert award.await_count == 2 and award.await_args_list[0] == award.await_args_list[1]
         rig.client.chat_update.assert_not_called()
@@ -223,20 +227,17 @@ async def test_rating_must_be_delivered_before_award(rig):
         award.assert_not_awaited()
 
 
-async def test_member_day_and_duplicate_images_survive_concurrent_posts_and_restart(rig):
+async def test_repeat_posts_and_images_are_deduplicated_but_distinct_memes_can_win(rig):
     import asyncio
-    from datetime import datetime
-    from roo.community.facts import ZONE
 
-    first = datetime(2026, 12, 16, 23, 59, tzinfo=ZONE).timestamp()
-    scene = SimpleNamespace(ts=str(first), room=ROOM.key, author="U1")
+    scene = SimpleNamespace(event_id=ROOM.original(ROOT), author="U1")
     attempts = await asyncio.gather(*(
-        asyncio.to_thread(rig.control.reserve_meme_reward, scene, [str(i)], first) for i in range(6)
+        asyncio.to_thread(rig.control.reserve_meme_reward, scene, [str(i)], NOW) for i in range(6)
     ))
     winner, = [i for i, key in enumerate(attempts) if key]
     control = Controls(rig.s, ROOM.key)
+    scene.event_id = ROOM.original("1797343328.000001")
+    assert control.reserve_meme_reward(scene, ["fresh"], NOW + 1)
     scene.author = "U2"
-    assert not control.reserve_meme_reward(scene, [str(winner)], first)
-    scene.author = "U1"
-    scene.ts = str(first + 61)
-    assert control.reserve_meme_reward(scene, ["fresh"], first + 61)
+    scene.event_id = ROOM.original("1797343329.000001")
+    assert not control.reserve_meme_reward(scene, [str(winner)], NOW + 2)

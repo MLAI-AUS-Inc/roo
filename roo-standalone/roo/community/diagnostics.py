@@ -23,6 +23,7 @@ _STAGES = {
     "meme_reward_limited", "meme_reward_confirmed", "meme_reward_unconfirmed",
     "meme_reward_notice_failed",
     *(f"meme_score_{score}" for score in range(1, 11)),
+    *(f"meme_points_{points}" for points in (1, 2, 3, 4, 10)),
 }
 
 

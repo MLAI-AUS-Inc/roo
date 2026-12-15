@@ -133,9 +133,15 @@ accepts a meme, Roo posts the score and one line in its thread. Ratings
 honour room mutes, tags-only mode and the shared model attempt limit.
 They run independently of quiet hours and volunteer joke quotas.
 
-In `rewards` mode, a successfully posted 9 or 10 can earn the author one
-point per Melbourne calendar day. Roo reserves the member-day and rendered
-image hashes under a file lock. Repeated images are ineligible for 30 days.
+In `rewards` mode each rated post can earn points for its author.
+
+| Score out of 10 | 1–5 | 6 | 7 | 8 | 9 | 10 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Points | 0 | 1 | 2 | 3 | 4 | 10 |
+
+Distinct memes by the same person can earn points on the same day. Roo
+reserves the post and rendered image hashes under a file lock. Reposts of
+rewarded images are ineligible for 30 days.
 Only a confirmed ledger receipt adds the trophy to Roo's reply. Ambiguous
 awards retain their reservation and require a ledger check before recovery.
 The diagnostics count skips, rejected responses, posted scores, failed

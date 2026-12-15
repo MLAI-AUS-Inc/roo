@@ -93,9 +93,8 @@ class Controls:
             s["sent"][digest(post_id)] = [now, digest(root), source]
 
     def reserve_meme_reward(self, scene, image_keys, now):
-        """Only one post can claim this member-day and these rendered images."""
-        day = datetime.fromtimestamp(float(scene.ts), ZONE).date()
-        key = digest(f"{scene.room}:{scene.author}:{day}")
+        """Reserve one award per Slack post, rejecting reposts of rewarded images."""
+        key = digest(scene.event_id)
         with self.state(now) as s:
             recent = {k: t for k, t in s.get("meme_rewards", {}).items() if t > now - 30 * 86400}
             if key in recent or any(k in recent for k in image_keys):
