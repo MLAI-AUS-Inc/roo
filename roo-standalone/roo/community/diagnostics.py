@@ -18,6 +18,11 @@ _STAGES = {
     "quote_denied", "joke_offered", "joke_rejected", "newer_reply", "channel_moved",
     "proposed_answer", "proposed_joke", "proposed_help", "proposed_correction",
     "sent_answer", "sent_joke", "sent_help", "sent_correction", "sent_control",
+    "meme_candidate", "meme_skipped", "meme_invalid", "meme_unavailable",
+    "meme_withdrawn", "meme_unknown", "sent_meme", "meme_model_called",
+    "meme_reward_limited", "meme_reward_confirmed", "meme_reward_unconfirmed",
+    "meme_reward_notice_failed",
+    *(f"meme_score_{score}" for score in range(1, 11)),
 }
 
 
