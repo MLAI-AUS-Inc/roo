@@ -163,6 +163,7 @@ class Settings(BaseSettings):
     ROO_ALLOWED_DM_USER_IDS: str = ""
     # Public read-only evidence service. Never an Admin brain credential.
     COMPANY_CONTEXT_URL: str = ""
+    COMPANY_CONTEXT_READ_API_KEY: str = ""
     COMPANY_CONTEXT_TIMEOUT_SECONDS: float = Field(default=15.0, ge=1, le=60)
     ORG_BRAIN_ENABLED: bool = False
     ORG_BRAIN_ACTIONS_ENABLED: bool = False

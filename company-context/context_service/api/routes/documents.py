@@ -5,14 +5,14 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 
 from ...clock import now
-from ..dependencies import audit, record, require_admin
+from ..dependencies import audit, record, require_admin, require_reader
 from ..schemas import DocumentInput, Publication
 
 router = APIRouter(prefix='/v1/documents')
 
 
 @router.get("")
-async def public_documents(request: Request):
+async def public_documents(request: Request, reader=Depends(require_reader)):
     app = request.app
     async with app.state.mutex:
         return {"items": [{k: d[k] for k in ("id", "title", "content", "updated_at")}

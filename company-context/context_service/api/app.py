@@ -2,9 +2,13 @@
 import asyncio
 from contextlib import asynccontextmanager, suppress
 import os
+import base64
+import hashlib
+import re
 from pathlib import Path
 
 from fastapi import FastAPI, Request
+from fastapi.staticfiles import StaticFiles
 
 from ..hindsight import Hindsight
 from ..storage import Registry
@@ -14,6 +18,7 @@ from .routes import admin, auth, documents, health, portal, recall
 
 
 def create_app(directory=None, backend=None, authentication=None):
+    index = Path(__file__).resolve().parents[2] / 'frontend' / 'out' / 'index.html'
     @asynccontextmanager
     async def lifespan(app):
         app.state.authentication = authentication or BackendLogin(
@@ -56,9 +61,11 @@ def create_app(directory=None, backend=None, authentication=None):
                     return JSONResponse({"detail": "Upload too large"}, status_code=413)
             request._body = bytes(body)
         response = await call_next(request)
+        inline_scripts = re.findall(rb'<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>', index.read_bytes(), re.S) if index.exists() else []
+        script_hashes = ' '.join("'sha256-" + base64.b64encode(hashlib.sha256(script).digest()).decode() + "'" for script in inline_scripts)
         response.headers.update({"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
-                                 "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
-                                 "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors 'none'"})
+                                 "Referrer-Policy": "same-origin", "X-Frame-Options": "DENY",
+                                 "Content-Security-Policy": f"default-src 'self'; script-src 'self' {script_hashes}; style-src 'self'; frame-ancestors 'none'"})
         return response
 
     app.include_router(auth.router)
@@ -67,6 +74,7 @@ def create_app(directory=None, backend=None, authentication=None):
     app.include_router(documents.router)
     app.include_router(admin.router)
     app.include_router(recall.router)
+    app.mount('/_next', StaticFiles(directory=index.parent / '_next', check_dir=False), name='frontend-assets')
     return app
 
 

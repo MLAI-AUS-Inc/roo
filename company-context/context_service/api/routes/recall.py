@@ -1,13 +1,14 @@
 """Routes for /v1/recall."""
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 
+from ..dependencies import require_reader
 from ..schemas import Query
 
 router = APIRouter(prefix='/v1/recall')
 
 
 @router.post("")
-async def recall(request: Request, payload: Query):
+async def recall(request: Request, payload: Query, reader=Depends(require_reader)):
     app = request.app
     async with app.state.mutex:
         active = {d["id"] for d in app.state.registry.data["documents"].values() if d["status"] == "published"}

@@ -4,7 +4,9 @@ Only the backend owns user identity and admin authority. Access tokens stay in
 this service's memory; browsers receive an opaque HttpOnly session cookie.
 """
 import base64
+import asyncio
 from dataclasses import dataclass
+from dataclasses import field
 import hashlib
 import secrets
 import time
@@ -32,6 +34,9 @@ class Session:
     access: str
     csrf: str
     expires: float
+    refresh: str = ''
+    access_expires: float = 0
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
 class BackendLogin:
@@ -106,8 +111,10 @@ class BackendLogin:
             packet = response.json()
             access = packet['access_token']
             expiry = packet['expires_in']
+            refresh = packet.get('refresh_token', '')
             if (packet.get('token_type') != 'Bearer' or not isinstance(access, str) or not access
-                    or len(access) > 4096 or type(expiry) is not int or not 0 < expiry <= 900):
+                    or len(access) > 4096 or type(expiry) is not int or not 0 < expiry <= 900
+                    or not isinstance(refresh, str) or len(refresh) > 4096):
                 raise ValueError('Invalid login response')
             await self.identity(access)
         except HTTPException:
@@ -117,8 +124,54 @@ class BackendLogin:
         if len(self.sessions) >= 2000:
             raise HTTPException(503, 'Sign-in busy. Please try again later.')
         session_id = secrets.token_urlsafe(32)
-        self.sessions[session_id] = Session(access, secrets.token_urlsafe(32), time.monotonic() + expiry)
-        return session_id, expiry
+        lifetime = 86400 if refresh else expiry
+        self.sessions[session_id] = Session(access, secrets.token_urlsafe(32), time.monotonic() + lifetime,
+                                            refresh=refresh, access_expires=time.monotonic() + expiry)
+        return session_id, lifetime
+
+    async def refresh_access(self, session_id, session):
+        async with session.lock:
+            if self.sessions.get(session_id) is not session:
+                raise HTTPException(401, 'Sign in again.')
+            if session.access_expires > time.monotonic() + 10:
+                return
+            if not session.refresh:
+                self.sessions.pop(session_id, None)
+                raise HTTPException(401, 'Sign in again.')
+            try:
+                response = await self.client.post(BACKEND_PATH + 'token/', data={
+                    'grant_type': 'refresh_token', 'client_id': self.client_id,
+                    'refresh_token': session.refresh,
+                })
+                if response.status_code in {400, 401, 403}:
+                    self.sessions.pop(session_id, None)
+                    raise HTTPException(401, 'Sign in again.')
+                response.raise_for_status()
+                packet = response.json()
+                access, refresh, expiry = packet['access_token'], packet['refresh_token'], packet['expires_in']
+                if (packet.get('token_type') != 'Bearer' or not isinstance(access, str) or not access or len(access) > 4096
+                        or not isinstance(refresh, str) or not refresh or len(refresh) > 4096
+                        or type(expiry) is not int or not 0 < expiry <= 900):
+                    raise ValueError('Invalid refresh response')
+                if self.sessions.get(session_id) is not session:
+                    await self.revoke_refresh(refresh)
+                    raise HTTPException(401, 'Sign in again.')
+                session.access, session.refresh, session.access_expires = access, refresh, time.monotonic() + expiry
+            except HTTPException:
+                raise
+            except Exception:
+                raise HTTPException(503, 'MLAI sign-in is temporarily unavailable.') from None
+
+    async def revoke_refresh(self, refresh):
+        if not refresh:
+            return
+        try:
+            await self.client.post(BACKEND_PATH + 'revoke_token/', data={
+                'client_id': self.client_id, 'token': refresh, 'token_type_hint': 'refresh_token',
+            }, timeout=2)
+        except Exception:
+            # Logout still clears the local session when the provider is unavailable.
+            pass
 
     async def authorize(self, request: Request):
         header = request.headers.get('Authorization', '')
@@ -136,6 +189,8 @@ class BackendLogin:
                     not secrets.compare_digest(request.headers.get('X-Context-CSRF', '').encode(), session.csrf.encode())):
                 raise HTTPException(403, 'Invalid request origin or CSRF token.')
         try:
+            if session.refresh and session.access_expires <= time.monotonic() + 10:
+                await self.refresh_access(session_id, session)
             return await self.identity(session.access)
         except HTTPException as exc:
             if exc.status_code in {401, 403}:

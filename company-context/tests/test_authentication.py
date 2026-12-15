@@ -13,6 +13,7 @@ from context_service.api.authentication import BackendLogin, SESSION_COOKIE
 from test_context import Memory
 
 ACCESS = 'synthetic-backend-access-token-not-a-real-credential'
+REFRESH = 'synthetic-refresh-token-not-a-real-credential'
 
 
 @pytest.fixture
@@ -22,13 +23,20 @@ def portal(tmp_path):
         state.requests.append(request)
         if state.outage:
             return httpx.Response(503, text='private-backend-error')
+        if request.url.path.endswith('/revoke_token/'):
+            assert parse_qs(request.content.decode())['token'] == [REFRESH]
+            return httpx.Response(200)
         if request.url.path.endswith('/token/'):
             values = parse_qs(request.content.decode())
             assert values['client_id'] == ['company-context']
+            if values['grant_type'] == ['refresh_token']:
+                assert values['refresh_token'] == [REFRESH]
+                return httpx.Response(200, json={'access_token': ACCESS, 'refresh_token': REFRESH,
+                                                 'token_type': 'Bearer', 'expires_in': 900})
             assert values['redirect_uri'] == ['https://context.test/auth/callback']
             state.verifier = values['code_verifier'][0]
             return httpx.Response(200, json=state.packet or {
-                'access_token': ACCESS, 'token_type': 'Bearer', 'expires_in': 900})
+                'access_token': ACCESS, 'refresh_token': REFRESH, 'token_type': 'Bearer', 'expires_in': 900})
         assert request.headers['Authorization'] == 'Bearer ' + ACCESS
         return httpx.Response(200, json={'id': '7', 'name': 'Administrator', 'is_superuser': state.admin, 'client_id': 'company-context', 'audience': state.audience, 'scope': 'profile'})
     auth = BackendLogin('https://backend.test', 'https://context.test', transport=httpx.MockTransport(handle))
@@ -65,13 +73,46 @@ def test_login_uses_pkce_and_keeps_backend_token_out_of_browser(portal):
     assert response.headers['Location'] == '/'
     cookie = response.headers['Set-Cookie']
     assert 'HttpOnly' in cookie and 'Secure' in cookie and 'SameSite=lax' in cookie
-    assert ACCESS not in cookie + response.text
+    assert ACCESS not in cookie + response.text and REFRESH not in cookie + response.text
     assert portal.client.cookies.get(SESSION_COOKIE) != ACCESS
     assert response.headers['Cache-Control'] == 'no-store'
     session = portal.client.get('/auth/session').json()
     assert session['authenticated'] is True and session['name'] == 'Administrator'
     assert ACCESS not in str(session)
     assert finish(portal, params).status_code == 400  # Callback is single-use.
+
+
+def test_expired_access_is_refreshed_and_revalidated_without_exposing_tokens(portal):
+    login(portal)
+    session = next(iter(portal.auth.sessions.values()))
+    session.access_expires = 0
+    result = portal.client.get('/auth/session')
+    assert result.status_code == 200 and result.json()['authenticated'] is True
+    assert REFRESH not in result.text and ACCESS not in result.text
+    refresh_requests = [r for r in portal.state.requests if b'grant_type=refresh_token' in r.content]
+    assert len(refresh_requests) == 1
+    assert portal.client.get('/v1/admin/documents').status_code == 200
+    assert len([r for r in portal.state.requests if b'grant_type=refresh_token' in r.content]) == 1
+
+
+def test_logout_revokes_refresh_token_and_clears_session(portal):
+    login(portal)
+    csrf = portal.client.get('/auth/session').json()['csrf_token']
+    response = portal.client.post('/auth/logout', headers={'Origin': 'https://context.test', 'X-Context-CSRF': csrf})
+    assert response.status_code == 200
+    assert any(r.url.path.endswith('/revoke_token/') for r in portal.state.requests)
+    assert not portal.auth.sessions
+
+
+def test_refresh_rechecks_admin_and_csrf_before_token_rotation(portal):
+    login(portal)
+    session = next(iter(portal.auth.sessions.values()))
+    session.access_expires = 0
+    assert portal.client.post('/v1/admin/recall', json={'query': 'test'}).status_code == 403
+    assert not any(b'grant_type=refresh_token' in request.content for request in portal.state.requests)
+    portal.state.admin = False
+    assert portal.client.get('/v1/admin/documents').status_code == 403
+    assert not portal.auth.sessions
 
 
 def test_invalid_state_missing_browser_binding_and_duplicate_params(portal):
@@ -119,7 +160,7 @@ def test_backend_privilege_revocation_and_outage_never_grant_access(portal):
     portal.state.outage = True
     denied = portal.client.get('/v1/admin/documents')
     assert denied.status_code == 503 and 'private-backend-error' not in denied.text
-    assert portal.client.get('/v1/documents').status_code == 200
+    assert portal.client.get('/v1/documents').status_code == 503
     portal.state.outage = False
     portal.state.admin = False
     assert portal.client.get('/v1/admin/documents').status_code == 403

@@ -32,6 +32,29 @@ class Hindsight:
     async def document(self, document_id):
         return await self.request("GET", f"/documents/{quote(document_id, safe='')}")
 
+    async def preview(self, content):
+        return await self.request("POST", "/memories/dry-run-extract", json={
+            "content": content, "context": "Admin-approved public MLAI company knowledge",
+        })
+
+    async def memories(self, document_id):
+        return await self.request("GET", "/memories/list", params={"document_id": document_id, "limit": 100})
+
+    async def bank_memories(self):
+        return await self.request("GET", "/memories/list", params={"limit": 1000})
+
+    async def bank_graph(self):
+        return await self.request("GET", "/graph", params={"limit": 1000})
+
+    async def operations(self, offset=0, limit=100, status=None):
+        params = {"offset": offset, "limit": limit}
+        if status:
+            params['status'] = status
+        return await self.request("GET", "/operations", params=params)
+
+    async def graph(self, document_id):
+        return await self.request("GET", "/graph", params={"document_id": document_id, "limit": 100})
+
     async def delete(self, document_id):
         try:
             return await self.request("DELETE", f"/documents/{quote(document_id, safe='')}")

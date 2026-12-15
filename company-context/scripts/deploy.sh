@@ -31,6 +31,7 @@ values={
  'HINDSIGHT_API_DATABASE_URL':f'postgresql://context:{password}@postgres:5432/context',
  'HINDSIGHT_API_LLM_API_KEY':key,
  'HINDSIGHT_API_LLM_MODEL':'gpt-6-luna',
+ 'HINDSIGHT_API_LLM_OUTPUT_LANGUAGE':'English',
  'HINDSIGHT_API_EMBEDDINGS_PROVIDER':'openai',
  'HINDSIGHT_API_EMBEDDINGS_OPENAI_MODEL':'text-embedding-3-small',
  'HINDSIGHT_API_EMBEDDINGS_OPENAI_DIMENSIONS':'384',
@@ -52,6 +53,11 @@ for setting in CONTEXT_AUTH_BACKEND_URL CONTEXT_PUBLIC_URL; do
     exit 1
   fi
 done
+read_key=$(sed -n 's/^CONTEXT_READ_API_KEY=//p' "$env_file")
+if [ "${#read_key}" -lt 32 ]; then
+  echo 'Configure a dedicated CONTEXT_READ_API_KEY (at least 32 characters) and the same COMPANY_CONTEXT_READ_API_KEY in Public Roo before deployment.' >&2
+  exit 1
+fi
 test "$(stat -c %a "$env_file")" = 600
 test "$(sed -n 's/^HINDSIGHT_IMAGE=//p' "$env_file")" = "$image"
 cd "$release"

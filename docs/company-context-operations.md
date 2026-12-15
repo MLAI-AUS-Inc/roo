@@ -149,7 +149,11 @@ Published-source reads require no admin credentials. Protected API clients may
 also present a valid dedicated backend bearer token; generic JWTs, Chat tokens
 and former static admin tokens are rejected. Unknown input fields (including bank, roles
 or permissions), oversized input and malformed IDs fail closed. The bank is chosen
-server-side. Public Roo receives only `COMPANY_CONTEXT_URL` and a timeout.
+server-side. Provision a random `CONTEXT_READ_API_KEY` of at least 32 characters
+in Company Context's private environment and set the same value as
+`COMPANY_CONTEXT_READ_API_KEY` in Public Roo. This key grants published-source
+reads only; it cannot manage documents or access the admin API. Without it,
+Roo's knowledge requests fail closed. Keep it separate from admin credentials.
 
 ## Deployment path
 

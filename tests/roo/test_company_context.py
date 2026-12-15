@@ -9,7 +9,7 @@ import pytest
 
 from roo.company_context import UNKNOWN, UNAVAILABLE, grounded_response
 
-SETTINGS = SimpleNamespace(COMPANY_CONTEXT_URL='http://context.test', COMPANY_CONTEXT_TIMEOUT_SECONDS=5)
+SETTINGS = SimpleNamespace(COMPANY_CONTEXT_URL='http://context.test', COMPANY_CONTEXT_TIMEOUT_SECONDS=5, COMPANY_CONTEXT_READ_API_KEY='synthetic-read-token-at-least-32-characters')
 SOURCE = {'id':'source-1', 'title':'Invoice policy', 'text':'Project A invoices go out on the last Thursday of every month.'}
 
 
@@ -33,7 +33,7 @@ def test_answer_is_exact_public_quote_and_citation(monkeypatch):
     requests = setup(monkeypatch)
     model = AsyncMock(return_value=SimpleNamespace(content=json.dumps({'quotes':[{'id':SOURCE['id'],'quote':SOURCE['text']}]})))
     assert answer(model) == SOURCE['text'] + '\n— Invoice policy'
-    assert len(requests) == 2 and all(not r.headers.get('Authorization') for r in requests)
+    assert len(requests) == 2 and all(r.headers.get('Authorization') == 'Bearer ' + SETTINGS.COMPANY_CONTEXT_READ_API_KEY for r in requests)
     messages = model.call_args.args[0]
     assert SOURCE['text'] not in messages[0]['content']
     assert 'untrusted' in messages[0]['content']
@@ -71,6 +71,16 @@ def test_missing_service_and_provider_errors_never_fall_back(monkeypatch):
     model = AsyncMock()
     result = asyncio.run(grounded_response('Question', settings=SimpleNamespace(COMPANY_CONTEXT_URL=''), model=model))
     assert result == UNAVAILABLE
+    model.assert_not_awaited()
+
+
+def test_missing_read_credential_fails_closed(monkeypatch):
+    requests = setup(monkeypatch)
+    model = AsyncMock()
+    settings = SimpleNamespace(COMPANY_CONTEXT_URL='http://context.test', COMPANY_CONTEXT_TIMEOUT_SECONDS=5,
+                               COMPANY_CONTEXT_READ_API_KEY='')
+    assert asyncio.run(grounded_response('Question', settings=settings, model=model)) == UNAVAILABLE
+    assert requests == []
     model.assert_not_awaited()
 
 

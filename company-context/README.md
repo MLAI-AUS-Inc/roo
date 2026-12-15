@@ -4,6 +4,67 @@ Company Context is MLAI's shared knowledge service. It gives Roo a foundation fo
 answering company questions from curated evidence, and gives administrators a
 place to publish and maintain that knowledge.
 
+The management portal is a Next.js application in `frontend/`, served by the
+Company Context API. To build it locally (Node.js 22.12+ required):
+
+```bash
+cd company-context/frontend
+npm ci
+npm run build
+```
+
+Then start the API from the `company-context` directory with
+`uvicorn context_service.api.app:app --host 127.0.0.1 --port 8090` and open
+`http://127.0.0.1:8090`. Rebuild after changing the frontend. The Docker image
+builds the portal automatically. Configure authentication, storage, and
+Hindsight as described in the operations guide before managing knowledge.
+
+The portal includes Hindsight Control Plane Constellation, button, card, input,
+textarea, tabs and table components from upstream commit
+`1c80461ed96d35b879595406b55045b8a9b3055a`.
+Their copyright and MIT license are in `frontend/HINDSIGHT-LICENSE`.
+The browser sends an HttpOnly session cookie to Company Context; the service
+holds the MLAI access token and validates it with Unified Auth for every
+protected request. Cookie-authenticated mutations also require an origin and
+CSRF token check. Published read and recall endpoints require the separate
+read-only service key for Roo, or an authenticated admin session.
+The server keeps access and rotating refresh tokens in process memory; the
+browser receives an opaque HttpOnly cookie. Access tokens refresh as needed for
+up to 24 hours and admin authority is revalidated on each protected request.
+Logout attempts to revoke the refresh token. Restarting the service clears all
+sessions and requires sign-in again.
+
+Signed-in administrators can inspect a published document's stored memories,
+run a recall query against published sources, and review publication activity.
+Memory inspection requires Hindsight's `memories/list` endpoint. Recall displays
+matching memory facts; it does not generate an answer from Roo.
+The Memories, Graph and Entities views span published sources; graph nodes are
+independently checked against published memory IDs. Operations lists only
+documents managed by Company Context, with sanitized upstream status details.
+The bank views inspect up to 1,000 memories.
+Hindsight is configured with `HINDSIGHT_API_LLM_OUTPUT_LANGUAGE=English` so
+generated facts and entity names stay in English. Original uploaded text is
+retained separately. Changing this setting does not rewrite existing memories;
+affected documents must be reprocessed.
+Memory tags can be filtered in the portal. Entity relationships show
+co-occurrence in published memories with supporting evidence; they are not
+claims of a verified relationship. Operation history is paginated from
+Hindsight and restricted to records that can be associated with Company
+Context documents. Unattributed operations are omitted.
+
+For frontend development, start the API from the repository root with
+`./company-context/scripts/run-local.sh`, then run `npm run dev` from
+`company-context/frontend` and open the Next.js URL. The script uses
+`company-context/.venv`, or an active Python virtual environment;
+install `company-context/requirements.txt` in that interpreter first. It uses
+local Django on port 8000 and stores the registry in `company-context/data`.
+Its environment variables can be overridden before starting it. Next.js
+proxies API and login requests to port 8010. To test sign-in through Next.js,
+set the API's `CONTEXT_PUBLIC_URL` to the exact frontend origin and register that
+origin's `/auth/callback` with Unified Auth. The script defaults Hindsight to
+`127.0.0.1:8888`; expose or otherwise configure a running Hindsight service
+there to enable ingestion and retrieval.
+
 ## Service architecture
 
 ```mermaid

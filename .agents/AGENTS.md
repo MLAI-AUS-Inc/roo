@@ -14,8 +14,6 @@ repository root.
   jobs, or call live external services unless the user explicitly requests the
   external action.
 - Never use production tokens in tests or local development.
-- Never create, run, or apply a database migration without explicit approval
-  for that specific migration, including migrations invoked indirectly.
 - Treat runtime skills as executable capabilities, not passive prompt text.
 
 ## Working directory and commands

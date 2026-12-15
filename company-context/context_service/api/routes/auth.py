@@ -26,7 +26,10 @@ async def callback(request: Request):
         raise HTTPException(400, 'Invalid sign-in callback.')
     session_id, expiry = await auth.finish(request.cookies.get(LOGIN_COOKIE, ''), params['state'], params['code'])
     # Replace only this browser's old session, without affecting other users.
-    auth.sessions.pop(request.cookies.get(SESSION_COOKIE, ''), None)
+    removed = auth.sessions.pop(request.cookies.get(SESSION_COOKIE, ''), None)
+    if removed:
+        async with removed.lock:
+            await auth.revoke_refresh(removed.refresh)
     response = RedirectResponse('/', status_code=303)
     response.delete_cookie(LOGIN_COOKIE, path='/auth', secure=auth.secure, httponly=True, samesite='lax')
     response.set_cookie(SESSION_COOKIE, session_id, max_age=expiry, httponly=True, secure=auth.secure, samesite='lax', path='/')
@@ -58,7 +61,10 @@ async def logout(request: Request):
         if (request.headers.get('Origin') != auth.public_url or
                 not secrets.compare_digest(request.headers.get('X-Context-CSRF', '').encode(), current.csrf.encode())):
             raise HTTPException(403, 'Invalid request origin or CSRF token.')
-    auth.sessions.pop(request.cookies.get(SESSION_COOKIE, ''), None)
+    removed = auth.sessions.pop(request.cookies.get(SESSION_COOKIE, ''), None)
+    if removed:
+        async with removed.lock:
+            await auth.revoke_refresh(removed.refresh)
     response = JSONResponse({'authenticated': False})
     response.delete_cookie(SESSION_COOKIE, path='/', secure=auth.secure, httponly=True, samesite='lax')
     return response

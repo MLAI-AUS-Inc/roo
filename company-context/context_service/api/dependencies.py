@@ -1,5 +1,7 @@
 """Shared request authorization and registry helpers."""
 from uuid import UUID
+import os
+import secrets
 
 from fastapi import HTTPException, Request
 
@@ -9,6 +11,17 @@ from ..clock import now
 async def require_admin(request: Request):
     user = await request.app.state.authentication.authorize(request)
     return "mlai:" + user["id"]
+
+
+async def require_reader(request: Request):
+    """Accept the dedicated read-only service key or an authorized admin."""
+    configured = os.environ.get('CONTEXT_READ_API_KEY', '')
+    header = request.headers.get('Authorization', '')
+    scheme, separator, candidate = header.partition(' ')
+    if (configured and len(configured) >= 32 and separator and scheme.lower() == 'bearer'
+            and secrets.compare_digest(candidate.encode(), configured.encode())):
+        return 'service:reader'
+    return await require_admin(request)
 
 
 def record(app, document_id):
