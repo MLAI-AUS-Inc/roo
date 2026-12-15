@@ -26,7 +26,7 @@ from .config import get_settings, Settings, validate_runtime_security
 from .timesheet_commands import enqueue as enqueue_timesheet, enqueue_event as enqueue_timesheet_event
 from .invoice_commands import enqueue as enqueue_invoice, enqueue_event as enqueue_invoice_event
 from .agent import RooAgent, get_agent
-from . import manual_time
+from . import committee_agenda, manual_time
 from .points_confirmation_delivery import points_confirmation_retry_loop
 from .addressing import (
     candidate_reason_for_message,
@@ -3405,6 +3405,10 @@ async def slack_events(
             request,
             _handle_chat_dm(_with_slack_delivery_context(event, payload)),
         )
+        return _slack_event_response(request, work_pending=True)
+
+    if committee_agenda.candidate(settings, payload):
+        _start_slack_event_task(request, committee_agenda.handle(settings, payload))
         return _slack_event_response(request, work_pending=True)
 
     if event_type in {"app_mention", "message"} and parse_coworking_mention(str(event.get("text") or "")) is not None:

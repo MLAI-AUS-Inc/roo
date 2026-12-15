@@ -48,6 +48,7 @@ jobs:
           python -m pytest ../tests/roo/test_community_chat_trial.py -q
           python -m pytest ../tests/roo/test_community_thread_history.py -q
           python -m pytest ../tests/roo/test_conversation_replies.py -q
+          python -m pytest ../tests/roo/test_committee_agenda.py -q
           python -m pytest ../tests/roo/test_prompt_trust_boundaries.py -q
           python -m pytest ../tests/roo/test_capability_honesty.py::test_agenda_reply_screen_accepts_curly_apostrophe_disclosure ../tests/roo/test_capability_honesty.py::test_agenda_reply_screen_rejects_observed_unsupported_redirects ../tests/roo/test_capability_honesty.py::test_unverified_agenda_success_is_not_delivered -q
 

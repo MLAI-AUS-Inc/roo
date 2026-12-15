@@ -1,0 +1,99 @@
+# Adding committee agenda items from Slack
+
+In the configured committee channel, mention the actual Roo bot and include the date
+and the topic or link in one message. For example,
+
+- `Hey @Roo, can we add this to the agenda for the committee meeting tonight? https://example.org/proposal`
+- `@Roo put the venue quote on tomorrow's committee agenda`
+- `@Roo add to next Thursday's committee meeting agenda: discuss sponsorship options`
+- `@Roo add to the committee agenda for 2027-01-12: confirm the AGM date`
+
+An approved member's explicit request authorizes one addition. Roo uses the Slack
+message timestamp in `TIMEZONE` (default `Australia/Melbourne`). “Next Thursday”
+means the next occurrence strictly after the message date. For uncertain dates,
+use YYYY-MM-DD. If the request is missing a date or item, send another complete
+mention. Roo does not import discussion history, fetch links or read attachments.
+
+Roo looks in one Notion data source for the ISO date in the `Name` title.
+The creation timestamp can precede the meeting by weeks. The expected title is
+`YYYY-MM-DD Meeting Notes`. Ambiguous results, conflicting titles, locked pages
+and ambiguous Agenda headings stop the write. Keep this naming convention,
+since a differently formatted date could be missed.
+
+- With a match, Roo inserts a bullet at the end of the top-level Agenda section,
+  before any following heading. If Agenda is absent, Roo appends the heading too.
+- With no match, Roo creates the dated note with the Agenda heading and first
+  bullet together. This reproduces the structure of Pre Meeting Notes without
+  applying an asynchronous template.
+- Each bullet links back to the Slack request. Roo reads the note back before
+  replying in the originating thread with a link to the verified bullet. The
+  reply contains no other meeting content. An identical Roo topic and links
+  already present on that date get the existing link.
+
+## Setup
+
+This is a separate, disabled-by-default Public Roo command. DMs, implicit
+responses, bot messages, Chat relays, model tool calls, Admin Roo and the internal
+mention endpoint have no write path. The signed Slack event handler checks the
+workspace, channel, actual app identity, current bot membership, sharing status,
+member allowlist and Slack permalink. Use a channel whose full audience may
+receive links to committee notes. Use a Notion destination whose audience may
+see the supplied item and its Slack source. Review the member list when roles
+change. Existing Slack scopes cover the command.
+
+1. Create a dedicated [internal Notion connection](https://developers.notion.com/guides/connections-and-tokens/internal-connections)
+   with only [Read content and Insert content](https://developers.notion.com/reference/capabilities).
+   Grant it access only to the Meeting Notes database. Keep personal MCP access,
+   administrative credentials and other integrations separate.
+2. From the database's data sources, copy the ID of the Meeting Notes data source
+   whose title property is `Name`. Use the data source UUID, distinct from
+   the database, view and template IDs. Never accept a destination from Slack.
+3. Configure the [public environment](../roo-standalone/.env.example) using
+   the approved Slack team, one channel and comma-separated member IDs.
+   Keep the feature off during setup.
+
+```dotenv
+COMMITTEE_AGENDA_ENABLED=false
+COMMITTEE_AGENDA_SLACK_TEAM_ID=
+COMMITTEE_AGENDA_SLACK_CHANNEL_ID=
+COMMITTEE_AGENDA_SLACK_USER_IDS=
+COMMITTEE_AGENDA_DATA_SOURCE_ID=
+COMMITTEE_AGENDA_DIR=data/committee-agenda
+```
+
+4. Provision the connection token as a single line in `notion-token` in that
+   private directory (directory mode 0700, file mode 0600, owned by Roo).
+   The [public Compose service](../infra/docker-compose.yml) uses
+   `/app/data/committee-agenda/notion-token` on the existing persistent volume.
+   Keep the token out of chat, Git, shared environment files, logs and shell
+   history. Use separate development credentials and a disposable notes database
+   for any approved integration test.
+5. Set `COMMITTEE_AGENDA_ENABLED=true` for the approved deployment and
+   recreate the public service through its normal release process. No schema
+   change is needed. Disable the flag and redeploy to stop new commands.
+   Revoke the Notion connection to withdraw access.
+
+The API client pins `2026-03-11` and uses the
+[data source query](https://developers.notion.com/reference/query-a-data-source),
+[create page](https://developers.notion.com/reference/post-page) and
+[append block children](https://developers.notion.com/reference/patch-block-children)
+endpoints. It never replaces the page or modifies existing blocks.
+
+## Recovery and checks
+
+Use a single host with a shared persistent directory for all Roo writers. A
+per-date lock serializes additions. Before a write, Roo saves a digest of the
+expected item in `<data-source-uuid>-<YYYY-MM-DD>.pending`. A timeout, failed
+read-back or interruption leaves the reservation in place. The next request
+rechecks the agenda. If the expected item is visible, normal operation resumes.
+If not, Roo pauses additions for that date. An operator should inspect the
+correct note and Slack request, confirm the original write has finished and
+resolve any partial content before clearing that specific reservation while
+writes are disabled. Keep the directory across restarts.
+
+Run the offline tests with the repository's test environment from `roo-standalone`.
+
+```sh
+python -m pytest ../tests/roo/test_committee_agenda.py -q
+python -m pytest ../tests/roo/test_conversation_replies.py -q
+```

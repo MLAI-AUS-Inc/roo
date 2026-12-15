@@ -4,6 +4,15 @@ A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
 
+## 2026-12-15
+
+- Added [committee agenda additions](docs/committee-agenda.md) for signed
+  Slack mentions by approved members. Verified the Notion title and heading
+  structure read-only. The new offline suite covers the dated note, link
+  preservation, read-back, access checks, concurrent requests and interrupted
+  writes. All 71 cases and 797 related checks passed. Skill lint found no
+  errors. The feature remains off. No live writes or migrations were run.
+
 ## 2026-12-14
 
 - Set the isolated GPT-5.4 mini worker's reasoning effort to `none`. A
