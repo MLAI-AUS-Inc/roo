@@ -657,3 +657,9 @@ are labelled as such.
 - Restored respond_in_chat for immediate conversation replies; added the default public company-context-lookup skill for read-only published knowledge retrieval. The existing router resolves contextual references into a self-contained query, with no extra routing call. Slack context reaches the answer model as untrusted context and is not sent to the retrieval API.
 - Preserved source-quote validation, post-generation publication rechecks, private Admin separation and unavailable-skill denial. Updated routing examples, environment guidance and operations documentation.
 - Verified 436 distinct offline routing, lookup, community, skill contract and permission tests across isolated suites. The service's 41 API/auth/deployment tests also passed (portal asset check excluded in this checkout; production portal build and 42 service checks passed in the earlier prepared checkout). No migrations, live model calls or deployments were run.
+
+
+## Company Context PR consolidation
+
+- Compared Unified Auth PR #383 with combined portal/lookup PR #375. The API organization, provider integration and worker changes are preserved in the combined branch; the newer portal replaces the static UI.
+- Restored the Unified Auth naming and register_unified_auth_client setup command from #383. Documentation-only follow-up; validated diff whitespace and command against the backend management command.

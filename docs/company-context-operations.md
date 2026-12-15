@@ -47,7 +47,7 @@ app's registry, mutation lock and backend through request state.
 The portal accepts pasted text and UTF-8 `.txt`/`.md` uploads up to 24,000
 characters. PDF/OCR and additional source connectors are not implemented.
 
-Click **Sign in with MLAI**. The browser goes to MLAI's shared Django
+Click **Sign in with MLAI**. The browser goes to MLAI's unified Django
 login screen; credentials are entered there, never into Company Context. Shared login accepts active MLAI users; Company Context's admin policy requires
 a current Django superuser. Staff-only accounts,
 Points Admin membership and Chat credentials do not confer curator authority.
@@ -79,7 +79,7 @@ MLAI_SHARED_AUTH_ENABLED=true
 Register Company Context as a client of the shared toolkit provider:
 
 ```bash
-python manage.py register_shared_auth_client --client-id company-context \
+python manage.py register_unified_auth_client --client-id company-context \
   --name "Company Context" --redirect-uri https://context.example.org/auth/callback
 ```
 
@@ -87,7 +87,7 @@ Replace the example domains with the provisioned hosts. Backend support and the
 approved Django OAuth Toolkit provider schema must be deployed first. Clients,
 codes, token replay protection, refresh and revocation use the toolkit's database
 models. Chat keeps its current authentication flow and is not registered or migrated.
-The shared provider authenticates the user; this service checks the returned
+The unified provider authenticates the user; this service checks the returned
 `is_superuser`, client ID and audience before permitting administration.
 Remove obsolete `CONTEXT_ADMIN_TOKENS`; static admin tokens are no longer accepted.
 For local Docker, use `http://host.docker.internal:8001` as `CONTEXT_AUTH_BACKEND_URL`,
@@ -131,7 +131,7 @@ No retrieval or answer caches are used.
 | Route | Authority | Purpose |
 | --- | --- | --- |
 | `GET /` | Public | Library and admin portal shell |
-| `GET /auth/login` | Public | Start Shared Django sign-in with state and PKCE |
+| `GET /auth/login` | Public | Start Unified Django sign-in with state and PKCE |
 | `GET /auth/callback` | Bound one-time handoff | Exchange code; set HttpOnly session |
 | `GET /auth/session` | Session cookie | Current admin identity and CSRF token |
 | `POST /auth/logout` | Session and CSRF | Remove this portal session |
