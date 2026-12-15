@@ -35,11 +35,14 @@ def _text(content: str, url: str | None = None) -> dict:
 
 def _bullet(entry: Entry, source: str) -> dict:
     """Notion text spans keep authors, prose and link destinations independent."""
-    spans = [_text(f"[{entry.author}] {entry.summary} ")]
+    spans = []
     for label, url in entry.references:
         spans.extend([_text(label, url), _text(" · ")])
     spans.append(_text("Slack request", source))
-    return {"object": "block", "type": "bulleted_list_item", "bulleted_list_item": {"rich_text": spans}}
+    references = {"object": "block", "type": "bulleted_list_item", "bulleted_list_item": {"rich_text": spans}}
+    return {"object": "block", "type": "bulleted_list_item", "bulleted_list_item": {
+        "rich_text": [_text(f"[{entry.author}] {entry.summary}")], "children": [references],
+    }}
 
 
 def _identifier(obj: dict) -> str:
@@ -122,10 +125,40 @@ def _section(blocks: list[dict]) -> list[dict]:
     return blocks[start:end] if start is not None else []
 
 
+def _read_references(client: httpx.Client, block: dict) -> None:
+    """Notion returns children separately. Read only the first indented reference row."""
+    item = block.get("bulleted_list_item")
+    if not item or not block.get("has_children") or "children" in item:
+        return
+    parent = _identifier(block)
+    data = _results(client.get(f"blocks/{parent}/children", params={"page_size": 1}))
+    rows = data["results"]
+    if len(rows) != 1:
+        raise AgendaConflict
+    child = rows[0]
+    if (child.get("object") != "block" or child.get("in_trash") is not False
+            or child["parent"].get("type") != "block_id"
+            or str(UUID(child["parent"]["block_id"])) != parent):
+        raise AgendaConflict
+    item["children"] = rows
+
+
+def _spans(block: dict) -> list[dict]:
+    """Retain the previous inline fingerprint if a member indents the references."""
+    item = block.get("bulleted_list_item", {})
+    spans = item.get("rich_text", [])
+    children = item.get("children", [])
+    if children:
+        links = children[0].get("bulleted_list_item", {}).get("rich_text", [])
+        if links:
+            return [*spans, _text(" "), *links]
+    return spans
+
+
 def _signature(block: dict) -> list[tuple[str, str | None]]:
     """Compare text and link targets even when Notion coalesces adjacent spans."""
     result = []
-    for span in block.get("bulleted_list_item", {}).get("rich_text", []):
+    for span in _spans(block):
         if span.get("type") != "text":
             return []
         value = span["text"]
@@ -143,7 +176,10 @@ def _fingerprint(block: dict) -> str:
 
 def _same_link_item(block: dict, target: str) -> bool:
     """Recognise a standalone resubmission, including a hand-written Slack mention."""
-    spans = block.get("bulleted_list_item", {}).get("rich_text", [])
+    item = block.get("bulleted_list_item", {})
+    spans = item.get("rich_text", [])
+    if spans and item.get("children") and re.match(r"^\[[^]]+\] ", spans[0].get("plain_text", "")):
+        spans = item["children"][0].get("bulleted_list_item", {}).get("rich_text", [])
     if (len(spans) >= 3 and spans[-1].get("plain_text") == "Slack request"
             and spans[-2].get("plain_text") == " · "):
         spans = spans[:-2]
@@ -166,17 +202,24 @@ def _legacy_topic(item: str) -> list[tuple[str, str | None]]:
     return spans
 
 
-def _receipt(page: str, blocks: list[dict], bullet: dict, title: str, *, added: bool,
+def _receipt(client: httpx.Client, page: str, blocks: list[dict], bullet: dict, title: str, *, added: bool,
              previous: str = "", standalone: str = "", legacy: tuple = ()) -> str | None:
     """Only a matching bullet and Slack source in the right section prove success."""
     expected = _signature(bullet)
     section = _section(blocks)
     for block in blocks:
         actual = _signature(block)
+        # Avoid reading unrelated subpages or discussion notes. For read-back
+        # the exact name and sentence must already match before reading links.
+        if (block in section and len(actual) == 1 and not actual[0][1]
+                and (previous or actual[0][0] == expected[0][0].rstrip()
+                     or (standalone and re.match(r"^\[[^]]+\] ", actual[0][0])))):
+            _read_references(client, block)
+            actual = _signature(block)
         # New writes always require exact read-back including author, references and source.
         existing = not added and (
             (previous and _fingerprint(block) == previous)
-            or (standalone and _same_link_item(block, standalone))
+            or (standalone and not previous and _same_link_item(block, standalone))
             or (legacy and actual and tuple(actual[:-1]) == legacy
                 and actual[-1][0] == "Slack request" and actual[-1][1])
         )
@@ -220,7 +263,15 @@ def _save_locked(client: httpx.Client, data_source: str, request: AgendaRequest,
     if pending.exists():
         # Even a different incoming request can verify a previously lost response.
         reservation = json.loads(pending.read_text())
-        if not any(_fingerprint(block) == reservation for block in section):
+        for block in section:
+            if _fingerprint(block) == reservation:
+                break
+            spans = _signature(block)
+            if len(spans) == 1 and re.match(r"^\[[^]]+\] ", spans[0][0]):
+                _read_references(client, block)
+                if _fingerprint(block) == reservation:
+                    break
+        else:
             return _UNCERTAIN
         pending.unlink()
     # A retry may render differently. Bind the original topic and URLs to the
@@ -232,7 +283,7 @@ def _save_locked(client: httpx.Client, data_source: str, request: AgendaRequest,
     if page:
         legacy = _legacy_topic(request.item)
         receipt = _receipt(
-            page, blocks, bullet, title, added=False,
+            client, page, blocks, bullet, title, added=False,
             previous=json.loads(index.read_text()) if index.exists() else "",
             standalone=urls[0] if not entry.topic and not entry.file_ids and len(urls) == 1 else "",
             legacy=tuple(legacy) if not entry.file_ids else (),
@@ -257,7 +308,7 @@ def _save_locked(client: httpx.Client, data_source: str, request: AgendaRequest,
         if delay:
             time.sleep(delay)
         if _find_note(client, data_source, request) == page:
-            receipt = _receipt(page, _blocks(client, page), bullet, title, added=True)
+            receipt = _receipt(client, page, _blocks(client, page), bullet, title, added=True)
             if receipt:
                 pending.unlink()
                 return receipt

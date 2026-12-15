@@ -20,11 +20,13 @@ line in the same message. Slack's shortened label keeps its original URL.
 
 ## What goes in the note
 
-Each bullet starts with the requester's Slack display name in square brackets,
-followed by one sentence, any supplied references and a link to the request.
+Each bullet starts with the requester's Slack display name in square brackets
+and one sentence. The first indented bullet contains the supplied references
+and a link to the request.
 For example, a message with a proposal and an uploaded floor plan might produce
 
-- \[Taylor\] Discuss whether to book the venue. [Proposal](https://example.org/proposal) · Floor plan · Slack request
+- \[Taylor\] Discuss whether to book the venue.
+  - [Proposal](https://example.org/proposal) · Floor plan · Slack request
 
 Include a few words about the decision or topic for the most useful summary.
 Roo can use a matching Slack preview title, link label or filename. With an
@@ -54,12 +56,14 @@ since a differently formatted date could be missed.
 - With no match, Roo creates the dated note with the Agenda heading and first
   bullet together. This reproduces the structure of Pre Meeting Notes without
   applying an asynchronous template.
-- Each bullet links back to the Slack request. Roo reads the note back before
+- Roo writes both levels together and checks the sentence, references and
+  Slack request in Notion before
   replying in the originating thread with a link to the verified bullet. The
   reply contains no other meeting content. An identical Roo topic and links
   already present on that date get the existing link and keep the original
   credit, even if another member asks. For a standalone
   web link, the URL identifies the item even when its display label changes.
+  Roo also recognises earlier inline references when checking for repeats.
 
 ## Setup
 

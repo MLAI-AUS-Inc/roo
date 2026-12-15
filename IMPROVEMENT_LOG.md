@@ -6,6 +6,9 @@ are labelled as such.
 
 ## 2026-12-15
 
+- Matched the committee note's indented reference layout. All 139 offline
+  agenda and release cases passed, including retries against inline and
+  nested references and checks for incorrect child blocks.
 - Added requester names, one-sentence topics and linked references to
   [committee agenda items](docs/committee-agenda.md). Verified 136 offline
   agenda and release cases, including signed uploads, bounded summaries,
