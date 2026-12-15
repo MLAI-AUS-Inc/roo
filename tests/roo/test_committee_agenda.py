@@ -1,6 +1,7 @@
 """Signed Slack events and an in-memory Notion transport. No live credentials."""
 
 import asyncio
+from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
 import hashlib
@@ -168,9 +169,20 @@ class Notes:
                 "has_more": self.failure == "more", "request_status": {
                     "type": "incomplete" if self.failure == "incomplete" else "complete"}})
         if req.method == "GET":
-            assert path == f"/v1/blocks/{PAGE}/children"
+            if path != f"/v1/blocks/{PAGE}/children":
+                parent = next(b for b in self.blocks if path == f"/v1/blocks/{b['id']}/children")
+                assert req.url.params["page_size"] == "1"
+                children = deepcopy(parent["bulleted_list_item"]["children"])
+                if self.failure == "wrong_parent":
+                    children[0]["parent"]["block_id"] = str(uuid4())
+                if self.failure == "wrong_link":
+                    children[0]["bulleted_list_item"]["rich_text"][0]["text"]["link"]["url"] = "https://other.test"
+                return httpx.Response(200, json={"object": "list", "results": children[:1],
+                                                 "has_more": len(children) > 1})
             first = self.paginate and "start_cursor" not in req.url.params
-            rows = (self.blocks[:1] if first else self.blocks[1:]) if self.paginate else self.blocks
+            rows = deepcopy((self.blocks[:1] if first else self.blocks[1:]) if self.paginate else self.blocks)
+            for row in rows:
+                row["has_children"] = bool(row[row["type"]].pop("children", []))
             return httpx.Response(200, json={"object": "list", "results": rows, "has_more": first,
                                              "next_cursor": "page2" if first else None})
         self.writes.append((req.method, body))
@@ -194,6 +206,14 @@ class Notes:
             row = block(kind, "")
             spans = child[kind]["rich_text"]
             row[kind]["rich_text"] = [dict(s, plain_text=s["text"]["content"]) for s in spans]
+            if child[kind].get("children"):
+                reference, = child[kind]["children"]
+                assert reference["type"] == kind == "bulleted_list_item"
+                links = block(kind, "")
+                links["parent"] = {"type": "block_id", "block_id": row["id"]}
+                links[kind]["rich_text"] = [dict(s, plain_text=s["text"]["content"])
+                                            for s in reference[kind]["rich_text"]]
+                row[kind]["children"] = [links]
             if self.failure != "discard":
                 self.blocks.insert(insert, row)
                 insert += 1
@@ -246,6 +266,11 @@ def save_item(settings, request, source):
     return agenda_notion.add_item(settings, request, source, agenda_format.prepare(request.item, "Taylor"))
 
 
+def references(item):
+    child, = item["bulleted_list_item"]["children"]
+    return child["bulleted_list_item"]["rich_text"]
+
+
 def test_signed_screenshot_request_creates_and_verifies_once(setup, capsys):
     _, notes, _, post = setup
     payload = envelope(thread_ts="100.123456")
@@ -257,9 +282,10 @@ def test_signed_screenshot_request_creates_and_verifies_once(setup, capsys):
     assert len(notes.writes) == 1 and notes.writes[0][0] == "POST"
     assert [b["type"] for b in notes.blocks] == ["heading_1", "bulleted_list_item"]
     assert notes.blocks[0]["heading_1"]["rich_text"][0]["plain_text"] == "Agenda"
-    spans = notes.blocks[1]["bulleted_list_item"]["rich_text"]
-    assert spans[0]["text"] == {"content": "[Taylor] Review the shared Claude artifact. "}
-    assert spans[1]["text"] == {"content": "Claude artifact", "link": {"url": LINK}}
+    sentence, = notes.blocks[1]["bulleted_list_item"]["rich_text"]
+    assert sentence["text"] == {"content": "[Taylor] Review the shared Claude artifact."}
+    spans = references(notes.blocks[1])
+    assert spans[0]["text"] == {"content": "Claude artifact", "link": {"url": LINK}}
     assert spans[-1]["text"]["link"]["url"] == THREAD_SOURCE
     post.assert_called_once()
     reply = post.call_args.kwargs
@@ -282,9 +308,10 @@ def test_signed_link_first_thread_preserves_target_and_deduplicates(setup, exist
     main._handle_app_mention_with_room_choice.assert_not_awaited()
     assert len(notes.writes) == 1
     assert notes.writes[0][0] == ("PATCH" if existing else "POST")
-    spans = notes.blocks[1]["bulleted_list_item"]["rich_text"]
-    assert spans[0]["text"] == {"content": "[Taylor] Review the shared Claude artifact. "}
-    assert spans[1]["text"] == {"content": "Claude artifact", "link": {"url": LINK}}
+    sentence, = notes.blocks[1]["bulleted_list_item"]["rich_text"]
+    assert sentence["text"] == {"content": "[Taylor] Review the shared Claude artifact."}
+    spans = references(notes.blocks[1])
+    assert spans[0]["text"] == {"content": "Claude artifact", "link": {"url": LINK}}
     assert spans[-1]["text"]["link"]["url"] == THREAD_SOURCE
     assert post.call_args.kwargs["thread_ts"] == "100.123456"
     assert "Added" in post.call_args.kwargs["text"]
@@ -371,7 +398,7 @@ def test_no_notion_access_when_gate_fails(setup, case, monkeypatch, tmp_path):
         assert "haven't saved" in post.call_args.kwargs["text"]
 
 
-@pytest.mark.parametrize("case", ["timeout", "discard", "lost", "read_403", "reject"])
+@pytest.mark.parametrize("case", ["timeout", "discard", "lost", "read_403", "reject", "wrong_parent", "wrong_link"])
 def test_no_false_success_or_blind_retry(setup, case, tmp_path, capsys):
     settings, notes, _, post = setup
     notes.failure = case
@@ -411,8 +438,8 @@ def test_resubmission_and_normalised_notion_rich_text(setup):
     assert [b["type"] for b in notes.blocks] == ["heading_1", "heading_1", "bulleted_list_item"]
     assert notes.blocks[1]["heading_1"]["rich_text"][0]["plain_text"] == "Agenda"
     spans = notes.blocks[2]["bulleted_list_item"]["rich_text"]
-    assert spans[0]["text"]["content"] == "[Taylor] Discuss Venue & catering. "
-    spans[0]["text"]["content"] = "Discuss Venue & catering. "
+    assert spans[0]["text"]["content"] == "[Taylor] Discuss Venue & catering."
+    spans[0]["text"]["content"] = "Discuss Venue & catering."
     spans.insert(0, {"type": "text", "text": {"content": "[Taylor] "}})
     assert "Already" in save_item(settings, request, SOURCE + "1")
     assert len(notes.writes) == 1
@@ -441,7 +468,7 @@ def test_web_link_never_selects_a_different_target(setup):
     url = "https://www.notion.so/other-page?a=1&copy=2"
     request = AgendaRequest(DAY, f"Review <{url}|discussion>")
     assert "Added" in save_item(settings, request, SOURCE)
-    assert notes.blocks[-1]["bulleted_list_item"]["rich_text"][1]["text"]["link"]["url"] == url
+    assert references(notes.blocks[-1])[0]["text"]["link"]["url"] == url
     assert len(notes.writes) == 1 and notes.writes[0][1]["parent"] == page()["parent"]
 
 
@@ -583,7 +610,8 @@ def test_summary_failure_or_unsafe_output_uses_one_local_sentence(setup, reply):
         ("[Taylor] Review the venue quote. ", None), ("Slack request", SOURCE)]
 
 
-def test_prior_or_manually_enriched_entries_are_not_duplicated(setup):
+@pytest.mark.parametrize("nested", [False, True])
+def test_prior_or_manually_enriched_entries_are_not_duplicated(setup, nested):
     settings, notes, _, post = setup
     notes.rows = [page()]
     item = block("bulleted_list_item", "[Taylor] Discuss the event calendar. ")
@@ -592,6 +620,12 @@ def test_prior_or_manually_enriched_entries_are_not_duplicated(setup):
         {"type": "text", "text": {"content": " · "}, "plain_text": " · "},
         {"type": "mention", "plain_text": "Slack request"},
     ])
+    if nested:
+        links = block("bulleted_list_item", "")
+        links["parent"] = {"type": "block_id", "block_id": item["id"]}
+        links["bulleted_list_item"]["rich_text"] = item["bulleted_list_item"]["rich_text"][1:]
+        item["bulleted_list_item"]["rich_text"] = item["bulleted_list_item"]["rich_text"][:1]
+        item["bulleted_list_item"]["children"] = [links]
     old = block("bulleted_list_item", "venue quote · ")
     old["bulleted_list_item"]["rich_text"].append({
         "type": "text", "text": {"content": "Slack request", "link": {"url": SOURCE + "9"}}})
