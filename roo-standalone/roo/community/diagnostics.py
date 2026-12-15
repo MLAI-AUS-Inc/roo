@@ -11,6 +11,13 @@ _STAGES = {
     "ratelimited", "missing_scope", "not_in_channel", "channel_not_found",
     "thread_not_found", "timeout", "unavailable",
     "agenda_command", "agenda_clarify", "agenda_denied", "agenda_notion",
+    "filtered_input", "plain_context", "no_options", "burst_coalesced",
+    "muted", "duplicate", "quiet_hours", "cooldown", "attempt_limit",
+    "thread_limit", "daily_limit", "joke_limit", "stale", "reservation_denied",
+    "model_called", "model_silent", "invalid_decision", "unsafe_answer",
+    "quote_denied", "joke_offered", "joke_rejected", "newer_reply", "channel_moved",
+    "proposed_answer", "proposed_joke", "proposed_help", "proposed_correction",
+    "sent_answer", "sent_joke", "sent_help", "sent_correction", "sent_control",
 }
 
 

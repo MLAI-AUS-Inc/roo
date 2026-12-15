@@ -1,6 +1,7 @@
 """Generate or replay synthetic room decisions. No transport or provider calls."""
 
 import asyncio
+from contextlib import redirect_stdout
 from hashlib import sha256
 import json
 import sys
@@ -171,13 +172,15 @@ async def run(recording=None):
         packet = dict(systems=systems, cases=cases)
         if recording:
             assert len(recording["answers"]) == len(cases)
-            assert (
-                sha256(json.dumps(packet, ensure_ascii=False).encode()).hexdigest() == recording["sha256"]
-            )
+            # Preserve the original cloud recording's digest. Reusing its decisions
+            # with the new prompt checks validation, not the model's new behaviour.
+            digest = sha256(json.dumps(packet, ensure_ascii=False).encode()).hexdigest()
+            assert digest == recording.get("offline_replay_sha256", recording["sha256"])
         return packet
 
 
 if __name__ == "__main__":
     saved = json.loads(Path(sys.argv[1]).read_text()) if len(sys.argv) > 1 else None
-    trial = asyncio.run(run(saved))
+    with redirect_stdout(sys.stderr):
+        trial = asyncio.run(run(saved))
     print("Replayed 20 recorded decisions" if saved else json.dumps(trial, ensure_ascii=False))

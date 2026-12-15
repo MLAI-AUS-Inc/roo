@@ -6,6 +6,12 @@ are labelled as such.
 
 ## 2026-12-15
 
+- Public Roo now decides when to join a conversation and writes the line in
+  one call. Added activity-based limits, thread interruption checks and
+  anonymous counts for silence and delivery. Verified 379 community tests,
+  124 subtests and 45 snapshot and room integration tests offline. Replayed
+  the original 20 decisions against the updated prompt and synthetic history.
+  These checks do not measure how often members will find Roo funny.
 - Matched the committee note's indented reference layout. All 139 offline
   agenda and release cases passed, including retries against inline and
   nested references and checks for incorrect child blocks.
