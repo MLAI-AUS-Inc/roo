@@ -102,6 +102,8 @@ async def participate(
         return "unknown"
     if status == "sent" and post_id:
         diagnostics.record("sent_" + reply.kind)
+        if reply.kind == "answer" and not scene.tagged and scene.invited:
+            diagnostics.record("sent_followup" if scene.reply_to_roo else "sent_reference")
         await asyncio.to_thread(controls.remember_post, post_id, scene.root, clock(), reply.source)
     return status
 

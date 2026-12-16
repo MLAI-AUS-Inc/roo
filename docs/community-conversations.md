@@ -129,15 +129,17 @@ Responses request with storage disabled. It accepts up to three member-owned
 Slack JPEG, PNG, GIF or WebP uploads totalling 8 MiB. Animated files use up
 to three sampled frames. Links, videos and replies are outside this path.
 An ordinary photo or a sensitive post should produce silence. If the model
-accepts a meme, Roo posts the score and one line in its thread. Ratings
+accepts a meme, Roo tags the verified uploader and posts the score and one
+line in its thread. The model cannot add mentions. Ratings
 honour room mutes, tags-only mode and the shared model attempt limit.
 They run independently of quiet hours and volunteer joke quotas.
 
 The public judge uses a fixed set of eight reviewed examples distilled from
 343 ratings on 50 memes. The MLAI jury's higher and lower preferences inform
 Astra's judgement in the same request. The model weights stay unchanged.
-Each reply has a brief disclosure below the rating. When the ledger confirms
-an award, the points appear above the disclosure in the same message.
+Each rating ends with “this community gave hundreds of meme ratings to teach
+me what’s funny”. When the ledger confirms the expected award, Roo edits
+the same reply to say how many points the author earned for a funny meme.
 
 ### Refreshing the meme calibration
 
@@ -162,7 +164,7 @@ Astra will score a new post well.
 
 Review `stronger` and `weaker` against the images. Selection requires six or
 more ratings and the same direction of preference in every fold. Update
-`_JURY_GUIDE` and the sample size in `_JURY_NOTE` only after reviewing the
+`_JURY_GUIDE` and the disclosure in `_JURY_NOTE` only after reviewing the
 summaries for privacy and accuracy. No raw uploads, names, captions, voter
 keys or automatic ingestion of votes belong in the public prompt.
 
@@ -198,9 +200,16 @@ notices and confirmed or uncertain awards. The rating flow saves no pixels.
   recorded Slack room post suppresses further untagged replies there for four
   hours. A correction from a member never overwrites somebody else's message.
 
-Volunteer limits use Melbourne time. An active conversation has at least three
-distinct member messages in the preceding 15 minutes among the last six turns,
-and at least two human speakers including the current author.
+Roo can start a joke without a tag or a previous laugh. The model looks for
+a specific detail and a short, surprising line. It can always pass. On a new
+top-level post, routine admin messages older than ten minutes drop out of
+the volunteer context. Recent edits, serious subjects, requests for a plain
+answer and messages within the current thread keep their veto.
+
+Volunteer limits use Melbourne time. An active conversation needs at least
+two human speakers including the current author. Among the last six turns
+there must be two distinct member messages in the preceding five minutes
+or three in the preceding 15 minutes.
 
 | Current pace | Hours | Minimum gap | Daily room limit | Jokes within that limit |
 | --- | --- | --- | --- | --- |
@@ -217,8 +226,11 @@ a minute and 60 an hour per room. Invitations use a separate path. Reservations
 happen before sending. Uncertain sends are never automatically repeated.
 
 The room health summary counts fixed stage names. Compare `joke_offered`,
-`model_silent`, `joke_rejected`, `proposed_joke` and `sent_joke` with timing,
-verification and interruption counts. Each event can have several stages.
+`joke_passed`, `joke_rejected`, `proposed_joke` and `sent_joke` with timing,
+verification and interruption counts. `joke_passed` is the subset of
+`model_silent` where the model could choose a joke. `sent_followup` and
+`sent_reference` are mutually exclusive subsets of `sent_answer` for untagged
+follow-ups and plain-name invitations. Each event can have several stages.
 These counters contain no messages, member names or channel identifiers.
 
 ## Verification and limits

@@ -5,13 +5,16 @@ import unicodedata
 
 # Positive comic judgement belongs to the model. These checks only remove the
 # comedy path, including where the latest message alone looks playful.
-_PLAIN = re.compile(
+_ADMIN = re.compile(
     r"\b(?:admins?|administrat\w*|mods?|moderat\w*|organisers?|organizers?|"
     r"staff|committee|approv\w*|authoris\w*|authoriz\w*|permissions?|"
     r"access requests?|account access|appeals?|bans?|banned|suspensions?|"
-    r"polic(?:y|ies)|paperwork|payroll|invoices?|billing|expenses?|"
+    r"polic(?:y|ies)|paperwork|bookings?|agenda|scheduling|timesheets?|sponsors?|registrations?)\b",
+    re.IGNORECASE,
+)
+_PLAIN = re.compile(
+    r"\b(?:payroll|invoices?|billing|expenses?|"
     r"reimburse\w*|refunds?|financ\w*|money|payments?|balances?|"
-    r"bookings?|agenda|scheduling|timesheets?|sponsors?|registrations?|"
     r"harass\w*|complaints?|grief|died|death|bereave\w*|health|distress|"
     r"crisis|emergency|incidents?|outage|breach|job loss|lost my job|stressed|devastated|"
     r"made redundant|laid off|let people go|fired|redundancy|"
@@ -28,8 +31,19 @@ def _normalise(value: str) -> str:
 
 def requires_plain_reply(text, *, recent=(), room=""):
     """A narrow backstop, never a substitute for trusted scope and tone."""
-    return any(not isinstance(value, str) or _PLAIN.search(_normalise(value))
-               for value in (room, text, *recent))
+    for value in (room, text, *recent):
+        if not isinstance(value, str):
+            return True
+        normal = _normalise(value)
+        if _PLAIN.search(normal) or _ADMIN.search(normal):
+            return True
+    return False
+
+
+def administrative_only(text):
+    """A stale admin topic can be omitted, but never a serious topic or opt-out."""
+    normal = _normalise(text)
+    return bool(_ADMIN.search(normal) and not _PLAIN.search(normal))
 
 
 _UNSAFE = re.compile(
