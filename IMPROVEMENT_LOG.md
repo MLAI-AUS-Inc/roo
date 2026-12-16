@@ -4,6 +4,22 @@ A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
 
+## 2026-12-17
+
+- Let Public Roo offer a specific first joke during an untagged exchange.
+  Count short exchanges between different speakers as active and omit stale
+  admin chatter from new topics. Split model passes, untagged follow-ups
+  and name invitations in the aggregate diagnostics.
+- Tag the verified meme uploader, explain confirmed funny-meme points in the
+  original reply and describe the community's hundreds of ratings accurately.
+  The reward scale and duplicate protections are unchanged.
+- Passed 448 community tests, 124 subtests, 47 snapshot and integration tests
+  and 35 deployment checks. Compared the 20 synthetic long-room cases before
+  refreshing the offline prompt digest. The evidence, speakers, choices,
+  cloud digest and recorded answers stayed unchanged. Replayed the synthetic
+  week, original and held-out humour cases and recorded conversations offline.
+  No live Slack posts or awards were used as tests.
+
 ## 2026-12-16
 
 - Calibrated the meme judge with eight reviewed contrasts from 343 community

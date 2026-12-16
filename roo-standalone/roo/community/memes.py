@@ -3,6 +3,7 @@
 import asyncio
 from dataclasses import dataclass
 from hashlib import sha256
+from html import escape
 import json
 import re
 import time
@@ -20,7 +21,7 @@ TEAM = "T05N9C1QSJC"
 CHANNEL = "C05N9C1R4SC"
 MODEL = "gpt-6.3-astra"
 REWARDS = {6: 1, 7: 2, 8: 3, 9: 4, 10: 10}
-_JURY_NOTE = "MLAI’s meme jury rated 50 memes to help teach me what’s funny. This score’s my call."
+_JURY_NOTE = "this community gave hundreds of meme ratings to teach me what’s funny"
 # Stable contrasts from scripts/calibrate_meme_jury.py. Only reviewed summaries
 # belong here. Neither the private ballots nor the examples are fetched at runtime.
 _JURY_GUIDE = """Learn from these contrasts in the MLAI jury's ratings.
@@ -91,11 +92,14 @@ class Rating:
     score: int
     line: str
 
-    def render(self, *, confirmed_points: int = 0) -> str:
-        text = f"{self.score}/10  {self.line}"
+    def render(self, author: str, *, confirmed_points: int = 0) -> str:
+        # Only the verified Slack author is allowed to produce a mention.
+        if not re.fullmatch(r"[UW][A-Z0-9]+", author):
+            raise ValueError("Invalid meme author")
+        text = f"<@{author}>  {self.score}/10  {escape(self.line, quote=False)}"
         if confirmed_points:
             unit = "point" if confirmed_points == 1 else "points"
-            text += f"  🏆 +{confirmed_points} {unit}"
+            text += f"\n🏆 You earned {confirmed_points} Roo {unit} for a funny meme!"
         return f"{text}\n\n{_JURY_NOTE}"
 
 
@@ -227,7 +231,7 @@ async def _reward(settings, controls, scene, images, room, rating, post_ts, now,
     try:
         update = await asyncio.to_thread(
             get_slack_client().chat_update, channel=room.channel, ts=post_ts,
-            text=rating.render(confirmed_points=points), mrkdwn=False,
+            text=rating.render(scene.author, confirmed_points=points), mrkdwn=True, parse="none",
         )
         if not update.get("ok"):
             diagnostics.record("meme_reward_notice_failed")
@@ -278,14 +282,15 @@ async def rate(settings, room, event, *, tools=None, clock=time.time):
         diagnostics.record("meme_unavailable")
         return
 
-    reply = Reply("meme", rating.render())
+    reply = Reply("meme", rating.render(scene.author))
     if clock() - float(ts) >= 150 or not await asyncio.to_thread(controls.reserve, scene, reply, clock()):
         diagnostics.record("reservation_denied")
         return
     try:
         receipt = await asyncio.to_thread(
             post_message, channel=CHANNEL, thread_ts=ts, text=reply.text,
-            client_msg_id=str(uuid5(NAMESPACE_URL, scene.event_id)), redact_logs=True, mrkdwn=False,
+            client_msg_id=str(uuid5(NAMESPACE_URL, scene.event_id)), redact_logs=True,
+            mrkdwn=True, parse="none",
         )
         if (
             not receipt or not receipt.get("ok") or not parse_slack_timestamp(receipt.get("ts"))

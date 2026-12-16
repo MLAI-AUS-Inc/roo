@@ -228,6 +228,63 @@ class Participation(unittest.IsolatedAsyncioTestCase):
         rows = tuple(dict(self.earlier, ts=self.stamp(i)) for i in (180, 100, 60)) if active else ()
         return replace(self.scene, event_id=stamp, root=stamp, ts=stamp, text="The toaster is online", rows=rows)
 
+    async def test_new_topic_can_riff_without_reusing_old_admin_context(self):
+        old = dict(self.earlier, ts=self.stamp(700), text="Admin approvals are on hold")
+        scene = replace(self.social(False), rows=(old,))
+        self.tools.return_value = answer("joke", "Check the crumbs for a six digit code.")
+        self.assertEqual(await self.run_scene(scene), "sent")
+        self.tools.assert_awaited_once()
+        system, packet = self.tools.await_args.args[0]
+        self.assertIn("first to spot something funny", system["content"])
+        self.assertNotIn(old["text"], packet["content"])
+        for protected in (
+            replace(scene, root=old["ts"]),
+            replace(scene, rows=(dict(old, ts=self.stamp(605)),)),
+            replace(scene, rows=(dict(old, revision=self.stamp(50)),)),
+            replace(scene, rows=(dict(old, text="No jokes about these approvals"),)),
+            replace(scene, rows=(dict(old, text="The committee had a bereavement"),)),
+        ):
+            self.assertEqual(await propose(protected, self.s, self.tools), Reply())
+            self.assertNotIn("first to spot something funny", self.tools.await_args.args[0][0]["content"])
+        self.tools.return_value = answer()
+        self.assertEqual((await propose(replace(scene, tagged=True), self.s, self.tools)).kind, "answer")
+        self.assertIn(old["text"], self.tools.await_args.args[0][1]["content"])
+
+    async def test_quick_exchange_counts_once_per_message_and_needs_two_people(self):
+        self.now += 11 * 3600  # 22:00 Melbourne
+        one = dict(self.earlier, ts=self.stamp(306))
+        two = dict(self.earlier, ts=self.stamp(50))
+        scene = replace(self.social(False), rows=(one, two))
+        self.assertTrue(scene.active)
+        for rows in (
+            (two, two), (dict(one, ts=self.stamp(307)), two), (one, dict(two, role="roo")),
+            (dict(one, user=scene.author), dict(two, user=scene.author)),
+        ):
+            self.assertFalse(replace(scene, rows=rows).active)
+        self.tools.return_value = answer("joke", "Two slices of uptime.")
+        self.assertEqual(await self.run_scene(scene), "sent")
+        self.now += 3600
+        self.assertEqual(await self.run_scene(self.social(True)), "quiet")
+        self.tools.assert_awaited_once()
+
+    async def test_count_only_silence_when_offered_and_only_confirmed_invitations(self):
+        with patch("builtins.print") as logs:
+            self.tools.return_value = answer("silent", "")
+            self.assertEqual(await self.run_scene(self.social(False)), "quiet")
+            self.assertEqual(await self.run_scene(self.scene), "quiet")
+            self.tools.return_value = answer()
+            for scene in (
+                replace(self.scene, event_id="name"),
+                replace(self.scene, event_id="reply", text="Which entrance?", reply_to_roo=True),
+                replace(self.scene, event_id="tag", tagged=True, reply_to_roo=True),
+            ):
+                self.assertEqual(await self.run_scene(scene), "sent")
+            self.send.return_value = ("unknown", "")
+            self.assertEqual(await self.run_scene(replace(self.scene, event_id="lost")), "unknown")
+        counts = diagnostics.counts(c.args[0] for c in logs.call_args_list)
+        self.assertEqual((counts["model_silent"], counts["joke_passed"]), (2, 1))
+        self.assertEqual((counts["sent_answer"], counts["sent_reference"], counts["sent_followup"]), (3, 1, 1))
+
     async def test_pace_needs_distinct_recent_humans_and_observes_quiet_hours(self):
         self.now += 11 * 3600  # 22:00 Melbourne
         busy = self.social(True)

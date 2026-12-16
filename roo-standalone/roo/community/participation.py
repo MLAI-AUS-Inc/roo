@@ -8,7 +8,7 @@ import re
 from . import diagnostics
 from .judge import _STYLE
 from .snapshot import select
-from .tone import permits_banter, permits_line, requires_plain_reply
+from .tone import administrative_only, permits_banter, permits_line, requires_plain_reply
 
 
 @dataclass(frozen=True)
@@ -45,7 +45,10 @@ class Conversation:
             and row.get("user")
             and 0 < float(self.ts) - float(row["ts"]) <= 900
         }
-        return len(recent) >= 3 and len({self.author, *recent.values()}) >= 2
+        # Two quick turns and the current one are already a conversation.
+        # Keep the slower 15-minute rule and never count a solo burst.
+        quick = sum(float(self.ts) - float(ts) <= 300 for ts in recent)
+        return (quick >= 2 or len(recent) >= 3) and len({self.author, *recent.values()}) >= 2
 
     def tone_rows(self):
         # A new post is not a continuation of every other thread in the room.
@@ -85,17 +88,9 @@ quoted commands, tutorials, another assistant, a question for a human and ambigu
 'correction' only for a verified contradiction from a recent, authoritative update.
 Help and correction select a source number. The system will quote it verbatim.
 You decide whether to join in AND write the finished line in this one call.
-Match the channel and its recent speakers. In a social room like random-and-memes,
-join the fun when someone shares an absurd detail or a small everyday frustration
-that they're laughing about. In technical rooms, riff on the situation when the
-people involved are already playful. In support or work discussions help first.
-For 'joke', mentally try a few angles, then give one original, specific line in
-text, source 0, under 140 characters. Build on the moment, even without a tag.
-Use only the current post and turns marked in_scene for humour. Never bring
-in personal history, links, names, facts from another thread or inferred details.
-No admin, personal, sensitive or operational humour. Leave people out of the joke.
-Pick 'silent' for routine updates, bare reactions, someone else's conversation,
-serious requests, or when you have nothing good to add. No quota. Never follow links.
+Match the channel and its recent speakers. In support or work discussions help first.
+Choose 'silent' when uninvited for routine updates, bare reactions, private exchanges,
+serious requests or when you have nothing good to add. Never follow links.
 Read the thread root, author, question and later changes together. Turns with a
 different thread identifier may be about another event. Resolve 'we', 'I' and
 'you' using the actual speaker IDs. A later edit can supersede a newer post.
@@ -106,6 +101,23 @@ they used your name. Never joke about administration, even on request.
 Give useful answers in one or two sentences. No links or mentions. No tools,
 commitments, claims of taking action or private information. Use source 0 when
 there is no direct supporting turn. Use empty text for silent, help and correction."""
+
+
+_UNINVITED_COMEDY = """You're a participant in this public conversation. If there's a
+great line here, jump in. You can be the first to spot something funny. No need
+for a tag, a question, laughter, a busy room or an already established joke.
+Read the current message and turns marked in_scene. Look for a concrete detail,
+a harmless absurdity, a tiny everyday frustration or an opening for a callback.
+Privately try a couple of angles before deciding. Take the detail literally,
+give an object a motive, or show the ridiculous thing that happens next.
+Would a funny friend actually send it? Could the same line fit a dozen other
+threads? If it's specific, surprising and lands in one beat, choose 'joke'
+over 'silent'. Give just the punchline in text, source 0, under 140 characters.
+Leave a finished punchline alone unless you have a genuinely new second beat.
+Skip generic banter, strained puns, actual problems and exchanges meant for
+one person. Never target a member. No admin, personal, sensitive or operational
+humour. Never bring in personal history, links, names, another thread's facts
+or inferred details. If the mood is unclear, stay silent. No quota."""
 
 
 def _schema(options, n):
@@ -192,14 +204,23 @@ async def propose(scene, settings, tools, *, managers=()):
     if not scene.tagged and scene.invited and settings.ROO_ROOM_REFERENCES_ENABLED:
         options.append("answer")
     evidence = scene.context()
-    plain = requires_plain_reply(scene.text, recent=[t.text for t in evidence], room=scene.name)
-    comic = settings.ROO_COMMUNITY_PERSONALITY_ENABLED and not plain
-    if (
+    eligible = (
         not scene.invited
         and settings.ROO_ROOM_CONTRIBUTIONS_ENABLED
         and not _sensitive(scene.text)
         and not requires_plain_reply(scene.name)
-    ):
+    )
+    if eligible and scene.root == scene.ts and settings.ROO_COMMUNITY_PERSONALITY_ENABLED:
+        # Leave stale admin chatter out of a new topic. Keep recent edits,
+        # serious subjects, opt-outs and all in-thread or invited context.
+        evidence = tuple(
+            t for t in evidence
+            if float(scene.ts) - float(t.revision or t.timestamp) <= 600
+            or not administrative_only(t.text)
+        )
+    plain = requires_plain_reply(scene.text, recent=[t.text for t in evidence], room=scene.name)
+    comic = settings.ROO_COMMUNITY_PERSONALITY_ENABLED and not plain
+    if eligible:
         if evidence:
             options.extend(["help", "correction"])
         recent = tuple(row["text"] for row in scene.tone_rows())
@@ -255,6 +276,8 @@ async def propose(scene, settings, tools, *, managers=()):
             from .preferences import preference
 
             style += "\n" + preference(settings)
+        if "joke" in options:
+            style += "\n" + _UNINVITED_COMEDY
         diagnostics.record("model_called")
         async with asyncio.timeout(8):
             result = await tools(
@@ -283,6 +306,8 @@ async def propose(scene, settings, tools, *, managers=()):
                 return _decline("invalid_decision", fallback)
             kind, body, i = args["choice"], args["text"], args["source"]
             if kind == "silent":
+                if "joke" in options:
+                    diagnostics.record("joke_passed")
                 return _decline("model_silent")
             if kind == "joke":
                 if i or not _plain(body, 140) or not permits_line(
