@@ -25,6 +25,7 @@ POST = dict(type="message", subtype="file_share", channel=ROOM.channel, channel_
             user="U1", ts=ROOT, text="", files=[UPLOAD])
 EVENT = dict(POST, _slack_team_id=ROOM.workspace, _slack_event_id="Ev1")
 LINE = "The toaster just asked for a second reference."
+NOTE = "MLAI’s meme jury rated 50 memes to help teach me what’s funny. This score’s my call."
 pytestmark = pytest.mark.asyncio
 
 
@@ -71,7 +72,8 @@ async def test_file_only_and_duplicate_delivery(rig, capsys):
     rig.tools.assert_awaited_once()
     rig.send.assert_called_once()
     sent = rig.send.call_args.kwargs
-    assert (sent["channel"], sent["thread_ts"], sent["text"]) == (ROOM.channel, ROOT, "4/10  " + LINE)
+    assert (sent["channel"], sent["thread_ts"]) == (ROOM.channel, ROOT)
+    assert sent["text"] == f"4/10  {LINE}\n\n{NOTE}"
     assert sent["mrkdwn"] is False
     assert rig.control.feedback("1797343329.200100", NOW)
     logs = capsys.readouterr().out
@@ -89,6 +91,9 @@ async def test_one_model_call_receives_only_caption_and_rendered_pixels(rig):
     assert rig.tools.await_args.kwargs["max_retries"] == 0
     assert [t["function"]["name"] for t in tools] == ["judge_meme"]
     assert caption not in messages[0]["content"]
+    assert memes._JURY_GUIDE in messages[0]["content"]
+    assert NOTE not in messages[0]["content"]
+    assert "No admin jokes" in messages[0]["content"]
     assert json.loads(messages[1]["content"][0]["text"]) == {"caption": caption}
     assert messages[1]["content"][1]["image_url"].startswith("data:image/jpeg;base64,")
     assert "files.slack.com" not in str(messages) and ROOM.channel not in str(messages)
@@ -198,13 +203,15 @@ async def test_threshold_and_ledger_confirmation(rig, score, mode, expected):
         await rig.run()
         assert award.await_count == int(expected > 0)
         assert rig.client.chat_update.call_count == int(expected > 0)
+        assert rig.send.call_args.kwargs["text"] == f"{score}/10  {LINE}\n\n{NOTE}"
         if expected:
             fields = award.await_args.kwargs
             assert fields["target_slack_id"] == POST["user"] and fields["admin_slack_id"] == ROOM.bot
             assert fields["idempotency_key"].startswith("meme:") and fields["points"] == expected
             update = rig.client.chat_update.call_args.kwargs
             unit = "point" if expected == 1 else "points"
-            assert update["text"].endswith(f"🏆 +{expected} {unit}")
+            assert update["text"] == f"{score}/10  {LINE}  🏆 +{expected} {unit}\n\n{NOTE}"
+            assert update["mrkdwn"] is False
             assert update["ts"] == "1797343329.200100"
 
 
@@ -216,6 +223,7 @@ async def test_reward_timeout_reuses_key_and_missing_receipt_never_announced(rig
         await rig.run()
         assert award.await_count == 2 and award.await_args_list[0] == award.await_args_list[1]
         rig.client.chat_update.assert_not_called()
+        assert rig.send.call_args.kwargs["text"] == f"10/10  {LINE}\n\n{NOTE}"
 
 
 async def test_rating_must_be_delivered_before_award(rig):
