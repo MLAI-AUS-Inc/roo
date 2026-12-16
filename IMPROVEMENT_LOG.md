@@ -6,6 +6,12 @@ are labelled as such.
 
 ## 2026-12-17
 
+- Keep remaining Roo Points and exact shortfall amounts out of shared
+  coworking replies, including admin check-ins and queued retries. Keep the
+  booking outcome and charge visible and the member's balance in their DM.
+  A failed DM does not disclose the balance in-channel. Covered with mocked
+  Slack and backend tests; no live messages or bookings were sent.
+
 - Let Public Roo offer a specific first joke during an untagged exchange.
   Count short exchanges between different speakers as active and omit stale
   admin chatter from new topics. Split model passes, untagged follow-ups

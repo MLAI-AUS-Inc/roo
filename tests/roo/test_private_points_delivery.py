@@ -725,11 +725,13 @@ class CoworkingClient:
 
 
 @pytest.mark.asyncio
-async def test_channel_coworking_confirmation_shows_remaining_balance(
+@pytest.mark.parametrize("dm_ok", [True, False])
+async def test_channel_coworking_confirmation_never_shares_remaining_balance(
     monkeypatch,
     tmp_path,
+    dm_ok,
 ):
-    direct_messages, _ = _capture_private_delivery(monkeypatch)
+    direct_messages, ephemeral_messages = _capture_private_delivery(monkeypatch, dm_ok=dm_ok)
     store = coworking_intent_store(tmp_path / "coworking.db")
     patch_skill_dependency(monkeypatch, 'get_coworking_intent_store', lambda: store)
 
@@ -745,7 +747,10 @@ async def test_channel_coworking_confirmation_shows_remaining_balance(
     )
 
     assert "Booked you in" in result["message"]
-    assert "Balance remaining: 9 points" in result["message"]
+    assert "Cost: 4 points" in result["message"]
+    assert "balance" not in result["message"].lower()
+    assert result["data"]["dm_delivered"] is dm_ok
+    assert all("9 points" not in message["text"] for message in ephemeral_messages)
     assert direct_messages[0]["user"] == "UMEMBER"
     assert "Balance remaining: 9 points" in direct_messages[0]["text"]
 
@@ -785,7 +790,7 @@ async def test_dm_coworking_confirmation_returns_remaining_balance_directly(
 
 
 @pytest.mark.asyncio
-async def test_admin_coworking_confirmation_shows_target_balance(
+async def test_admin_coworking_confirmation_only_dms_target_balance(
     monkeypatch,
     tmp_path,
 ):
@@ -805,7 +810,8 @@ async def test_admin_coworking_confirmation_shows_target_balance(
     )
 
     assert "Checked <@UTARGET> in" in result["message"]
-    assert "Their balance: 13 pts" in result["message"]
+    assert "Cost: 4 points" in result["message"]
+    assert "balance" not in result["message"].lower()
     assert direct_messages[0]["user"] == "UTARGET"
     assert "Balance remaining: 13 points" in direct_messages[0]["text"]
 
