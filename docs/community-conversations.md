@@ -133,6 +133,41 @@ accepts a meme, Roo posts the score and one line in its thread. Ratings
 honour room mutes, tags-only mode and the shared model attempt limit.
 They run independently of quiet hours and volunteer joke quotas.
 
+The public judge uses a fixed set of eight reviewed examples distilled from
+343 ratings on 50 memes. The MLAI jury's higher and lower preferences inform
+Astra's judgement in the same request. The model weights stay unchanged.
+Each reply has a brief disclosure below the rating. When the ledger confirms
+an award, the points appear above the disclosure in the same message.
+
+### Refreshing the meme calibration
+
+Run the offline tool from `roo-standalone` with a private JSON snapshot outside
+the checkout. The snapshot has `memes` (ordered, unique labels) and `rows`
+(one array per browser ballot in that order). Use integers 1–10 for ratings,
+0 for a skip and null for an unseen image. A browser can represent more or
+less than one person. Keep the ballots, media and output out of Git.
+
+```sh
+umask 077
+python scripts/calibrate_meme_jury.py "$PRIVATE_JURY_SNAPSHOT" > "$PRIVATE_JURY_REPORT"
+```
+
+The fit adjusts for each judge's usual score and range using overlapping
+memes. Estimates with little support move toward the overall average.
+Compare raw and adjusted results in that order in `pair_accuracy` and
+`rmse`. Each fold withholds one browser's entire ballot. Pair accuracy
+compares unequal scores on shared images, with half credit for a predicted
+tie. These measures describe the archive only. They cannot establish whether
+Astra will score a new post well.
+
+Review `stronger` and `weaker` against the images. Selection requires six or
+more ratings and the same direction of preference in every fold. Update
+`_JURY_GUIDE` and the sample size in `_JURY_NOTE` only after reviewing the
+summaries for privacy and accuracy. No raw uploads, names, captions, voter
+keys or automatic ingestion of votes belong in the public prompt.
+
+### Meme rewards
+
 In `rewards` mode each rated post can earn points for its author.
 
 | Score out of 10 | 1–5 | 6 | 7 | 8 | 9 | 10 |

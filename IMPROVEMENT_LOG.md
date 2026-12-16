@@ -6,6 +6,11 @@ are labelled as such.
 
 ## 2026-12-16
 
+- Calibrated the meme judge with eight reviewed contrasts from 343 community
+  ratings, and added one disclosure below each reply and confirmed award.
+  Verified 442 community tests, 124 subtests and 47 snapshot and room tests
+  offline. The private calibration held out each ballot in turn. No live
+  Slack posts or point awards were used as tests.
 - Set the meme awards to 1, 2, 3, 4 and 10 points for scores from 6 through
   10. Checked each amount, the lower scores, concurrent retries, reposts
   and distinct submissions by one member.

@@ -58,7 +58,7 @@ async def test_public_meme_upload_reaches_astra_once_and_only_replies_in_thread(
     client.chat_postMessage.assert_called_once()
     sent = client.chat_postMessage.call_args.kwargs
     assert sent["channel"] == room.channel and sent["thread_ts"] == event["ts"]
-    assert sent["text"] == "7/10  Oh dear."
+    assert sent["text"] == "7/10  Oh dear.\n\n" + memes._JURY_NOTE
 
 
 @pytest.mark.asyncio
