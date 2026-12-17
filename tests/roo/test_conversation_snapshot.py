@@ -118,17 +118,19 @@ async def test_prior_messages_reaching_reply(trial, monkeypatch, n, root):
 def test_untagged_candidate_filters():
     from roo.addressing import candidate_reason_for_message as candidate
 
-    def check(text, session=None):
-        return candidate(text=text, explicit_mention=False, thread_ts="1.0", session=session)
+    def check(text, session=None, *, thread_ts="1.0"):
+        return candidate(text=text, explicit_mention=False, thread_ts=thread_ts, session=session)
 
     assert check("Roo, what did we decide?") == "plain_roo_name"
     assert check("I think Roo knows where it is.") == "plain_roo_name"
-    assert check("And which day was it?") is None
+    # Contextual-channel thread replies reach the classifier for booking follow-ups.
+    assert check("And which day was it?") == "thread_reply"
     assert (
         check("And which day was it?", SimpleNamespace(session_key="thread:1.0"))
         == "same_user_thread_continuation"
     )
-    assert check("Can anyone help with this?") is None
+    assert check("Can anyone help with this?") == "thread_reply"
+    assert check("Can anyone help with this?", thread_ts=None) is None
 
 
 def test_addressing_and_answer_share_the_time_cutoff():

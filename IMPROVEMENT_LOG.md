@@ -147,6 +147,9 @@ are labelled as such.
   revision routed tagged and untagged free-text bookings with `gpt-4.1-mini`.
   Unverified live: "me too" thread replies, router dates after closing and
   `gpt-6-luna` scoring.
+- On 2026-12-17, integrated the current main branch and updated its candidate
+  filter regression to cover thread classification while retaining top-level
+  chatter filtering. 309 focused offline tests passed on the merged code.
 
 ## 2026-12-11
 
