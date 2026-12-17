@@ -99,6 +99,33 @@ class Participation(unittest.IsolatedAsyncioTestCase):
             (await propose(replace(self.scene, tagged=True), self.s, self.tools)).kind, "answer"
         )
 
+    async def test_explicit_joke_invites_get_a_clean_premise_without_inventing_sources(self):
+        for text, followup in (("Roo, tell me your best joke", False), ("Tell us another joke", True)):
+            scene = replace(self.scene, text=text, reply_to_roo=followup)
+            self.tools.return_value = answer("answer", "A different setup.")
+            self.assertEqual((await propose(scene, self.s, self.tools)).kind, "answer")
+            (system, user), tools = self.tools.await_args.args
+            self.assertIn("completely new premise", system["content"])
+            self.assertEqual(json.loads(user["content"])["turns"], [])
+            choices = tools[0]["function"]["parameters"]["properties"]["choice"]["enum"]
+            self.assertEqual(choices, ["silent", "answer"])
+            self.tools.return_value = answer("answer", "Unsupported citation.", 1)
+            self.assertEqual(await propose(scene, self.s, self.tools), Reply())
+        sensitive = replace(scene, rows=(dict(self.earlier, text="Stop joking."),))
+        await propose(sensitive, self.s, self.tools)
+        system, user = self.tools.await_args.args[0]
+        self.assertIn("Stay plain", system["content"])
+        self.assertIn("Stop joking.", user["content"])
+
+    async def test_a_groan_can_end_the_bit_without_a_followup(self):
+        scene = replace(self.scene, text="That one deserved a two.", reply_to_roo=True)
+        self.tools.return_value = answer("silent", "")
+        self.assertEqual(await self.run_scene(scene), "quiet")
+        system, user = self.tools.await_args.args[0]
+        self.assertIn("letting it die", system["content"])
+        self.assertIn(self.earlier["text"], user["content"])
+        self.send.assert_not_awaited()
+
     async def test_third_party_quotes_and_workflow_commands_never_become_actions(self):
         for text in (
             "Yes",

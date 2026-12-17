@@ -100,6 +100,85 @@ async def room_reply(trial, text, history=None, *, request_context=None):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("request_text", [
+    "Tell me your best joke based on what the community taught you was funny",
+    "Try again, tell us your best joke!",
+    "What’s your funniest joke?",
+    "Could you give us another one-liner please?",
+])
+async def test_new_joke_keeps_history_for_routing_only(trial, request_text):
+    from roo.community.snapshot import Snapshot
+
+    prior = (
+        dict(ts="1.0", user="U2", text="A turnip went camping.", role="member"),
+        dict(ts="2.0", user="UBOT", text="4/10 Turnip tent. Jury disclosure.", role="roo"),
+        dict(ts="3.0", user="U2", text="2/10, retire the turnip.", role="member"),
+    )
+    snapshot = Snapshot("T1", "C1", "1.0", "5.0", tuple(
+        dict(row, thread_ts="1.0", provenance="slack_thread") for row in prior
+    ))
+    tag = dict(trial.tag, thread_ts="1.0", conversation_snapshot=snapshot)
+    trial.reply = "My neighbour took up mime. Haven't heard a bad word about him."
+    result = await trial.agent.handle_mention("<@UBOT> " + request_text, "U1", "C1", **tag)
+    assert result["message"] == trial.reply
+    (_, route), (_, writer) = trial.calls
+    assert "turnip" in str(route).lower()
+    assert writer["model"] == TRIAL
+    assert "tools" not in writer
+    assert "turnip" not in str(writer).lower()
+    assert "Jury disclosure" not in str(writer)
+    system, current = writer["messages"]
+    assert "completely new premise" in system["content"]
+    assert current == {"role": "user", "content": request_text}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("text", [
+    "Tell me the joke.",
+    "Tell me your best joke about that.",
+    "Try again, same setting but make it much shorter.",
+    "What did you mean by the joke?",
+    "Tell me a joke and remind me where we met.",
+    "Another joke like that one, please.",
+    "Who said 'tell us your best joke'?",
+])
+async def test_a_topic_or_ambiguous_retry_keeps_the_thread(trial, text):
+    from roo.request_context import build_request_context
+
+    ctx = build_request_context(
+        workspace_id="T1", channel_id="C1", thread_ts="1.0", current_message_ts="2.0",
+        history=[dict(ts="1.0", user="U2", text="A turnip went camping.")],
+    )
+    await room_reply(trial, text, request_context=ctx)
+    messages = trial.calls[-1][1]["messages"]
+    assert "turnip" in messages[1]["content"]
+    assert "completely new premise" not in messages[0]["content"]
+
+
+@pytest.mark.asyncio
+async def test_open_joke_uses_existing_provider_without_a_model_override(trial):
+    trial.settings.ROO_COMMUNITY_OPENAI_MODEL = ""
+    await room_reply(trial, "Tell me a joke.")
+    (_, body), = trial.calls
+    assert body["model"] == LUNA
+    assert "completely new premise" in body["messages"][0]["content"]
+    assert len(body["messages"]) == 2
+
+
+@pytest.mark.asyncio
+async def test_fresh_joke_request_never_bypasses_plain_reply_check(trial):
+    from roo.request_context import build_request_context
+
+    ctx = build_request_context(
+        workspace_id="T1", channel_id="C1", thread_ts="1.0", current_message_ts="2.0",
+        history=[dict(ts="1.0", user="U2", text="No jokes, please.")],
+    )
+    await room_reply(trial, "Tell us your best joke", request_context=ctx)
+    assert_plain_chat(trial)
+    assert "No jokes, please." in trial.calls[-1][1]["messages"][1]["content"]
+
+
+@pytest.mark.asyncio
 async def test_ambient_judge_can_only_evaluate_the_offered_draft(trial):
     from roo import llm
     from roo.community.judge import ModelJudge
