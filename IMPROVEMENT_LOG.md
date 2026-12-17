@@ -4,6 +4,131 @@ A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
 
+## 2026-12-17
+
+- Let Roo start fresh when explicitly asked for a standalone joke. Keep the
+  full conversation for routing, sensitivity checks and topic-specific replies.
+  Give the model room to change subjects, retire a failed bit and stay quiet
+  on feedback. Preserve the historical two-call trial prompt for replay.
+- Verified 858 offline tests and 124 subtests, including synthetic tagged and
+  untagged requests, sensitive replies, implicit follow-ups and source checks.
+  Compared the twenty long-room inputs before updating the offline prompt
+  digest. All conversation data, choices and recorded answers stayed the same.
+  Replayed the synthetic week, both humour sets and both conversation recordings.
+  These checks exercise what the model receives and can return. They do not
+  measure audience response. No live messages or awards were used as tests.
+- Let Public Roo offer a specific first joke during an untagged exchange.
+  Count short exchanges between different speakers as active and omit stale
+  admin chatter from new topics. Split model passes, untagged follow-ups
+  and name invitations in the aggregate diagnostics.
+- Tag the verified meme uploader, explain confirmed funny-meme points in the
+  original reply and describe the community's hundreds of ratings accurately.
+  The reward scale and duplicate protections are unchanged.
+- Passed 448 community tests, 124 subtests, 47 snapshot and integration tests
+  and 35 deployment checks. Compared the 20 synthetic long-room cases before
+  refreshing the offline prompt digest. The evidence, speakers, choices,
+  cloud digest and recorded answers stayed unchanged. Replayed the synthetic
+  week, original and held-out humour cases and recorded conversations offline.
+  No live Slack posts or awards were used as tests.
+
+## 2026-12-16
+
+- Calibrated the meme judge with eight reviewed contrasts from 343 community
+  ratings, and added one disclosure below each reply and confirmed award.
+  Verified 442 community tests, 124 subtests and 47 snapshot and room tests
+  offline. The private calibration held out each ballot in turn. No live
+  Slack posts or point awards were used as tests.
+- Set the meme awards to 1, 2, 3, 4 and 10 points for scores from 6 through
+  10. Checked each amount, the lower scores, concurrent retries, reposts
+  and distinct submissions by one member.
+- Added [Astra meme ratings](docs/community-conversations.md#meme-ratings)
+  and limited high-score awards for MLAI's public meme channel. Verified
+  both Slack upload formats through the offline Responses client, duplicate
+  deliveries, changed uploads, concurrent claims and missing ledger receipts.
+  The offline checks use synthetic media and scripted model decisions.
+
+## 2026-12-15
+
+- Public Roo now decides when to join a conversation and writes the line in
+  one call. Added activity-based limits, thread interruption checks and
+  anonymous counts for silence and delivery. Verified 379 community tests,
+  124 subtests and 45 snapshot and room integration tests offline. Replayed
+  the original 20 decisions against the updated prompt and synthetic history.
+  These checks do not measure how often members will find Roo funny.
+- Matched the committee note's indented reference layout. All 139 offline
+  agenda and release cases passed, including retries against inline and
+  nested references and checks for incorrect child blocks.
+- Added requester names, one-sentence topics and linked references to
+  [committee agenda items](docs/committee-agenda.md). Verified 136 offline
+  agenda and release cases, including signed uploads, bounded summaries,
+  legacy entries, repeated requests and exact Notion read-back.
+- Fixed signed agenda requests starting with web links, including Slack's
+  shortened display labels and threaded replies. Added aggregate routing
+  diagnostics. Reproduced eight failures on the old parser, then passed 741
+  offline checks including signed create, append and repeat requests.
+- Added [committee agenda additions](docs/committee-agenda.md) for signed
+  Slack mentions by approved members. Verified the Notion title and heading
+  structure read-only. The new offline suite covers the dated note, link
+  preservation, read-back, access checks, concurrent requests and interrupted
+  writes. Added private channel validation, one-time credential installation
+  and read-only production checks. All 82 agenda and release cases passed
+  offline. The default is disabled and the deployment requires a separate grant.
+
+## 2026-12-14
+
+- Set the isolated GPT-5.4 mini worker's reasoning effort to `none`. A
+  synthetic provider check reproduced the HTTP 400 with `medium` and
+  returned a tool choice with `none`. Covered the generated task config
+  and the existing defaults for other models.
+
+- Enabled explicit per-channel Hermes rollout checks for a joined workspace.
+  Verified channel isolation, bot membership loss, duplicate IDs, throttled
+  readiness probes and public acknowledgement suppression with offline doubles.
+
+- Used the four read tools directly in an isolated Hermes worker. With a
+  synthetic broker and model the thread read took two model requests
+  instead of three. Live provider acceptance remains unverified.
+
+- Require a healthy Hermes broker before worker polls. Added six broker
+  failure cases and a disposable Docker check for the broker and ACP startup.
+
+- Added independent single-channel Hermes admission alongside public
+  conversations. Tested mismatched grants, worker outages, credential
+  removal and the fixed read-only readiness endpoint with synthetic data.
+- Made Points Flex compatible with the original table without an automatic
+  upgrade. Verified concurrent claims, retries, thread conflicts, deletion,
+  expiry and write failures on disposable fixtures with unchanged SQLite
+  schema versions and existing shares.
+- Scoped the Community Roo reader, style and reply policy to verified rooms.
+  Added a single-channel public release setting, a separate joined-public
+  setting, rollback to off and read-only checks for older database layouts.
+  Tested the rollout settings, isolation and synthetic Slack replies offline.
+- Checked current channel access before using history and rechecked the
+  question before sending a conversational answer. A failed preflight now
+  restores the previous checkout and image without restarting live services.
+  Added tests for withdrawn access, changed triggers, rollback and aggregate
+  diagnostics that keep raw Slack logs out of public release runs.
+
+## 2026-12-13
+
+- Shared one anchored Slack context across the classifier and answer. Added
+  scoped room history, multi-speaker follow-ups, native public Chat callbacks,
+  and separate private Hermes task admission. [Verification and limits](docs/community-conversations.md)
+  include replay, late edits, interrupted deliveries, and a synthetic week.
+  No production switch, database schema or membership changed.
+
+- Removed stock replies from room banter. A model can write a line from
+  recent public context and a second pass can veto it. Admin and sensitive
+  contexts get plain handling. [Replayed 24 synthetic conversations](tests/evals/community/)
+  with recorded responses and checked the writer and editor offline.
+- [Reviewed Community Roo](docs/community-roo-cloud-review.md) and added opt-in
+  humour, per-request chat model selection and distinct bot speaker labels.
+  Tested real routing and request construction with mocked transports.
+- Bound room decisions to fresh evidence and added local draft reservations,
+  durable revocation, registration watches and private help reminders. Offline
+  checks cover concurrent access, restarts, pagination, changed audiences and
+  late replies. No background listener, inference trial or delivery enabled.
+
 ## 2026-12-12
 
 - Coworking channel: Roo books members who ask without a direct tag. Booking
@@ -43,6 +168,29 @@ are labelled as such.
   duplicate comments, permissions, ledger receipts, allowance failures and replay.
 
 ## 2026-12-07
+
+- Mixed-group confirmations include opening-time guidance for profile attendees.
+  Queued replies explain how each attendee gets their details, delayed receipts
+  label counts as a snapshot, and availability distinguishes empty desks from
+  bookable days. Tests cover immediate and delayed delivery, refusal privacy,
+  and compatibility with availability responses that omit the booking flag.
+
+- Shared batch attendee key handling across Roo's API client and retry store.
+  The backend resolves attendees before booking and reuses the same key format
+  for receipts. Passed 471 Roo checks and 50 backend booking API tests.
+
+- Roo sends mixed Slack and MLAI Chat groups through one backend transaction.
+  Retries preserve every attendee and the operation ID. Roo sends private
+  receipts for Slack attendees and confirms recovered profile groups to the
+  requester. Passed 543 focused Roo checks and 49 backend booking API tests
+  covering opener selection, ledger rollback, replay, and legacy Slack batches.
+
+- The initial review fix rejected mixed coworking groups before creating
+  bookings, charges, or retry intents. Batch
+  confirmations keep each attendee's cost in their private receipt, including
+  when the requester attends. Passed 595 focused Roo tests across booking,
+  points, backend-client, and delivery suites. Two allowance-routing failures
+  in the broader points suite also reproduce on `origin/main`.
 
 - Added tagged volunteer-time claims behind `ROO_POINTS_CLAIMS_ENABLED`
   (default off). One bounded model read decides whether the activity and time
@@ -91,7 +239,20 @@ are labelled as such.
   and agent tests cover bounded failure codes, chat hints and resource handling.
   A regression test keeps editing advice intact across sentence boundaries.
 
+## 2026-12-01
+
+- Roo explains who opens the coworking space and where early arrivals can ask
+  about opening time. Confirmations sent by DM link back to the booking channel
+  when available. The 91 focused booking, retry, and private delivery tests passed.
+
 ## 2026-11-30
+
+- Roo explains the Stone & Chalk access rule in immediate and queued refusals
+  and adds the arrival reminder when the backend flags a booking.
+  Checked with the focused coverage, date parsing, and backend-client tests.
+
+- Fixed coworking refusal dates to use Slack bold formatting. Verified the
+  single-booking and batch refusal text in the focused Roo tests.
 
 - Verified Chat awards accept a purpose after the amount, such as “24 points to
   try coworking.” Award tests cover the canonical beneficiary and exclude people

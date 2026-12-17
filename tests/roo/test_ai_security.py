@@ -530,13 +530,64 @@ def test_deploy_workflow_requires_and_secretly_upserts_security_values():
     )
 
 
-def test_post_migration_deploy_failure_stops_roo_without_v1_rollback(tmp_path):
-    workflow = (REPO_ROOT / ".github/workflows/deploy.yml").read_text()
-    function_start = workflow.index("            rollback_release() {")
+def _rollback_script(workflow):
+    function_start = workflow.index("            service_change_started=0")
     function_end = workflow.index(
         "\n            }\n            trap rollback_release EXIT", function_start
     ) + len("\n            }")
-    recovery_function = textwrap.dedent(workflow[function_start:function_end])
+    return textwrap.dedent(workflow[function_start:function_end])
+
+
+@pytest.mark.parametrize("started", [False, True])
+def test_rollback_restarts_services_only_after_a_service_change(tmp_path, started):
+    workflow = (REPO_ROOT / ".github/workflows/deploy.yml").read_text()
+    check = workflow.index('python -m roo.community.rollout verify "$ROO_ROOM_ROLLOUT"')
+    marker = "service_change_started=1"
+    stop = workflow.index("docker-compose.yml stop roo", workflow.index("trap rollback_release EXIT"))
+    start = workflow.index("docker-compose.yml up -d --no-build", check)
+    assert workflow.index(marker) < stop < check < workflow.rindex(marker) < start
+    assert workflow.count(marker) == 2
+
+    app = tmp_path / "roo-standalone"
+    app.mkdir()
+    (app / ".env").write_text("candidate")
+    backup = tmp_path / "backup"
+    backup.write_text("original")
+    probe = _rollback_script(workflow) + r'''
+set -eu
+DEPLOY_DIR="$1"
+previous_env_present=1
+previous_env_backup="$1/backup"
+previous_release_sha=original
+previous_image_id=old-image
+previous_image_ref=roo
+previous_compose_dir=../infra
+docker() { echo "docker $*"; }
+git() { echo "git $*"; }
+restart_bridge_for_checkout() { echo bridge; }
+trap rollback_release EXIT
+if [ "$2" = 1 ]; then service_change_started=1; fi
+exit 23
+'''
+    completed = subprocess.run(
+        ["bash", "-c", probe, "probe", str(tmp_path), str(int(started))],
+        check=False, capture_output=True, text=True,
+    )
+    assert completed.returncode == 23, completed.stderr
+    assert (app / ".env").read_text() == "original"
+    assert not backup.exists()
+    calls = completed.stdout.splitlines()
+    assert calls[:2] == ["git checkout --detach original", "docker image tag old-image roo"]
+    if started:
+        assert "--force-recreate" in calls[2]
+        assert calls[3:] == ["bridge"]
+    else:
+        assert len(calls) == 2
+
+
+def test_post_migration_deploy_failure_stops_roo_without_v1_rollback(tmp_path):
+    workflow = (REPO_ROOT / ".github/workflows/deploy.yml").read_text()
+    recovery_function = _rollback_script(workflow)
     docker_log = tmp_path / "docker.log"
     backup = tmp_path / "environment-backup"
     backup.write_text("synthetic")
@@ -576,6 +627,7 @@ def test_nginx_exposes_only_slack_health_and_vpc_service_routes():
     for route in (
         "/api/sim-patient",
         "/api/diagnosis-check",
+        "/api/community-event",
         "/api/callbacks/content-factory",
     ):
         block = nginx.split(f"location = {route}", 1)[1].split("}", 1)[0]

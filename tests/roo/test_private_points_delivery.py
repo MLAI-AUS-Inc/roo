@@ -629,7 +629,7 @@ async def test_fast_coworking_booking_surfaces_terminal_backend_reason(
     assert result["message"] == ""
     assert result["suppress_post"] is True
     assert posted_messages[0]["text"] == (
-        "🛑 I couldn't book you in for **2026-08-25**: "
+        "🛑 I couldn't book you in for *2026-08-25*: "
         "Please link your Slack account first"
     )
     assert result["data"] == {

@@ -322,7 +322,7 @@ Parse the user's message to determine which action they want:
 - Treat `request ... points for ...` as `request_points`, not `award_points`
 - For admin actions, verify the Slack mention format
 - Treat coworking booking requests without a date as a booking for today
-- For admin coworking check-ins, require one or more tagged Slack users and book those users, not the admin
+- For admin coworking check-ins, require one or more tagged attendees. Include the requesting admin only if explicitly tagged
 - For super admin actions, require exactly one tagged Slack user, never fall through into `award_points`, and require a positive numeric allowance when changing allowance
 
 ### Step 2: Permission Check
@@ -334,10 +334,10 @@ For full admin-only actions (create, edit, cancel, approve, reject, award):
 For admin coworking check-ins:
 - Roo must fail fast unless the requester is a full Points Admin
 - Partner admins are report-only and cannot check people in
-- The target users are the non-Roo Slack mentions in the message
+- The targets are the non-Roo Slack mentions and verified MLAI Chat recipients
 - The booking date defaults to today when omitted
-- The coworking booking must be created for each target user's Slack ID so each target user's points are deducted
-- Multiple tagged users must be booked through the backend batch flow so success/failure is all-or-nothing; admin Roo Points must not be charged
+- Each attendee pays their own booking cost, including the requester if they are an attendee
+- Use one atomic backend batch for multiple attendees, including groups with verified MLAI Chat profiles and Slack mentions
 
 For super admin actions (promote admin, revoke admin, change allowance):
 - Roo must fail fast unless the requester Slack ID is `U05QPB483K9`
