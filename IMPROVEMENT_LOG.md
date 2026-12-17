@@ -12,6 +12,17 @@ are labelled as such.
   A failed DM does not disclose the balance in-channel. Covered with mocked
   Slack and backend tests; no live messages or bookings were sent.
 
+- Let Roo start fresh when explicitly asked for a standalone joke. Keep the
+  full conversation for routing, sensitivity checks and topic-specific replies.
+  Give the model room to change subjects, retire a failed bit and stay quiet
+  on feedback. Preserve the historical two-call trial prompt for replay.
+- Verified 858 offline tests and 124 subtests, including synthetic tagged and
+  untagged requests, sensitive replies, implicit follow-ups and source checks.
+  Compared the twenty long-room inputs before updating the offline prompt
+  digest. All conversation data, choices and recorded answers stayed the same.
+  Replayed the synthetic week, both humour sets and both conversation recordings.
+  These checks exercise what the model receives and can return. They do not
+  measure audience response. No live messages or awards were used as tests.
 - Let Public Roo offer a specific first joke during an untagged exchange.
   Count short exchanges between different speakers as active and omit stale
   admin chatter from new topics. Split model passes, untagged follow-ups

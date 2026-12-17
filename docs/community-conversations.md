@@ -200,11 +200,21 @@ notices and confirmed or uncertain awards. The rating flow saves no pixels.
   recorded Slack room post suppresses further untagged replies there for four
   hours. A correction from a member never overwrites somebody else's message.
 
-Roo can start a joke without a tag or a previous laugh. The model looks for
-a specific detail and a short, surprising line. It can always pass. On a new
+Roo can start a joke without a tag or a previous laugh. The model uses the
+room to judge timing and can draw a comparison from everyday life. It can
+pass when someone is only reacting to an earlier joke. On a new
 top-level post, routine admin messages older than ten minutes drop out of
 the volunteer context. Recent edits, serious subjects, requests for a plain
 answer and messages within the current thread keep their veto.
+
+For a clear request like “tell us your best joke”, the router and tone checks
+still see the attributed conversation. Only the final writer omits previous
+messages, including earlier jokes and rating notices. A named subject, a
+reference like “about that” or an ambiguous retry keeps the evidence. For
+another attempt, the model is asked to change the premise and ending.
+The live style lives in `roo-standalone/roo/prompts/community_personality.md`.
+The older two-call evaluation uses `community_personality_trial.md` to preserve
+its original prompt and recordings.
 
 Volunteer limits use Melbourne time. An active conversation needs at least
 two human speakers including the current author. Among the last six turns

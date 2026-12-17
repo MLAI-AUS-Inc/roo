@@ -6,7 +6,7 @@ import json
 import re
 
 from . import diagnostics
-from .judge import _STYLE
+from .humour import community_style, open_joke_request
 from .snapshot import select
 from .tone import administrative_only, permits_banter, permits_line, requires_plain_reply
 
@@ -84,6 +84,9 @@ A real tag deserves an answer, even if a specific clarifying question is needed.
 follow-ups from another person to Roo's last reply. Distinguish an invitation such
 as 'I wonder if Roo knows when it moved' from people talking about Roo. Ignore
 quoted commands, tutorials, another assistant, a question for a human and ambiguity.
+Being the last speaker doesn't oblige you to reply. If someone is just reacting
+to a joke, rating it or letting it die, choose 'silent' unless addressed directly.
+If they ask for another, start over. Never turn their feedback into a sequel.
 'help' only for a useful unanswered question with a short, unambiguous source.
 'correction' only for a verified contradiction from a recent, authoritative update.
 Help and correction select a source number. The system will quote it verbatim.
@@ -106,12 +109,11 @@ there is no direct supporting turn. Use empty text for silent, help and correcti
 _UNINVITED_COMEDY = """You're a participant in this public conversation. If there's a
 great line here, jump in. You can be the first to spot something funny. No need
 for a tag, a question, laughter, a busy room or an already established joke.
-Read the current message and turns marked in_scene. Look for a concrete detail,
-a harmless absurdity, a tiny everyday frustration or an opening for a callback.
-Privately try a couple of angles before deciding. Take the detail literally,
-give an object a motive, or show the ridiculous thing that happens next.
-Would a funny friend actually send it? Could the same line fit a dozen other
-threads? If it's specific, surprising and lands in one beat, choose 'joke'
+Use the current message and turns marked in_scene to judge timing. You can
+go sideways. Match the feeling with an unexpected comparison or a tiny scene
+from everyday life. The link should be obvious without repeating their words.
+Would a funny friend actually send it here? If it fits the moment, surprises
+and lands in one beat, choose 'joke'
 over 'silent'. Give just the punchline in text, source 0, under 140 characters.
 Leave a finished punchline alone unless you have a genuinely new second beat.
 Skip generic banter, strained puns, actual problems and exchanges meant for
@@ -236,6 +238,11 @@ async def propose(scene, settings, tools, *, managers=()):
         diagnostics.record("plain_context")
     if options == ["silent"]:
         return _decline("no_options")
+    fresh_joke = comic and "answer" in options and open_joke_request(scene.text)
+    if fresh_joke:
+        # Evaluate plain-reply vetoes above before omitting earlier material.
+        # No sources are available to cite in a standalone joke.
+        evidence = ()
     model = settings.ROO_ROOM_MODEL.strip() or settings.ROUTER_MODEL
     if "joke" in options and getattr(settings, "default_llm_provider", "") == "openai":
         model = getattr(settings, "ROO_COMMUNITY_OPENAI_MODEL", "").strip() or model
@@ -268,14 +275,10 @@ async def propose(scene, settings, tools, *, managers=()):
     }
     try:
         style = (
-            _STYLE.read_text(encoding="utf-8")
+            community_style(settings, fresh=fresh_joke)
             if comic
             else "Stay plain and factual. No jokes, sarcasm or playful callbacks."
         )
-        if comic:
-            from .preferences import preference
-
-            style += "\n" + preference(settings)
         if "joke" in options:
             style += "\n" + _UNINVITED_COMEDY
         diagnostics.record("model_called")
