@@ -1546,7 +1546,7 @@ def _coworking_retry_blocked_message(
     reason = (
         COMMITTEE_BOOKING_REQUIRED_MESSAGE
         if error == COMMITTEE_BOOKING_REQUIRED
-        else shortfall_from_failure_code(error)
+        else shortfall_from_failure_code(error, include_amounts=False)
     )
     if requested_by_slack_id and requested_by_slack_id != slack_user_id:
         if reason:

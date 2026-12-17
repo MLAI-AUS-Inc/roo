@@ -33,7 +33,7 @@ import calendar
 from ...llm import chat
 from datetime import date, datetime, timedelta, timezone
 from ...backend_identity import get_backend_actor_context
-from ...points_shortfall import public_points_error
+from ...points_shortfall import COWORKING_SHORTFALL_NOTICE, public_points_error
 from ...slack_client import get_bot_user_id, post_ephemeral, post_message, send_dm, upload_file
 from ...config import get_settings
 import httpx
@@ -1474,6 +1474,15 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
         return public_points_error(error_detail)
 
 
+    def _public_coworking_error(self, detail: str) -> str:
+        """Keep personal amounts out of shared booking and admin replies."""
+        if re.search(r"\d", detail) and (
+            self._is_points_balance_error(detail)
+            or re.search(r"\b(?:points?|pts|microroo)\b", detail, re.IGNORECASE)
+        ):
+            return COWORKING_SHORTFALL_NOTICE
+        return detail
+
     def _points_award_error(self, exc: Exception) -> tuple[str, bool]:
         """Return a public-safe explanation and whether the outcome is unknown."""
         if isinstance(exc, PointsAwardValidationError):
@@ -2643,7 +2652,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
             )
         except httpx.HTTPStatusError as exc:
             if 400 <= exc.response.status_code < 500:
-                detail = self._redact_points_balance_error(
+                detail = self._public_coworking_error(
                     self._extract_http_error_detail(exc) or "The booking request was rejected."
                 )
                 if exc.response.status_code in {401, 403}:
@@ -2664,12 +2673,6 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
             return f"{name} is already booked in for **{booking_date}** at the coworking space. ✅"
         cost = result.get("points_cost") or 0
         point_word = "point" if cost == 1 else "points"
-        balance = result.get("points_balance")
-        balance_line = (
-            f"\nTheir balance: {balance} pts"
-            if isinstance(balance, (int, float)) and not isinstance(balance, bool)
-            else ""
-        )
         reminders = coworking_reminders(
             result.get("committee_check_in_required") is True,
             channel_id=channel_id, in_channel=True,
@@ -2677,7 +2680,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
         return (
             f"You beauty! 🎉\n\n"
             f"Checked {name} in for **{booking_date}** at the coworking space.\n"
-            f"Cost: {cost} {point_word}{balance_line}\n\n"
+            f"Cost: {cost} {point_word}\n\n"
             f"{reminders}"
         )
 
@@ -2778,10 +2781,9 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
         booking_date: str,
         target_user_id: str,
         cost: int,
-        new_balance: Optional[int],
+        private_balance: Optional[int] = None,
         admin_checkin: bool,
         discount_applied: Optional[bool] = None,
-        include_balance: bool = True,
         founder_tools_explicitly_linked: Optional[bool] = None,
         committee_check_in_required: bool = False,
         channel_id: Optional[str] = None,
@@ -2792,21 +2794,16 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
             committee_check_in_required, channel_id=channel_id, in_channel=in_channel,
         )
         if admin_checkin:
-            balance_line = (
-                f"\nTheir balance: {new_balance} pts"
-                if include_balance and new_balance is not None
-                else ""
-            )
             return (
                 f"You beauty! 🎉\n\n"
                 f"Checked <@{target_user_id}> in for **{booking_date}** at the coworking space.\n"
-                f"Cost: {cost} {point_word}{balance_line}\n\n"
+                f"Cost: {cost} {point_word}\n\n"
                 f"{reminders}"
             )
 
         balance_line = ""
-        if include_balance and new_balance is not None:
-            balance_line = f" (Balance remaining: {new_balance} points)"
+        if not in_channel and private_balance is not None:
+            balance_line = f" (Balance remaining: {private_balance} points)"
 
         message = (
             f"You beauty! 🎉\n\n"
@@ -2904,7 +2901,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
         new_balance = None
         try:
             balance_data = await client.get_balance(target_user_id)
-            new_balance = balance_data.get("balance", 0)
+            new_balance = balance_data.get("balance")
         except Exception as exc:
             print(
                 "🏢 coworking_confirmation_balance_lookup_failed "
@@ -2916,7 +2913,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
             booking_date=booking_date,
             target_user_id=target_user_id,
             cost=cost,
-            new_balance=new_balance,
+            private_balance=new_balance,
             admin_checkin=False,
             discount_applied=discount_applied,
             founder_tools_explicitly_linked=founder_tools_explicitly_linked,
@@ -2927,7 +2924,6 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
             booking_date=booking_date,
             target_user_id=target_user_id,
             cost=cost,
-            new_balance=new_balance,
             admin_checkin=admin_checkin,
             discount_applied=discount_applied,
             # Cross-account guidance belongs in the member's private DM.
@@ -2955,7 +2951,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
         target_user_id: str,
         exc: httpx.HTTPStatusError,
     ) -> str:
-        error_detail = self._redact_points_balance_error(
+        error_detail = self._public_coworking_error(
             self._extract_http_error_detail(exc) or "Bad request"
         )
         return f"🛑 I couldn't check <@{target_user_id}> in: {error_detail}"
@@ -2991,7 +2987,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
                 status_code,
                 "The booking request was rejected.",
             )
-        safe_detail = self._redact_points_balance_error(error_detail)
+        safe_detail = self._public_coworking_error(error_detail)
 
         if admin_checkin:
             return f"🛑 I couldn't check <@{target_user_id}> in: {safe_detail}"
@@ -2999,10 +2995,13 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
         public_message = (
             f"🛑 I couldn't book you in for *{booking_date}*: {safe_detail}"
         )
-        if not self._is_points_balance_error(error_detail):
+        if safe_detail == error_detail and not self._is_points_balance_error(error_detail):
             return public_message
 
-        private_message = public_message
+        private_detail = public_points_error(error_detail)
+        private_message = (
+            f"🛑 I couldn't book you in for *{booking_date}*: {private_detail}"
+        )
         try:
             balance_data = await client.get_balance(target_user_id)
             current_balance = balance_data.get("balance")
@@ -3082,7 +3081,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
         exc: httpx.HTTPStatusError,
         target_user_ids: list[str],
     ) -> str:
-        error_detail = self._redact_points_balance_error(
+        error_detail = self._public_coworking_error(
             self._extract_http_error_detail(exc) or "The booking request was rejected."
         )
         per_target_errors: list[dict] = []
@@ -3105,7 +3104,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
                 target_label = f"<@{slack_user_id}>"
             else:
                 target_label = "MLAI profile attendee" if item.get("profile_id") else "Attendee"
-            reason = self._redact_points_balance_error(
+            reason = self._public_coworking_error(
                 str(
                     item.get("error")
                     or item.get("detail")

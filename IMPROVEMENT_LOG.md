@@ -6,6 +6,12 @@ are labelled as such.
 
 ## 2026-12-17
 
+- Keep remaining Roo Points and exact shortfall amounts out of shared
+  coworking replies, including admin check-ins and queued retries. Keep the
+  booking outcome and charge visible and the member's balance in their DM.
+  A failed DM does not disclose the balance in-channel. Covered with mocked
+  Slack and backend tests; no live messages or bookings were sent.
+
 - Let Roo start fresh when explicitly asked for a standalone joke. Keep the
   full conversation for routing, sensitivity checks and topic-specific replies.
   Give the model room to change subjects, retire a failed bit and stay quiet

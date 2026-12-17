@@ -12,6 +12,7 @@ from typing import Optional
 
 MICROROO_PER_POINT = Decimal(1_000_000)
 FAILURE_CODE_PREFIX = "insufficient_points:"
+COWORKING_SHORTFALL_NOTICE = "Not enough Roo Points. DM Roo `points` to check your balance privately."
 
 _SHORTFALL = re.compile(
     r"insufficient\s+(?P<micro>microroo\s+)?balance:\s*"
@@ -60,7 +61,7 @@ def shortfall_failure_code(detail: str) -> Optional[str]:
     return f"{FAILURE_CODE_PREFIX}{shortfall[0]}:{shortfall[1]}"
 
 
-def shortfall_from_failure_code(code: str) -> Optional[str]:
+def shortfall_from_failure_code(code: str, *, include_amounts: bool = True) -> Optional[str]:
     """Render the reason stored by ``shortfall_failure_code``."""
     code = str(code or "")
     if not code.startswith(FAILURE_CODE_PREFIX):
@@ -68,4 +69,4 @@ def shortfall_from_failure_code(code: str) -> Optional[str]:
     parts = code[len(FAILURE_CODE_PREFIX):].split(":")
     if len(parts) != 2 or not all(re.fullmatch(r"\d+(?:\.\d+)?", p) for p in parts):
         return None
-    return format_points_shortfall(*parts)
+    return format_points_shortfall(*parts) if include_amounts else COWORKING_SHORTFALL_NOTICE
