@@ -22,7 +22,8 @@ async def login(request: Request):
 async def callback(request: Request):
     auth = request.app.state.authentication
     params = request.query_params
-    if any(len(params.getlist(name)) != 1 for name in ('state', 'code')):
+    if (any(len(params.getlist(name)) != 1 for name in ('state', 'code', 'iss'))
+            or not secrets.compare_digest(params['iss'].encode(), auth.issuer.encode())):
         raise HTTPException(400, 'Invalid sign-in callback.')
     session_id, expiry = await auth.finish(request.cookies.get(LOGIN_COOKIE, ''), params['state'], params['code'])
     # Replace only this browser's old session, without affecting other users.

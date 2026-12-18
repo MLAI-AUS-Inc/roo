@@ -54,7 +54,16 @@ def begin(portal):
 
 
 def finish(portal, params):
-    return portal.client.get('/auth/callback', params={'state': params['state'][0], 'code': 'one-time-code'}, follow_redirects=False)
+    return portal.client.get('/auth/callback', params={'state': params['state'][0], 'code': 'one-time-code', 'iss': 'https://backend.test'}, follow_redirects=False)
+
+
+@pytest.mark.parametrize('issuer', [[], ['https://evil.test'], ['https://backend.test', 'https://backend.test']])
+def test_callback_rejects_missing_wrong_or_duplicate_issuer(portal, issuer):
+    _, params = begin(portal)
+    query = [('state', params['state'][0]), ('code', 'one-time-code')] + [('iss', value) for value in issuer]
+    assert portal.client.get('/auth/callback', params=query).status_code == 400
+    assert not portal.state.requests
+    assert not portal.auth.sessions
 
 
 def login(portal):

@@ -7,6 +7,8 @@ import hmac
 import re
 from typing import ClassVar, Literal, Optional
 from urllib.parse import urlparse
+from uuid import UUID
+from zoneinfo import ZoneInfo
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -98,6 +100,15 @@ class Settings(BaseSettings):
     SLACK_MODERATOR_USER_ID: str = ""
     SLACK_MODERATOR_TEAM_ID: str = ""
 
+    # Signed committee mentions only. The dedicated Notion credential is a
+    # file on the public app's private volume, outside the shared environment.
+    COMMITTEE_AGENDA_ENABLED: bool = False
+    COMMITTEE_AGENDA_SLACK_TEAM_ID: str = ""
+    COMMITTEE_AGENDA_SLACK_CHANNEL_ID: str = ""
+    COMMITTEE_AGENDA_SLACK_USER_IDS: str = ""
+    COMMITTEE_AGENDA_DATA_SOURCE_ID: str = ""
+    COMMITTEE_AGENDA_DIR: str = "data/committee-agenda"
+
     # Exact, signed timesheet commands enqueue work without Linear credentials.
     TIMESHEET_COMMANDS_ENABLED: bool = False
     TIMESHEET_SLACK_TEAM_ID: str = ""
@@ -129,6 +140,7 @@ class Settings(BaseSettings):
     ROO_ROOM_REFERENCES_ENABLED: bool = False
     ROO_ROOM_CONTRIBUTIONS_ENABLED: bool = False
     ROO_ROOM_MODEL: str = ""
+    ROO_MEME_MODE: Literal["off", "ratings", "rewards"] = "off"
     ROO_ROOM_MANAGERS: str = ""
     ROO_NATIVE_GRANTS: str = ""
     ROO_NATIVE_EVENT_KEY: Optional[str] = None
@@ -373,6 +385,10 @@ class Settings(BaseSettings):
         return self._split_configured_values(self.ROO_CONTEXTUAL_CHANNEL_IDS)
 
     @property
+    def committee_agenda_users(self) -> frozenset[str]:
+        return self._split_configured_values(self.COMMITTEE_AGENDA_SLACK_USER_IDS)
+
+    @property
     def implicit_action_allowlist(self) -> frozenset[str]:
         allowed = set(self._split_configured_values(self.ROO_IMPLICIT_ACTION_ALLOWLIST))
         if not self.FOUNDER_ACCOUNT_LINK_ENABLED:
@@ -418,6 +434,24 @@ class Settings(BaseSettings):
         )
 
     @model_validator(mode="after")
+    def validate_committee_agenda(self):
+        if not self.COMMITTEE_AGENDA_ENABLED:
+            return self
+        if (self.ROO_SURFACE != "public"
+                or not re.fullmatch(r"T[A-Z0-9]+", self.COMMITTEE_AGENDA_SLACK_TEAM_ID)
+                or not re.fullmatch(r"C[A-Z0-9]+", self.COMMITTEE_AGENDA_SLACK_CHANNEL_ID)
+                or not self.committee_agenda_users
+                or any(not re.fullmatch(r"[UW][A-Z0-9]+", user) for user in self.committee_agenda_users)
+                or not self.COMMITTEE_AGENDA_DIR.strip()):
+            raise ValueError("Committee agenda requires Public Roo, one team and channel, users and private storage")
+        try:
+            UUID(self.COMMITTEE_AGENDA_DATA_SOURCE_ID)
+            ZoneInfo(self.TIMEZONE)
+        except (ValueError, KeyError):
+            raise ValueError("Committee agenda requires a Notion data source UUID and valid timezone") from None
+        return self
+
+    @model_validator(mode="after")
     def validate_contextual_responses(self):
         if self.COMPANY_CONTEXT_URL and backend_authority(self.COMPANY_CONTEXT_URL) is None:
             raise ValueError("COMPANY_CONTEXT_URL must be an HTTP(S) root URL without credentials")
@@ -455,6 +489,7 @@ class Settings(BaseSettings):
         if self.ROO_SURFACE != "public" and any((
                 rooms, self.ROO_ROOM_ALL_PUBLIC, self.ROO_ROOM_HISTORY_ENABLED,
                 self.ROO_ROOM_REFERENCES_ENABLED, self.ROO_ROOM_CONTRIBUTIONS_ENABLED,
+                self.ROO_MEME_MODE != "off",
                 self.ROO_NATIVE_GRANTS, self.ROO_NATIVE_EVENT_KEY, self.PROACTIVE_TASKS_ENABLED,
                 self.PROACTIVE_TASK_API_KEY)):
             raise ValueError("Community conversation and task capabilities belong to Public Roo")

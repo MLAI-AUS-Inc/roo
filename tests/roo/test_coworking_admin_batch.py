@@ -607,7 +607,9 @@ async def test_backend_batch_failure_formats_no_bookings_created_response(batch_
 
     assert "No bookings were created for *2026-07-04*." in result
     assert "One or more users have insufficient Roo Points" in result
-    assert "<@U2>: Not enough Roo Points: **4** available, **8** needed." in result
+    assert "<@U2>: Not enough Roo Points." in result
+    assert "**4** available" not in result
+    assert "**8** needed" not in result
     intent = batch_runtime["store"].get_by_key(
         coworking_module.build_coworking_batch_intent_key(
             "UADMIN", ["U1", "U2"], "2026-07-04"

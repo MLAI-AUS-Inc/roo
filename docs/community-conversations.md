@@ -40,9 +40,14 @@ The model chooses silence, an answer, help, a correction or a joke from the
 permitted set. An uninvited factual reply quotes a verified short source.
 Corrections additionally require an approved manager's source. Help cannot
 repeat an earlier quote if a later amendment in that thread is visible.
-A separate writer and editor handle occasional jokes. Administration, distress
-and operational topics get plain treatment. No joke library or user text is
-loaded as a prompt. See the [synthetic evaluations](../tests/evals/community/).
+One model call decides whether to join in and writes any joke. Roo can use
+the last six turns of the thread for humour. For a new root, it uses up to
+six other roots from the last ten minutes. An old unrelated tag cannot veto
+a new joke. For untagged posts, Roo removes HTTP links and their Slack labels
+from the current message before considering the caption. Administration,
+distress and operational topics get plain treatment. A joke must be a fresh
+plain-text line of at most 140 characters without mentions, links or a source.
+See the [synthetic evaluations](../tests/evals/community/).
 
 ## Rollout controls
 
@@ -96,7 +101,7 @@ speaker cannot inherit an approval. No new room decision can invoke a skill.
 | `ROO_ROOM_CONTRIBUTIONS_ENABLED` | Allow independent help, corrections and eligible jokes. Keep off while assessing invitation quality. |
 | `ROO_ROOM_MANAGERS` | Comma-separated verified user IDs or native public keys for corrections and room settings. |
 | `ROO_ROOM_MODEL` | Optional decision model. Defaults to the configured router model. |
-| `ROO_COMMUNITY_PERSONALITY_ENABLED`, `ROO_COMMUNITY_OPENAI_MODEL`, `ROO_COMMUNITY_PREFERENCES_FILE` | Optional comic style, OpenAI writer override and reviewed aggregate style counts. A model override never grants authority. |
+| `ROO_COMMUNITY_PERSONALITY_ENABLED`, `ROO_COMMUNITY_OPENAI_MODEL`, `ROO_COMMUNITY_PREFERENCES_FILE` | Optional comic style, OpenAI model override for decisions offering jokes and reviewed aggregate style counts. A model override never grants authority. |
 | `ROO_NATIVE_GRANTS`, `ROO_NATIVE_EVENT_KEY` | Explicit [Chat grants](community-native.md) and a distinct callback credential. The private reverse proxy must forward only the exact callback path over a trusted internal connection. The backend expects an HTTPS service origin. |
 | `PROACTIVE_TASKS_ENABLED` | Separate opt-in [private task admission](community-hermes.md). Requires the matching backend, personal consent and an isolated controller. |
 
@@ -109,6 +114,75 @@ channels. It requires a registered bot, operator, channel membership, grant,
 speaker consent and explicit reply permission. A signed metadata callback
 contains no transcript. The adapter re-reads authorised original messages.
 The relay and backend check the evidence digest again for delivery.
+
+## Meme ratings
+
+Public Roo can rate new, untagged, top-level image posts in MLAI's verified
+public `#random-and-memes`. The deployment variable `ROO_MEME_MODE` selects
+`off` (default), `ratings` or `rewards`. The public room grant, contribution
+and personality switches must also be enabled. The handler checks the
+workspace, channel ID, name, membership and message author. It rechecks the
+caption and Slack file IDs before reading the uploads and before replying.
+
+Roo sends the caption and resized pixels to OpenAI `gpt-6.3-astra` in one
+Responses request with storage disabled. It accepts up to three member-owned
+Slack JPEG, PNG, GIF or WebP uploads totalling 8 MiB. Animated files use up
+to three sampled frames. Links, videos and replies are outside this path.
+An ordinary photo or a sensitive post should produce silence. If the model
+accepts a meme, Roo tags the verified uploader and posts the score and one
+line in its thread. The model cannot add mentions. Ratings
+honour room mutes, tags-only mode and the shared model attempt limit.
+They run independently of quiet hours and volunteer joke quotas.
+
+The public judge uses a fixed set of eight reviewed examples distilled from
+343 ratings on 50 memes. The MLAI jury's higher and lower preferences inform
+Astra's judgement in the same request. The model weights stay unchanged.
+Each rating ends with “this community gave hundreds of meme ratings to teach
+me what’s funny”. When the ledger confirms the expected award, Roo edits
+the same reply to say how many points the author earned for a funny meme.
+
+### Refreshing the meme calibration
+
+Run the offline tool from `roo-standalone` with a private JSON snapshot outside
+the checkout. The snapshot has `memes` (ordered, unique labels) and `rows`
+(one array per browser ballot in that order). Use integers 1–10 for ratings,
+0 for a skip and null for an unseen image. A browser can represent more or
+less than one person. Keep the ballots, media and output out of Git.
+
+```sh
+umask 077
+python scripts/calibrate_meme_jury.py "$PRIVATE_JURY_SNAPSHOT" > "$PRIVATE_JURY_REPORT"
+```
+
+The fit adjusts for each judge's usual score and range using overlapping
+memes. Estimates with little support move toward the overall average.
+Compare raw and adjusted results in that order in `pair_accuracy` and
+`rmse`. Each fold withholds one browser's entire ballot. Pair accuracy
+compares unequal scores on shared images, with half credit for a predicted
+tie. These measures describe the archive only. They cannot establish whether
+Astra will score a new post well.
+
+Review `stronger` and `weaker` against the images. Selection requires six or
+more ratings and the same direction of preference in every fold. Update
+`_JURY_GUIDE` and the disclosure in `_JURY_NOTE` only after reviewing the
+summaries for privacy and accuracy. No raw uploads, names, captions, voter
+keys or automatic ingestion of votes belong in the public prompt.
+
+### Meme rewards
+
+In `rewards` mode each rated post can earn points for its author.
+
+| Score out of 10 | 1–5 | 6 | 7 | 8 | 9 | 10 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Points | 0 | 1 | 2 | 3 | 4 | 10 |
+
+Distinct memes by the same person can earn points on the same day. Roo
+reserves the post and rendered image hashes under a file lock. Reposts of
+rewarded images are ineligible for 30 days.
+Only a confirmed ledger receipt adds the trophy to Roo's reply. Ambiguous
+awards retain their reservation and require a ledger check before recovery.
+The diagnostics count skips, rejected responses, posted scores, failed
+notices and confirmed or uncertain awards. The rating flow saves no pixels.
 
 ## Member controls and timing
 
@@ -126,14 +200,48 @@ The relay and backend check the evidence digest again for delivery.
   recorded Slack room post suppresses further untagged replies there for four
   hours. A correction from a member never overwrites somebody else's message.
 
-Volunteer limits use Melbourne time. Wait five seconds for a joke and 45 for
-help. Quiet hours run from 21:00 to 08:00. Permit at most one voluntary reply
-per rolling hour and per thread per day, five per room per day, including at
-most one joke. Background decision attempts are capped at six a minute and 60
-an hour per room. Tags and invitations do not spend that allowance. A later
-human answer, stale source, withdrawn access, mute or uncertain preflight
-suppresses a volunteer reply. Reservations happen before sending. An ambiguous
-send can lose a reply and is never automatically repeated.
+Roo can start a joke without a tag or a previous laugh. The model uses the
+room to judge timing and can draw a comparison from everyday life. It can
+pass when someone is only reacting to an earlier joke. On a new
+top-level post, routine admin messages older than ten minutes drop out of
+the volunteer context. Recent edits, serious subjects, requests for a plain
+answer and messages within the current thread keep their veto.
+
+For a clear request like “tell us your best joke”, the router and tone checks
+still see the attributed conversation. Only the final writer omits previous
+messages, including earlier jokes and rating notices. A named subject, a
+reference like “about that” or an ambiguous retry keeps the evidence. For
+another attempt, the model is asked to change the premise and ending.
+The live style lives in `roo-standalone/roo/prompts/community_personality.md`.
+The older two-call evaluation uses `community_personality_trial.md` to preserve
+its original prompt and recordings.
+
+Volunteer limits use Melbourne time. An active conversation needs at least
+two human speakers including the current author. Among the last six turns
+there must be two distinct member messages in the preceding five minutes
+or three in the preceding 15 minutes.
+
+| Current pace | Hours | Minimum gap | Daily room limit | Jokes within that limit |
+| --- | --- | --- | --- | --- |
+| Ordinary | 08:00–21:00 | 30 minutes | 5 | 2 |
+| Active | 08:00–23:00 | 12 minutes | 8 | 4 |
+
+Both use the same daily totals and allow one volunteer reply per thread per day.
+Jokes can go out from five seconds until just before 90 seconds after the post.
+Help and corrections have a 45 to 180 second window. A new reply in the thread,
+stale evidence, withdrawn access, mute or uncertain check stops delivery. Only
+a joke on a new root can tolerate up to two apparently unrelated newer Slack
+posts. It stays in the original thread. Background decisions are capped at six
+a minute and 60 an hour per room. Invitations use a separate path. Reservations
+happen before sending. Uncertain sends are never automatically repeated.
+
+The room health summary counts fixed stage names. Compare `joke_offered`,
+`joke_passed`, `joke_rejected`, `proposed_joke` and `sent_joke` with timing,
+verification and interruption counts. `joke_passed` is the subset of
+`model_silent` where the model could choose a joke. `sent_followup` and
+`sent_reference` are mutually exclusive subsets of `sent_answer` for untagged
+follow-ups and plain-name invitations. Each event can have several stages.
+These counters contain no messages, member names or channel identifiers.
 
 ## Verification and limits
 

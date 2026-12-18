@@ -15,6 +15,54 @@ offline, trial = doubles.offline, doubles.trial
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("subtype", ["file_share", None])
+async def test_public_meme_upload_reaches_astra_once_and_only_replies_in_thread(
+    trial, monkeypatch, tmp_path, subtype
+):
+    from roo import main
+    from roo.community import intake, memes
+
+    s = trial.settings
+    s.ROO_ROOM_TEAM_ID = memes.TEAM
+    s.ROO_ROOM_ALL_PUBLIC = True
+    s.ROO_ROOM_STATE_DIR = str(tmp_path)
+    s.ROO_ROOM_CONTRIBUTIONS_ENABLED = True
+    s.ROO_MEME_MODE = "ratings"
+    s.START_HERE_INTRO_ENABLED = False
+    s.BOOST_LINK_LOVE_ENABLED = False
+    room = intake.Room(memes.TEAM, memes.CHANNEL, "random-and-memes", "UBOT")
+    monkeypatch.setattr(intake, "verify", lambda *a, **kw: room)
+    monkeypatch.setattr("roo.slack_client.get_channel_id", lambda channel: None)
+    monkeypatch.setattr(memes, "read_images", lambda *a: [b"synthetic pixels"])
+    other = AsyncMock()
+    monkeypatch.setattr(main.room_delivery, "slack_event", other)
+    file = dict(id="F1", mimetype="image/png", user="U1", mode="hosted")
+    event = dict(type="message", channel=room.channel, user="U1", text="", subtype=subtype,
+                 ts=f"{int(time.time()) - 1}.000100", files=[file], channel_type="channel")
+    client = MagicMock()
+    client.conversations_history.return_value = {"ok": True, "messages": [dict(event, subtype=None)]}
+    client.chat_postMessage.return_value = {"ok": True, "ts": "199.2", "channel": room.channel}
+    monkeypatch.setattr("roo.slack_client.get_slack_client", lambda: client)
+    trial.decision = {"name": "judge_meme", "arguments": json.dumps({"score": 7, "line": "Oh dear."})}
+    payload = dict(event_id="Ev1", team_id=room.workspace, event=event)
+    state = SimpleNamespace(slack_event_disposition="claimed")
+    response = await main.slack_events(SimpleNamespace(json=AsyncMock(return_value=payload), state=state))
+    assert response.status_code == 200
+    await main.drain_slack_actions()
+    (request, body), = trial.calls
+    assert request.url.path == "/v1/responses"
+    assert body["model"] == "gpt-6.3-astra" and body["store"] is False
+    assert body["input"][1]["content"][1]["type"] == "input_image"
+    assert [tool["name"] for tool in body["tools"]] == ["judge_meme"]
+    other.assert_not_awaited()
+    client.chat_postMessage.assert_called_once()
+    sent = client.chat_postMessage.call_args.kwargs
+    assert sent["channel"] == room.channel and sent["thread_ts"] == event["ts"]
+    assert sent["text"] == "<@U1>  7/10  Oh dear.\n\n" + memes._JURY_NOTE
+    assert sent["mrkdwn"] is True and sent["parse"] == "none"
+
+
+@pytest.mark.asyncio
 async def test_app_mention_controls_and_hermes_copies_have_one_owner(trial, monkeypatch, tmp_path):
     from roo import main
     from roo.community import intake

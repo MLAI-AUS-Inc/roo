@@ -1,9 +1,11 @@
 # Community Roo humour trial
 
 From `roo-standalone`, run `python3 -B ../tests/evals/community/replay.py`.
-This exercises the real writer and editor request construction, entry checks
+This exercises the historical writer and editor request construction, entry checks
 and final recheck with recorded responses. No credentials or network required.
 The file contains synthetic conversations only. The application never reads it.
+The live room path now decides and writes in a single call. Its offline tests
+are in [test_participation.py](../../community/test_participation.py).
 
 We used two independent model reviewers on 16 separate development conversations
 to compare two prompts with the candidates in random order. The leaner prompt won
@@ -44,17 +46,17 @@ deleted decision, unanswered questions and indirect invitations. The first
 development model pass missed the unchanged time, the reason for moving
 and a personal commitment. The recorded Codex Cloud pass used the revised
 selection. Run without the file to emit a fresh batch. With the file,
-the replay verifies the packet hash, selected sources, decisions and
-answer validation. This measures the shared room decision prompt. Actual
+the replay verifies the new packet hash, selected sources, decisions and
+answer validation. The original cloud hash is preserved alongside the new
+offline digest. The recorded responses predate the single-call prompt. Actual
 Slack tag routing, provider rechecks and delivery have separate offline
 integration tests in `tests/roo/test_room_integration.py`.
 
 The 16 cases in `conversations.py` used two independent model passes, including
 one in Codex Cloud. Both chose the same decision types and source numbers.
 Without an argument the command generates the requests. The two recorded
-response files exercise validation without contacting a model. The joke
-decision delegates to the separate writer. The decision replay substitutes
-a silent writer, so no joke goes straight through.
+response files exercise validation without contacting a model. Historical
+joke decisions without a finished line are rejected by the current validator.
 
 A separate writer in Codex Cloud tried twelve new synthetic conversations.
 Nine drafts reached an independent editor, which kept seven. All three

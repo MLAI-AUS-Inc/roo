@@ -1,5 +1,6 @@
 """Scope switches and read-only deployment checks using no database."""
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -31,6 +32,19 @@ def settings(grant="T123:C456", **overrides):
 def test_bad_grants_fail_closed(bad):
     with pytest.raises(ValueError):
         rollout.room_settings(bad)
+
+
+def test_meme_mode_requires_a_room_and_an_explicit_choice():
+    assert rollout.room_settings("T1:joined")["ROO_MEME_MODE"] == "off"
+    assert rollout.room_settings("off", "rewards")["ROO_MEME_MODE"] == "off"
+    with pytest.raises(ValueError):
+        rollout.room_settings("T1:joined", "unlimited")
+    with patch.object(rollout, "existing_stores"):
+        for mode in ("ratings", "rewards"):
+            s = settings("T1:joined", ROO_MEME_MODE=mode)
+            rollout.verify(s, "T1:joined", meme_mode=mode)
+            with pytest.raises(RuntimeError, match="ROO_MEME_MODE"):
+                rollout.verify(s, "T1:joined")
 
 
 def test_pilot_promotion_and_rollback_are_exclusive():
@@ -190,6 +204,24 @@ def test_existing_points_flex_accepts_only_compatible_layouts(tmp_path):
         columns.remove("slack_user_id")
         with pytest.raises(RuntimeError, match="points_flex_shares"):
             rollout.existing_stores(values)
+
+
+def test_agenda_diagnostics_count_only_known_routes():
+    from roo.community.diagnostics import counts
+
+    def decision(**fields):
+        values = dict(requested_resource="committee_agenda", destination_type="channel",
+                      layer="v2-unsupported", in_thread=True, text="example.org/private/… Hey, add this")
+        return "ROUTING_DECISION " + json.dumps({**values, **fields})
+
+    assert counts([
+        decision(), decision(text="[url] add this"), decision(in_thread=False),
+        decision(destination_type="dm"), decision(layer="v2"), decision(requested_resource="general"),
+        'ROUTING_DECISION {"requested_resource": "committee_agenda",',
+        "ROOM_HEALTH agenda_command", "ROOM_HEALTH agenda_denied", "ROOM_HEALTH agenda_notion",
+        "ROOM_HEALTH agenda_clarify", "COMMITTEE_AGENDA_UNAVAILABLE error_type=Private",
+    ]) == dict(agenda_draft=3, agenda_link_first_thread_draft=2, agenda_command=1, agenda_denied=1,
+               agenda_notion=1, agenda_clarify=1, agenda_unavailable=1)
 
 
 def test_live_diagnostics_only_publish_known_counters(capsys):

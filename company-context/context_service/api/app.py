@@ -26,6 +26,7 @@ def create_app(directory=None, backend=None, authentication=None):
             os.environ.get("CONTEXT_PUBLIC_URL", ""),
             os.environ.get("CONTEXT_AUTH_CLIENT_ID", "company-context"),
             browser_backend_url=os.environ.get("CONTEXT_AUTH_BROWSER_URL") or None,
+            issuer=os.environ.get("CONTEXT_AUTH_ISSUER") or None,
             audience=os.environ.get("CONTEXT_AUTH_AUDIENCE") or None,
         )
         app.state.registry = Registry(Path(directory or os.environ.get("CONTEXT_DATA_DIR", "/data")))

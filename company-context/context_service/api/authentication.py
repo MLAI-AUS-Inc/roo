@@ -40,9 +40,10 @@ class Session:
 
 
 class BackendLogin:
-    def __init__(self, backend_url, public_url, client_id='company-context', *, browser_backend_url=None, audience=None, transport=None):
+    def __init__(self, backend_url, public_url, client_id='company-context', *, browser_backend_url=None, audience=None, issuer=None, transport=None):
         self.backend_url = root_url(backend_url)
         self.browser_backend_url = root_url(browser_backend_url or backend_url)
+        self.issuer = root_url(issuer or self.browser_backend_url)
         self.public_url = root_url(public_url)
         if not client_id or len(client_id) > 100:
             raise ValueError('Configure a Company Context login client ID')

@@ -66,15 +66,14 @@ Configure both services before rollout. In Company Context's `context.env`:
 
 ```dotenv
 CONTEXT_AUTH_BACKEND_URL=https://api.example.org
+CONTEXT_AUTH_ISSUER=https://api.example.org
 CONTEXT_PUBLIC_URL=https://context.example.org
 CONTEXT_AUTH_CLIENT_ID=company-context
 ```
 
-In MLAI backend, enable the shared provider after its approved migrations:
-
-```dotenv
-MLAI_SHARED_AUTH_ENABLED=true
-```
+Set `CONTEXT_AUTH_ISSUER` to the backend's exact `MLAI_UNIFIED_AUTH_ISSUER`.
+If omitted, it defaults to the browser backend URL. The portal rejects callbacks
+with a missing, duplicated, or different issuer before exchanging the code.
 
 Register Company Context as a client of the shared toolkit provider:
 
@@ -93,6 +92,8 @@ Remove obsolete `CONTEXT_ADMIN_TOKENS`; static admin tokens are no longer accept
 For local Docker, use `http://host.docker.internal:8001` as `CONTEXT_AUTH_BACKEND_URL`,
 `http://127.0.0.1:8001` as `CONTEXT_AUTH_BROWSER_URL`, and
 `http://127.0.0.1:8090` as the public URL, with that exact callback registered.
+Set the issuer to the backend's configured value; its local default is
+`http://localhost:8000`, even if the browser connects through another address.
 The browser URL defaults to the backend URL when omitted, which suits a shared
 public HTTPS backend hostname. For an SSH tunnel on local port 8091, use `http://127.0.0.1:8091` for the public
 URL and register `http://127.0.0.1:8091/auth/callback` instead. Register each permitted callback exactly; wildcard callbacks are rejected. HTTP is accepted only for local development;

@@ -6,10 +6,11 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import asyncio
 import json
+import re
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from roo.community import delivery, intake
+from roo.community import delivery, diagnostics, intake
 from roo.community.controls import Controls
 from roo.community.facts import ZONE
 from roo.community.participation import Conversation, Reply, propose
@@ -98,6 +99,33 @@ class Participation(unittest.IsolatedAsyncioTestCase):
             (await propose(replace(self.scene, tagged=True), self.s, self.tools)).kind, "answer"
         )
 
+    async def test_explicit_joke_invites_get_a_clean_premise_without_inventing_sources(self):
+        for text, followup in (("Roo, tell me your best joke", False), ("Tell us another joke", True)):
+            scene = replace(self.scene, text=text, reply_to_roo=followup)
+            self.tools.return_value = answer("answer", "A different setup.")
+            self.assertEqual((await propose(scene, self.s, self.tools)).kind, "answer")
+            (system, user), tools = self.tools.await_args.args
+            self.assertIn("completely new premise", system["content"])
+            self.assertEqual(json.loads(user["content"])["turns"], [])
+            choices = tools[0]["function"]["parameters"]["properties"]["choice"]["enum"]
+            self.assertEqual(choices, ["silent", "answer"])
+            self.tools.return_value = answer("answer", "Unsupported citation.", 1)
+            self.assertEqual(await propose(scene, self.s, self.tools), Reply())
+        sensitive = replace(scene, rows=(dict(self.earlier, text="Stop joking."),))
+        await propose(sensitive, self.s, self.tools)
+        system, user = self.tools.await_args.args[0]
+        self.assertIn("Stay plain", system["content"])
+        self.assertIn("Stop joking.", user["content"])
+
+    async def test_a_groan_can_end_the_bit_without_a_followup(self):
+        scene = replace(self.scene, text="That one deserved a two.", reply_to_roo=True)
+        self.tools.return_value = answer("silent", "")
+        self.assertEqual(await self.run_scene(scene), "quiet")
+        system, user = self.tools.await_args.args[0]
+        self.assertIn("letting it die", system["content"])
+        self.assertIn(self.earlier["text"], user["content"])
+        self.send.assert_not_awaited()
+
     async def test_third_party_quotes_and_workflow_commands_never_become_actions(self):
         for text in (
             "Yes",
@@ -146,17 +174,179 @@ class Participation(unittest.IsolatedAsyncioTestCase):
         self.assertGreaterEqual(self.now - float(scene.ts), 45)
         self.assertEqual(await self.run_scene(replace(scene, event_id="new")), "quiet")
 
-    async def test_writer_and_editor_with_new_human_reply_before_send(self):
+    async def test_one_decision_still_yields_to_a_new_reply(self):
         scene = replace(self.scene, text="Our project has learned to print its own tickets.")
-        self.tools.side_effect = [
-            answer("joke", ""),
-            SimpleNamespace(name="draft_banter", arguments={"choice": "joke", "line": "Improvised line"}),
-            SimpleNamespace(name="assess_draft", arguments={"choice": "joke"}),
-        ]
+        self.tools.return_value = answer("joke", "The printer has requested a printer.")
         self.refresh.return_value = False
         self.assertEqual(await self.run_scene(scene), "quiet")
-        self.assertEqual(self.tools.await_count, 3)
+        self.tools.assert_awaited_once()
+        self.refresh.assert_awaited_once()
         self.send.assert_not_awaited()
+
+    async def test_slack_social_post_after_old_tag_with_an_unrelated_new_root(self):
+        room = intake.Room("T1", "C1", "random-and-memes", "UROO")
+        old = dict(self.earlier, ts=self.stamp(90000), text="<@UROO> where is the library?")
+        event = dict(
+            type="message", channel="C1", _slack_team_id="T1", _slack_event_id="Ev",
+            ts=self.stamp(1), user="U1",
+            text="My toaster just asked me to log in <https://example.org/roo|Roo>",
+        )
+        newer = dict(user="U3", text="Found a duck at the tram stop", ts=self.stamp(0))
+        client = MagicMock()
+        client.conversations_replies.return_value = dict(ok=True, messages=[event])
+        client.conversations_history.side_effect = [
+            dict(ok=True, messages=[old]), dict(ok=True, messages=[old]), dict(ok=True, messages=[newer]),
+        ]
+        line = "Check the crumbs for a six digit code."
+        self.tools.return_value = answer("joke", line)
+        with (
+            patch.object(delivery, "_slack_rows", return_value=(old,)),
+            patch.object(intake, "verify", return_value=room),
+            patch("roo.slack_client.get_slack_client", return_value=client),
+            patch("roo.slack_client.post_message", return_value={"ok": True, "ts": "9.1"}) as send,
+            patch("builtins.print") as logs,
+        ):
+            result = await delivery.slack_event(
+                self.s, room, event, tools=self.tools, clock=lambda: self.now, sleep=self.wait
+            )
+        self.assertEqual(result, "sent")
+        self.tools.assert_awaited_once()
+        packet = json.loads(self.tools.await_args.args[0][1]["content"])
+        self.assertFalse(packet["turns"][0]["in_scene"])
+        self.assertEqual(packet["message"], "My toaster just asked me to log in")
+        self.assertEqual(packet["room"], room.name)
+        send.assert_called_once()
+        self.assertEqual(send.call_args.kwargs["text"], line)
+        self.assertEqual(send.call_args.kwargs["thread_ts"], event["ts"])
+        self.assertGreaterEqual(self.now - float(event["ts"]), 5)
+        lines = [c.args[0] for c in logs.call_args_list]
+        self.assertEqual(diagnostics.counts(lines), dict(
+            verified=1, model_called=1, joke_offered=1, proposed_joke=1, sent_joke=1, sent=1
+        ))
+        self.assertTrue(all(re.fullmatch(r"ROOM_HEALTH [a-z_]+", s) for s in lines))
+
+    async def test_joke_is_never_an_action_a_quote_a_dig_or_a_repeat(self):
+        scene = replace(self.scene, text="A printer just hired another printer")
+        for line in (
+            "", "You're the problem", "The admin team!", "I will notify everyone",
+            "Read https://example.org", "x" * 141, self.earlier["text"], scene.text, "<@U2>",
+        ):
+            self.tools.return_value = answer("joke", line)
+            self.assertEqual(await propose(scene, self.s, self.tools), Reply())
+        self.tools.return_value = answer("joke", "Printception", 1)
+        self.assertEqual(await propose(scene, self.s, self.tools), Reply())
+        self.tools.side_effect = TimeoutError()
+        self.assertEqual(await self.run_scene(scene), "quiet")
+        self.send.assert_not_awaited()
+
+    async def test_sensitivity_current_commands_and_bare_links(self):
+        self.tools.return_value = answer("joke", "An unexpected visitor.")
+        for text in ("<https://example.com|Roo>", "https://example.com/roo", "😂", "🚀"):
+            self.assertEqual(await propose(replace(self.scene, text=text), self.s, self.tools), Reply())
+        self.tools.assert_not_awaited()
+        for previous in ("<@UROO> do it", "I've been laid off", "Admin approvals", "No jokes"):
+            scene = replace(self.scene, text="I guess that happened", rows=(dict(self.earlier, text=previous),))
+            self.assertEqual(await propose(scene, self.s, self.tools), Reply())
+            options = self.tools.await_args.args[1][0]["function"]["parameters"]["properties"]["choice"]
+            self.assertNotIn("joke", options["enum"])
+
+    def social(self, active):
+        stamp = self.stamp(6)
+        rows = tuple(dict(self.earlier, ts=self.stamp(i)) for i in (180, 100, 60)) if active else ()
+        return replace(self.scene, event_id=stamp, root=stamp, ts=stamp, text="The toaster is online", rows=rows)
+
+    async def test_new_topic_can_riff_without_reusing_old_admin_context(self):
+        old = dict(self.earlier, ts=self.stamp(700), text="Admin approvals are on hold")
+        scene = replace(self.social(False), rows=(old,))
+        self.tools.return_value = answer("joke", "Check the crumbs for a six digit code.")
+        self.assertEqual(await self.run_scene(scene), "sent")
+        self.tools.assert_awaited_once()
+        system, packet = self.tools.await_args.args[0]
+        self.assertIn("first to spot something funny", system["content"])
+        self.assertNotIn(old["text"], packet["content"])
+        for protected in (
+            replace(scene, root=old["ts"]),
+            replace(scene, rows=(dict(old, ts=self.stamp(605)),)),
+            replace(scene, rows=(dict(old, revision=self.stamp(50)),)),
+            replace(scene, rows=(dict(old, text="No jokes about these approvals"),)),
+            replace(scene, rows=(dict(old, text="The committee had a bereavement"),)),
+        ):
+            self.assertEqual(await propose(protected, self.s, self.tools), Reply())
+            self.assertNotIn("first to spot something funny", self.tools.await_args.args[0][0]["content"])
+        self.tools.return_value = answer()
+        self.assertEqual((await propose(replace(scene, tagged=True), self.s, self.tools)).kind, "answer")
+        self.assertIn(old["text"], self.tools.await_args.args[0][1]["content"])
+
+    async def test_quick_exchange_counts_once_per_message_and_needs_two_people(self):
+        self.now += 11 * 3600  # 22:00 Melbourne
+        one = dict(self.earlier, ts=self.stamp(306))
+        two = dict(self.earlier, ts=self.stamp(50))
+        scene = replace(self.social(False), rows=(one, two))
+        self.assertTrue(scene.active)
+        for rows in (
+            (two, two), (dict(one, ts=self.stamp(307)), two), (one, dict(two, role="roo")),
+            (dict(one, user=scene.author), dict(two, user=scene.author)),
+        ):
+            self.assertFalse(replace(scene, rows=rows).active)
+        self.tools.return_value = answer("joke", "Two slices of uptime.")
+        self.assertEqual(await self.run_scene(scene), "sent")
+        self.now += 3600
+        self.assertEqual(await self.run_scene(self.social(True)), "quiet")
+        self.tools.assert_awaited_once()
+
+    async def test_count_only_silence_when_offered_and_only_confirmed_invitations(self):
+        with patch("builtins.print") as logs:
+            self.tools.return_value = answer("silent", "")
+            self.assertEqual(await self.run_scene(self.social(False)), "quiet")
+            self.assertEqual(await self.run_scene(self.scene), "quiet")
+            self.tools.return_value = answer()
+            for scene in (
+                replace(self.scene, event_id="name"),
+                replace(self.scene, event_id="reply", text="Which entrance?", reply_to_roo=True),
+                replace(self.scene, event_id="tag", tagged=True, reply_to_roo=True),
+            ):
+                self.assertEqual(await self.run_scene(scene), "sent")
+            self.send.return_value = ("unknown", "")
+            self.assertEqual(await self.run_scene(replace(self.scene, event_id="lost")), "unknown")
+        counts = diagnostics.counts(c.args[0] for c in logs.call_args_list)
+        self.assertEqual((counts["model_silent"], counts["joke_passed"]), (2, 1))
+        self.assertEqual((counts["sent_answer"], counts["sent_reference"], counts["sent_followup"]), (3, 1, 1))
+
+    async def test_pace_needs_distinct_recent_humans_and_observes_quiet_hours(self):
+        self.now += 11 * 3600  # 22:00 Melbourne
+        busy = self.social(True)
+        self.assertTrue(busy.active)
+        for change in ({"role": "roo"}, {"user": busy.author}, {"ts": self.stamp(920)}):
+            slow = replace(busy, rows=tuple(dict(r, **change) for r in busy.rows))
+            self.assertFalse(slow.active)
+            self.assertEqual(await self.run_scene(slow), "quiet")
+        self.tools.return_value = answer("joke", "Two slices of uptime.")
+        self.assertEqual(await self.run_scene(busy), "sent")
+        self.now += 3600
+        self.assertEqual(await self.run_scene(self.social(True)), "quiet")
+        self.tools.assert_awaited_once()
+
+    async def test_per_room_and_thread_limits_survive_a_restart(self):
+        for active, interval, jokes, total in ((False, 30, 2, 5), (True, 12, 4, 8)):
+            control = Controls(self.s, self.scene.room + str(active))
+            first = None
+            for i in range(total + 1):
+                scene = replace(self.social(active), ts=self.stamp(50), root=self.stamp(50))
+                self.assertTrue(control.claim(scene, self.now))
+                if i == 1:
+                    other = replace(scene, root=first.root)
+                    self.assertFalse(control.reserve(other, Reply("joke", "Line"), self.now))
+                if i == jokes:
+                    self.assertFalse(control.reserve(scene, Reply("joke", "Line"), self.now))
+                kind = "joke" if i < jokes else "help"
+                self.assertEqual(control.reserve(scene, Reply(kind, "Line"), self.now), i < total)
+                if not i:
+                    first = scene
+                self.now += interval * 60 - 1
+                control = Controls(self.s, self.scene.room + str(active))
+                if i < total:
+                    self.assertFalse(control.claim(self.social(active), self.now))
+                self.now += 1
 
     async def test_registration_date_is_plain_and_cannot_use_a_superseded_quote(self):
         one = dict(self.earlier, text="Registration closes on Friday.")
@@ -281,6 +471,33 @@ class Participation(unittest.IsolatedAsyncioTestCase):
         ):
             self.assertFalse(delivery._slack_recheck(self.s, room, scene, Reply("help", "Quote")))
             self.assertTrue(delivery._slack_recheck(self.s, room, scene, Reply("answer", "Yes")))
+
+    async def test_joke_yields_to_new_thread_reply_related_post_or_uncertain_history(self):
+        room = intake.Room("T1", "C1", "builders", "UROO")
+        client = MagicMock()
+        scene = self.social(False)
+        current = dict(user=scene.author, text=scene.text, ts=scene.ts)
+        reply = Reply("joke", "Two slices of uptime.")
+        post = dict(user="U3", text="Found a duck", ts=self.stamp(2))
+        with (
+            patch.object(intake, "verify", return_value=room),
+            patch("roo.slack_client.get_slack_client", return_value=client),
+        ):
+            client.conversations_replies.return_value = dict(ok=True, messages=[current, post])
+            self.assertFalse(delivery._slack_recheck(self.s, room, scene, reply))
+            client.conversations_replies.return_value = dict(ok=True, messages=[current])
+            for history in (
+                dict(messages=[dict(post, text="The toaster broke")]),
+                dict(messages=[dict(post, text="A serious incident")]),
+                dict(messages=[dict(post, user=scene.author)]),
+                dict(messages=[dict(post, bot_id="B1")]),
+                dict(messages=[post], has_more=True),
+                dict(messages=[], response_metadata={"next_cursor": "more"}),
+                dict(messages=[post] * 3),
+                dict(messages=None),
+            ):
+                client.conversations_history.return_value = dict(ok=True, **history)
+                self.assertFalse(delivery._slack_recheck(self.s, room, scene, reply))
 
     async def test_slack_different_participant_reply_is_text_only_and_rechecks_current_post(self):
         room = intake.Room("T1", "C1", "builders", "UROO")

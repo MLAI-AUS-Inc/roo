@@ -26,7 +26,7 @@ from .config import get_settings, Settings, validate_runtime_security
 from .timesheet_commands import enqueue as enqueue_timesheet, enqueue_event as enqueue_timesheet_event
 from .invoice_commands import enqueue as enqueue_invoice, enqueue_event as enqueue_invoice_event
 from .agent import RooAgent, get_agent
-from . import manual_time
+from . import committee_agenda, manual_time
 from .points_confirmation_delivery import points_confirmation_retry_loop
 from .addressing import (
     candidate_reason_for_message,
@@ -37,6 +37,7 @@ from .conversation_sessions import get_contextual_conversation_store
 from .community import snapshot as conversation
 from .community import inbox, intake
 from .community import delivery as room_delivery
+from .community import memes
 from .community.controls import Controls, command as room_command
 from .community.hermes import admit_hermes, review_room_available
 from .content_factory_pricing import ArticleQuoteUnavailableError
@@ -3407,6 +3408,10 @@ async def slack_events(
         )
         return _slack_event_response(request, work_pending=True)
 
+    if committee_agenda.candidate(settings, payload):
+        _start_slack_event_task(request, committee_agenda.handle(settings, payload))
+        return _slack_event_response(request, work_pending=True)
+
     if event_type in {"app_mention", "message"} and parse_coworking_mention(str(event.get("text") or "")) is not None:
         # Channel message subscriptions can deliver the same mention separately.
         # app_mention owns channel requests; message.im owns explicit DM requests.
@@ -3632,6 +3637,11 @@ async def slack_events(
                 _handle_mention(_with_slack_delivery_context(event, payload))
             )
             return _slack_event_response(request, work_pending=True)
+
+        if isinstance(scope, intake.Room) and memes.candidate(settings, scope, event):
+            await _complete_slack_event_receipt(request)
+            start_slack_action(memes.rate(settings, scope, _with_slack_delivery_context(event, payload)))
+            return _slack_event_response(request)
 
         workflow = _is_contextual_channel_enabled(settings, event.get("channel")) or (
             (getattr(settings, "MEETING_ROOM_BOOKING_ENABLED", False)

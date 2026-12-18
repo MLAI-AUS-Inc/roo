@@ -4,6 +4,82 @@ A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
 
+## 2026-12-17
+
+- Keep remaining Roo Points and exact shortfall amounts out of shared
+  coworking replies, including admin check-ins and queued retries. Keep the
+  booking outcome and charge visible and the member's balance in their DM.
+  A failed DM does not disclose the balance in-channel. Covered with mocked
+  Slack and backend tests; no live messages or bookings were sent.
+
+- Let Roo start fresh when explicitly asked for a standalone joke. Keep the
+  full conversation for routing, sensitivity checks and topic-specific replies.
+  Give the model room to change subjects, retire a failed bit and stay quiet
+  on feedback. Preserve the historical two-call trial prompt for replay.
+- Verified 858 offline tests and 124 subtests, including synthetic tagged and
+  untagged requests, sensitive replies, implicit follow-ups and source checks.
+  Compared the twenty long-room inputs before updating the offline prompt
+  digest. All conversation data, choices and recorded answers stayed the same.
+  Replayed the synthetic week, both humour sets and both conversation recordings.
+  These checks exercise what the model receives and can return. They do not
+  measure audience response. No live messages or awards were used as tests.
+- Let Public Roo offer a specific first joke during an untagged exchange.
+  Count short exchanges between different speakers as active and omit stale
+  admin chatter from new topics. Split model passes, untagged follow-ups
+  and name invitations in the aggregate diagnostics.
+- Tag the verified meme uploader, explain confirmed funny-meme points in the
+  original reply and describe the community's hundreds of ratings accurately.
+  The reward scale and duplicate protections are unchanged.
+- Passed 448 community tests, 124 subtests, 47 snapshot and integration tests
+  and 35 deployment checks. Compared the 20 synthetic long-room cases before
+  refreshing the offline prompt digest. The evidence, speakers, choices,
+  cloud digest and recorded answers stayed unchanged. Replayed the synthetic
+  week, original and held-out humour cases and recorded conversations offline.
+  No live Slack posts or awards were used as tests.
+
+## 2026-12-16
+
+- Calibrated the meme judge with eight reviewed contrasts from 343 community
+  ratings, and added one disclosure below each reply and confirmed award.
+  Verified 442 community tests, 124 subtests and 47 snapshot and room tests
+  offline. The private calibration held out each ballot in turn. No live
+  Slack posts or point awards were used as tests.
+- Set the meme awards to 1, 2, 3, 4 and 10 points for scores from 6 through
+  10. Checked each amount, the lower scores, concurrent retries, reposts
+  and distinct submissions by one member.
+- Added [Astra meme ratings](docs/community-conversations.md#meme-ratings)
+  and limited high-score awards for MLAI's public meme channel. Verified
+  both Slack upload formats through the offline Responses client, duplicate
+  deliveries, changed uploads, concurrent claims and missing ledger receipts.
+  The offline checks use synthetic media and scripted model decisions.
+
+## 2026-12-15
+
+- Public Roo now decides when to join a conversation and writes the line in
+  one call. Added activity-based limits, thread interruption checks and
+  anonymous counts for silence and delivery. Verified 379 community tests,
+  124 subtests and 45 snapshot and room integration tests offline. Replayed
+  the original 20 decisions against the updated prompt and synthetic history.
+  These checks do not measure how often members will find Roo funny.
+- Matched the committee note's indented reference layout. All 139 offline
+  agenda and release cases passed, including retries against inline and
+  nested references and checks for incorrect child blocks.
+- Added requester names, one-sentence topics and linked references to
+  [committee agenda items](docs/committee-agenda.md). Verified 136 offline
+  agenda and release cases, including signed uploads, bounded summaries,
+  legacy entries, repeated requests and exact Notion read-back.
+- Fixed signed agenda requests starting with web links, including Slack's
+  shortened display labels and threaded replies. Added aggregate routing
+  diagnostics. Reproduced eight failures on the old parser, then passed 741
+  offline checks including signed create, append and repeat requests.
+- Added [committee agenda additions](docs/committee-agenda.md) for signed
+  Slack mentions by approved members. Verified the Notion title and heading
+  structure read-only. The new offline suite covers the dated note, link
+  preservation, read-back, access checks, concurrent requests and interrupted
+  writes. Added private channel validation, one-time credential installation
+  and read-only production checks. All 82 agenda and release cases passed
+  offline. The default is disabled and the deployment requires a separate grant.
+
 ## 2026-12-14
 
 - Set the isolated GPT-5.4 mini worker's reasoning effort to `none`. A
@@ -670,3 +746,8 @@ are labelled as such.
 - Moved Hindsight startup into the Company Context container with the pinned Python bundle and retained the dedicated PostgreSQL volume. The daemon binds localhost, the service owns its lifecycle, and Compose no longer creates a Hindsight container.
 - Updated rollout to stop the old standalone daemon, local configuration and schema-upgrade documentation.
 - Verified the built image, 44 service tests, Compose validation, local daemon startup/restart, read-key protection and live retrieval against the existing local database. Local browser sign-in could not be completed because Unified Auth was unavailable on the configured local backend.
+# Company Context issuer validation
+
+Resolved the main branch configuration import conflict and require the expected
+OAuth issuer on portal callbacks before exchanging authorization codes. Added
+focused callback tests and documented issuer configuration.

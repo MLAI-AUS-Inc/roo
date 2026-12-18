@@ -64,8 +64,8 @@ themselves.
 never invent values.
 - An agenda item is not a Linear task. For adding/updating a committee agenda,
   correcting the channel for that request, or verifying whether it was saved,
-  use respond_in_chat with resource=committee_agenda. Roo has no agenda-editing
-  integration; the application will return an honest limitation and draft.
+  use respond_in_chat with resource=committee_agenda. Only the separate signed
+  Slack command can add items. This router cannot edit or verify an agenda.
 - A resource hint describes the user's intent and never authorizes an action.
 - Honour each tool's "Do NOT use" notes."""
 

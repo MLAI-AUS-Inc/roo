@@ -246,6 +246,8 @@ async def test_existing_booking_replay_uses_complete_result_and_private_link_gui
     assert channel_messages[0]["thread_ts"] == "111.222"
     assert channel_messages[0]["client_msg_id"]
     assert "`@Roo link`" not in channel_messages[0]["text"]
+    assert "Cost: 8 points" in channel_messages[0]["text"]
+    assert "balance" not in channel_messages[0]["text"].lower()
 
 
 @pytest.mark.asyncio
@@ -365,7 +367,7 @@ async def test_explicitly_linked_nonqualifying_retry_does_not_offer_relink(
 
 
 @pytest.mark.asyncio
-async def test_retry_dm_failure_never_exposes_link_guidance_publicly(
+async def test_retry_dm_failure_never_exposes_private_booking_details_publicly(
     tmp_path,
     monkeypatch,
 ):
@@ -399,6 +401,8 @@ async def test_retry_dm_failure_never_exposes_link_guidance_publicly(
     assert len(direct_messages) == 1
     assert len(channel_messages) == 1
     assert "`@Roo link`" not in channel_messages[0]["text"]
+    assert "Balance remaining: 16 points" in direct_messages[0]["text"]
+    assert "balance" not in channel_messages[0]["text"].lower()
     assert len(ephemeral_messages) == 1
     assert "private points details" in ephemeral_messages[0]["text"]
 
@@ -418,6 +422,7 @@ async def test_retry_dm_failure_never_exposes_link_guidance_publicly(
     assert store.get(intent["id"])["notification_status"] == "delivered"
     assert len(retry_dms) == 1
     assert "`@Roo link`" in retry_dms[0]["text"]
+    assert "Balance remaining: 16 points" in retry_dms[0]["text"]
     assert direct_messages[0]["client_msg_id"] == retry_dms[0]["client_msg_id"]
     assert retry_dms[0]["raise_on_error"] is True
     assert retry_channel_messages == []
@@ -532,7 +537,7 @@ async def test_terminal_rejection_notification_survives_slack_failure_and_restar
         ("UADMIN", "🛑 I couldn't check <@U123> in: "),
     ],
 )
-async def test_retried_booking_rejection_explains_points_shortfall(
+async def test_retried_booking_rejection_hides_exact_points_shortfall(
     tmp_path,
     monkeypatch,
     requested_by,
@@ -566,8 +571,8 @@ async def test_retried_booking_rejection_explains_points_shortfall(
     assert result["status"] == "blocked"
     assert store.get(intent["id"])["last_error"] == "insufficient_points:3:8"
     assert posts[0]["text"] == (
-        f"{opening}Not enough Roo Points: **3** available, **8** needed. "
-        "DM Roo `topup` to add more. No booking was created."
+        f"{opening}Not enough Roo Points. "
+        "DM Roo `points` to check your balance privately. No booking was created."
     )
 
 
