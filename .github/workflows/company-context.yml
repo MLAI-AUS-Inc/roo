@@ -1,10 +1,10 @@
 name: Company Context
 on:
   pull_request:
-    paths: ['company-context/**', 'roo-standalone/roo/company_context.py', 'roo-standalone/roo/agent.py', 'roo-standalone/roo/router.py', 'roo-standalone/roo/config.py', 'tests/roo/test_company_context.py', 'infra/docker-compose.company-context.yml', '.github/workflows/company-context.yml']
+    paths: ['company-context/**', 'roo-standalone/roo/company_context.py', 'roo-standalone/roo/agent.py', 'roo-standalone/roo/router.py', 'roo-standalone/roo/config.py', 'tests/roo/test_company_context.py', 'infra/docker-compose.company-context*.yml', 'infra/nginx/company-context*', '.github/workflows/company-context.yml']
   push:
     branches: [main]
-    paths: ['company-context/**', 'infra/docker-compose.company-context.yml', '.github/workflows/company-context.yml']
+    paths: ['company-context/**', 'infra/docker-compose.company-context*.yml', 'infra/nginx/company-context*', '.github/workflows/company-context.yml']
   workflow_dispatch:
     inputs:
       deploy:
@@ -37,6 +37,29 @@ jobs:
           POSTGRES_PASSWORD: test
         run: docker compose -f infra/docker-compose.company-context.yml config --quiet
       - run: bash -n company-context/scripts/deploy.sh
+      - name: Validate optional HTTPS ingress
+        env:
+          CONTEXT_AUTH_BACKEND_URL: https://backend.test
+          CONTEXT_PUBLIC_URL: https://context.test
+          CONTEXT_PUBLIC_HOST: context.test
+          CONTEXT_TLS_CERT_DIR: /tmp/context-nginx-certs
+          HINDSIGHT_API_DATABASE_URL: postgresql://context:test@postgres/context
+          HINDSIGHT_API_LLM_API_KEY: test
+          POSTGRES_PASSWORD: test
+        run: |
+          docker compose -f infra/docker-compose.company-context.yml \
+            -f infra/docker-compose.company-context-ingress.yml config --quiet
+          mkdir -p /tmp/context-nginx-certs
+          openssl req -x509 -nodes -newkey rsa:2048 \
+            -keyout /tmp/context-nginx-certs/privkey.pem \
+            -out /tmp/context-nginx-certs/fullchain.pem \
+            -days 1 -subj /CN=context.test >/dev/null 2>&1
+          docker run --rm --add-host company-context:127.0.0.1 \
+            -e CONTEXT_PUBLIC_HOST=context.test \
+            -v "$PWD/infra/nginx/company-context.conf.template:/etc/nginx/templates/company-context.conf.template:ro" \
+            -v "$PWD/infra/nginx/company-context-proxy.conf:/etc/nginx/context-proxy.conf:ro" \
+            -v /tmp/context-nginx-certs:/etc/nginx/context-certs:ro \
+            nginx:1.28.3-alpine nginx -t
       - run: docker build -t company-context:${{ github.sha }} company-context
   deploy:
     if: github.event_name == 'workflow_dispatch' && inputs.deploy && github.ref == 'refs/heads/main'
