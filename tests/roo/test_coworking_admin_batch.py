@@ -258,7 +258,7 @@ async def test_last_committee_cancel_refusal_displays_backend_instructions():
         "Your booking for 2026-07-04 cannot be cancelled yet.\n\n"
         "1. Arrange another committee booking.\n\n"
         "2. If nobody can open, notify attendees in #cowork-and-chill-melbourne "
-        "and privately. Ask them to cancel or contact a Points Admin.\n\n"
+        "and privately. Ask everyone to cancel their own booking.\n\n"
         "3. Once all other bookings are cancelled, try cancelling again. "
         "Refunds follow the normal cutoff rules."
     )
