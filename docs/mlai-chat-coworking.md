@@ -40,3 +40,35 @@ The backend unlocks cancellation when an eligible replacement is booked or no
 other bookings remain. Roo does not ask for proof of notifications, send those
 notices, or automatically cancel attendees' bookings. A refusal does not report
 successful cancellation or a refund. Refunds retain the existing cutoff rules.
+
+## Public request for an opener
+
+When a Roo booking receives the backend's `committee_booking_required` refusal,
+Roo keeps the existing reply to the requester and also posts a new top-level
+notice in the configured coworking channel:
+
+> Committee opener needed for **[date]**. A member couldn’t book because no
+> committee member is booked yet. If you can open, please book that date so
+> others can book too.
+
+The destination is `COWORKING_REPORT_SLACK_CHANNEL_ID` in
+`COWORKING_REPORT_SLACK_TEAM_ID`; configure these as the Slack workspace and
+public `#cowork-and-chill-melbourne` channel. Roo checks its bot token's workspace
+before posting. It never uses the requester's source channel as the destination
+and does not post member identities, balances, or group mentions.
+
+The notice covers direct, profile, group and queued Roo booking refusals.
+Confirmed receipts under `coworking-coverage-notices/` beside
+`COWORKING_INTENTS_DB_PATH` limit posting to once per booking date across users,
+retries and restarts on the shared data volume. Slack receives a stable message
+ID for an ambiguous retry. A failed notice leaves the member's reply intact;
+another refusal can retry it. There is no separate delivery worker for notices.
+Past dates are skipped. A notice reports a refused attempt; it is not a live
+availability display and is not automatically edited if a committee member books.
+
+`COWORKING_COVERAGE_NOTICE_ENABLED` defaults to true. Set the matching GitHub
+repository variable (or the local environment value) to false to stop these
+notices. Missing channel configuration or Admin Roo also disables posting.
+The existing data volume holds file receipts; no database migration is added.
+Bookings through Chat's native **Book today** endpoint do not pass through Roo
+and are outside this notice path.

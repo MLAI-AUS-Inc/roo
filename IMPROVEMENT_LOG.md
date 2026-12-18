@@ -801,3 +801,10 @@ are labelled as such.
 - 2026-12-19. Clarified the cancellation fallback: ask attendees to cancel
   their own bookings. Removed the admin-help instruction from the message
   example and guide. All 11 targeted Roo cancellation tests passed.
+
+- 2026-12-19. Add a public opener request when Roo receives a missing-committee
+  booking refusal, preserving the user's reply. Confirmed file receipts and
+  Slack message IDs deduplicate by configured workspace, channel and date
+  across users/restarts. Failed notices remain best effort; no identities or
+  balances are posted. No database migration added. Offline validation: 29
+  coverage/notice, 11 cancellation and 108 backend-client tests passed.

@@ -14,6 +14,7 @@ import httpx
 
 from .config import get_settings
 from .coworking_messages import COMMITTEE_BOOKING_REQUIRED, COMMITTEE_BOOKING_REQUIRED_MESSAGE
+from .coworking_coverage_notice import notify_coworking_cover_needed
 from .coworking_targets import profile_target_key, split_target_keys
 from .points_shortfall import shortfall_failure_code, shortfall_from_failure_code
 from .coworking_booking_schema_v3 import (
@@ -1370,6 +1371,11 @@ async def deliver_coworking_booking_notification(
     requested_by_slack_id = str(intent.get("requested_by_slack_id") or slack_user_id)
 
     mutation_status = str(intent.get("status") or "")
+    if (
+        mutation_status in {"blocked", "batch_blocked"}
+        and intent.get("last_error") == COMMITTEE_BOOKING_REQUIRED
+    ):
+        await notify_coworking_cover_needed(booking_date)
     delivery = None
     try:
         if mutation_status == "batch_confirmed":
