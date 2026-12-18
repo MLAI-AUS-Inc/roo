@@ -176,6 +176,11 @@ def _from_text(text: str, today: date, *, strict: bool) -> date | None:
     return None
 
 
+def default_booking_date(today: date, hour: int, closing_hour: int) -> date:
+    """Date for a self-booking that names no date: tomorrow once the space has closed."""
+    return today + timedelta(days=1) if hour >= closing_hour else today
+
+
 def resolve_coworking_date(
     raw_date: object,
     text: str,
