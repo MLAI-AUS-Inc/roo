@@ -725,3 +725,12 @@ are labelled as such.
   Chat award suites passed with synthetic accounts.
 - Reloaded bind-mounted NGINX configuration when the route files change so the
   private command and public isolation checks see the exact deployed proxy.
+
+- 2026-12-18. Show the backend's full last-committee cancellation instructions
+  in Roo, covering replacement bookings and attendee cancellations without
+  tracking notification completion. Targeted offline cancellation tests: 11
+  passed. Companion backend: 19 database-free policy/wallet checks passed;
+  all 28 database-backed coverage tests passed after user-approved setup in a
+  fresh disposable SQLite database, with all 439 migration file hashes checked
+  against the approved inventory. Network and dotenv loading were blocked;
+  the temporary database was removed. No new migration or deployment performed.
