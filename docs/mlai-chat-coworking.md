@@ -33,8 +33,8 @@ When the cancellation API returns HTTP 409 with
 `code: last_committee_cancellation_blocked`, Roo displays the backend's full
 instructions. The committee member first seeks a replacement who books the
 same date. If nobody can open, they notify attendees in
-`#cowork-and-chill-melbourne` and privately, then arrange for all other bookings
-to be cancelled, with an authorised Points Admin helping where needed.
+`#cowork-and-chill-melbourne` and privately, then ask everyone to cancel their
+own booking.
 
 The backend unlocks cancellation when an eligible replacement is booked or no
 other bookings remain. Roo does not ask for proof of notifications, send those
