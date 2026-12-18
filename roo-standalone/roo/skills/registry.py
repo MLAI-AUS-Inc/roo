@@ -1,5 +1,6 @@
 """Runtime skill executors, imported normally and checked by registry tests."""
 from .contracts import SkillExecutorInterface, EventSkillExecutorInterface
+from .executors.company_context import CompanyContextExecutor
 from .executors.admin_brain import AdminBrainExecutor
 from .executors.admin_actions import AdminActionsExecutor
 from .executors.content_factory import ContentFactoryExecutor
@@ -22,6 +23,7 @@ from .executors.reconciliation_report import ReconciliationReportExecutor
 from roo.start_here_introductions import StartHereIntroductionsExecutor
 
 EXECUTORS: dict[str, type[SkillExecutorInterface]] = {
+    'company-context-lookup': CompanyContextExecutor,
     'admin-brain': AdminBrainExecutor,
     'admin-actions': AdminActionsExecutor,
     'content-factory': ContentFactoryExecutor,

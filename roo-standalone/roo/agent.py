@@ -113,15 +113,6 @@ class RooAgent:
         self.skill_executor = SkillExecutor()
         self._thread_skill_context: Dict[str, Dict[str, Any]] = {}
         self._admin_routing_skill: Optional[Skill] = None
-        if self._surface == "public" and settings.ROO_UNIFIED_ADMIN_ROUTING_ENABLED:
-            admin_route_skills = load_skill_report(
-                skills_dir, allowed_names={"admin-brain"}, import_clients=False,
-            ).skills
-            if len(admin_route_skills) != 1:
-                raise ValueError(
-                    "Unified Admin routing requires exactly one admin-brain route definition"
-                )
-            self._admin_routing_skill = admin_route_skills[0]
 
         print(f"🦘 RooAgent initialized with {len(self.skills)} skills:")
         for skill in self.skills:
@@ -403,6 +394,10 @@ class RooAgent:
             if v2_decision.skill
             else None
         )
+        if v2_decision.skill and skill is None:
+            # An unavailable/retired skill must not turn into a chat fallback.
+            return {"message": "That capability is currently unavailable.",
+                    "skill_used": None, "data": None}
         selection_layer = "v2" if v2_decision.source == "router" else "v2-error"
 
         self._log_routing_decision(
@@ -542,7 +537,7 @@ class RooAgent:
                         "reason": "no_authorised_memory_route",
                     },
                 }
-            print("💬 No skill matched, generating general response")
+            print("💬 Responding from the supplied conversation")
             if implicit_addressing and not self._is_implicit_action_allowed(
                 "respond_in_chat",
                 None,
@@ -673,7 +668,10 @@ class RooAgent:
         channel_name: Optional[str] = None,
     ) -> List[Skill]:
         """Return the runtime's configured skills for Slack routing."""
-        return list(self.skills)
+        skills = list(self.skills)
+        if getattr(self, "_surface", "public") == "public":
+            skills = [skill for skill in skills if skill.name != "admin-brain"]
+        return skills
 
     def _routing_skills_for_slack_context(
         self,
@@ -686,7 +684,7 @@ class RooAgent:
             channel_name=channel_name,
         )
         admin_routing_skill = getattr(self, "_admin_routing_skill", None)
-        if admin_routing_skill is not None:
+        if admin_routing_skill is not None and self._surface != "public":
             skills.append(admin_routing_skill)
         return skills
 
@@ -1427,6 +1425,12 @@ class RooAgent:
         prompt = prompt_template.rstrip("\n").format(
             skill_list=skill_list,
             history_context="",
+        )
+        prompt += (
+            "\nAnswer factual questions from the supplied conversation evidence. "
+            "Do not invent company facts or answer unrelated information requests "
+            "from general knowledge. Company information requiring retrieval belongs "
+            "to company-context-lookup; if routed here without evidence, state the limit."
         )
         try:
             chat_options = {}

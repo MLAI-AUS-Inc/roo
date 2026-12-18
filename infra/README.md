@@ -29,3 +29,8 @@ Build the application image directly from the repository root:
 ```bash
 docker build -f infra/Dockerfile -t roo roo-standalone
 ```
+
+The separate [Company Context service](../company-context/README.md) uses
+`docker-compose.company-context.yml`, its own PostgreSQL database and persistent
+registry. Deploy it before cutting Public Roo over. Its Hindsight schema requires
+specific approval; API startup migrations are disabled.

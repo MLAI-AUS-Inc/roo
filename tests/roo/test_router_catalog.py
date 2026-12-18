@@ -60,7 +60,11 @@ def test_catalog_stays_within_token_budget():
             channel_name=channel_name,
         )
         approx_tokens = len(json.dumps(tools)) / 4
-        budget = 6000
+        # The additional read-only knowledge tool has its own bounded allowance.
+        knowledge = [t for t in tools if t['function']['name'] == 'company-context-lookup']
+        knowledge_tokens = len(json.dumps(knowledge)) / 4 if knowledge else 0
+        assert knowledge_tokens < 400
+        budget = 6000 + (400 if knowledge else 0)
         if surface.endswith("-finance"):
             budget += 300
         assert approx_tokens < budget, (

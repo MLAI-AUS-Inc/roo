@@ -31,3 +31,10 @@ env/
 *.swo
 .DS_Store
 Thumbs.db
+
+/company-context/data/
+/company-context/frontend/node_modules/
+/company-context/frontend/dist/
+
+/company-context/frontend/.next/
+/company-context/frontend/out/
