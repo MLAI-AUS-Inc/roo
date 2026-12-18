@@ -191,6 +191,8 @@ class Settings(BaseSettings):
     # Additional report-only access in one exact public Roo Slack context.
     COWORKING_REPORT_SLACK_TEAM_ID: str = ""
     COWORKING_REPORT_SLACK_CHANNEL_ID: str = ""
+    # Uses the same canonical coworking channel; no requester details are posted.
+    COWORKING_COVERAGE_NOTICE_ENABLED: bool = True
 
     # Public/Admin trust boundary. Admin starts with no skills and no private
     # memory access until an explicit allowlist and scoped credential exist.

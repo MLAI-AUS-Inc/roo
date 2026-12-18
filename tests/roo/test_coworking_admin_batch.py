@@ -253,12 +253,38 @@ async def test_historical_booking_cancel_refusal_gets_plain_reply():
 
 
 @pytest.mark.asyncio
+async def test_last_committee_cancel_refusal_displays_backend_instructions():
+    instructions = (
+        "Your booking for 2026-07-04 cannot be cancelled yet.\n\n"
+        "1. Arrange another committee booking.\n\n"
+        "2. If nobody can open, notify attendees in #cowork-and-chill-melbourne "
+        "and privately. Ask everyone to cancel their own booking.\n\n"
+        "3. Once all other bookings are cancelled, try cancelling again. "
+        "Refunds follow the normal cutoff rules."
+    )
+    client = RefusingCancellationClient(
+        [{"id": "booking-1", "date": "2026-07-04", "status": "booked"}],
+        status_code=409,
+        body={"code": "last_committee_cancellation_blocked", "error": instructions},
+    )
+    result = await _run_points_action(
+        client, action="cancel_coworking", text="cancel coworking 2026-07-04",
+    )
+    assert result == instructions
+    assert client.cancel_calls == [("UADMIN", {"booking_id": "booking-1"})]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "status_code,body",
     [
         (409, {"error": "Booking changed.", "code": "conflict"}),
         (409, {"error": "Booking changed."}),
         (400, {"error": "Bad request", "code": "historical_booking"}),
+        (400, {"error": "Bad request", "code": "last_committee_cancellation_blocked"}),
+        (409, {"code": "last_committee_cancellation_blocked"}),
+        (409, {"code": "last_committee_cancellation_blocked", "error": " "}),
+        (409, {"code": "last_committee_cancellation_blocked", "error": ["invalid"]}),
     ],
 )
 async def test_other_cancel_refusals_keep_existing_handling(status_code, body):
