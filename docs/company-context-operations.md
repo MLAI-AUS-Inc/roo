@@ -103,7 +103,8 @@ query strings and backend token request/response bodies from logs.
 1. Save a draft. Only authenticated admins can see drafts.
 2. Review the entire text and choose **Publish publicly**, explicitly confirming
    it is suitable for anyone to read. Publication queues Hindsight extraction.
-3. The worker polls operations. Only completed ingestion with nonzero memories
+3. The worker polls every active operation and submits queued documents while
+   fewer than four ingestions are active. Only completed ingestion with nonzero memories
    becomes published. Empty extraction and failed jobs stay out of answers.
 4. Replace creates a new draft linked to its current published source. The old
    source remains readable until the replacement is indexed. Publication swaps
@@ -210,7 +211,7 @@ readiness. Do not roll Public Roo back to the old free-chat/private-relay behavi
 as a workaround. If Hindsight needs a new schema, image rollback alone is insufficient.
 
 Monitor disk/backup age, processing/deleting rows, safe errors and provider spend.
-The current worker serializes ingestion; large files, OCR and bulk connectors are
+The worker permits four active ingestions; large files, OCR and bulk connectors are
 out of scope. Ingress rate limiting and the configured MLAI login backend must
 precede a broadly exposed portal. Backend superuser identity supplies write
 authority; Slack role claims do not. Fact extraction and model relevance decisions are probabilistic;

@@ -751,3 +751,8 @@ are labelled as such.
 Resolved the main branch configuration import conflict and require the expected
 OAuth issuer on portal callbacks before exchanging authorization codes. Added
 focused callback tests and documented issuer configuration.
+# Company Context ingestion scheduling
+
+The worker now polls all active Hindsight operations and fills up to four
+ingestion slots per pass. Deletions still wait for any active retain operation.
+Added coverage for a slow first ingestion, slot refill, and deletion cleanup.

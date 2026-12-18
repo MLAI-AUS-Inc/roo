@@ -337,6 +337,37 @@ def test_delete_waits_for_inflight_retain_before_cleanup(service):
     assert service.memory.removed == [document['id']]
 
 
+def test_worker_advances_four_ingestions_without_head_of_line_blocking(service):
+    documents = [draft(service, title=f'Source {index}') for index in range(6)]
+    for document in documents:
+        response = service.client.post(f"/v1/documents/{document['id']}/publish", headers=AUTH,
+                                       json={'confirm_public': True})
+        assert response.status_code == 202
+    statuses = {}
+    async def operation(operation_id):
+        return {'status': statuses.get(operation_id, 'processing')}
+    service.memory.operation = operation
+
+    service.client.portal.call(process_once, service.app)
+    assert [item['id'] for item in service.memory.retained] == [d['id'] for d in documents[:4]]
+
+    # The first job remains slow; completing the second frees a slot for the fifth.
+    statuses[documents[1]['operation_id']] = 'completed'
+    service.client.portal.call(process_once, service.app)
+    assert [item['id'] for item in service.memory.retained] == [d['id'] for d in documents[:5]]
+    assert service.app.state.registry.data['documents'][documents[1]['id']]['status'] == 'published'
+    assert service.app.state.registry.data['documents'][documents[0]['id']]['status'] == 'processing'
+
+    # A deletion waits for its retain operation, then cleans up and frees a slot.
+    service.client.delete(f"/v1/documents/{documents[0]['id']}", headers=AUTH)
+    service.client.portal.call(process_once, service.app)
+    assert documents[0]['id'] not in service.memory.removed
+    statuses[documents[0]['operation_id']] = 'completed'
+    service.client.portal.call(process_once, service.app)
+    assert documents[0]['id'] in service.memory.removed
+    assert [item['id'] for item in service.memory.retained] == [d['id'] for d in documents]
+
+
 def test_idempotency_and_input_limits(service):
     headers = {**AUTH, 'Idempotency-Key':'a-stable-request-id'}
     body = {'title':'Title', 'content':'Public source'}
