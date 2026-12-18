@@ -797,3 +797,7 @@ are labelled as such.
   fresh disposable SQLite database, with all 439 migration file hashes checked
   against the approved inventory. Network and dotenv loading were blocked;
   the temporary database was removed. No new migration or deployment performed.
+
+- 2026-12-19. Clarified the cancellation fallback: ask attendees to cancel
+  their own bookings. Removed the admin-help instruction from the message
+  example and guide. All 11 targeted Roo cancellation tests passed.
