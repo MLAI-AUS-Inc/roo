@@ -28,7 +28,9 @@ def rejection():
 
 
 @pytest.mark.asyncio
-async def test_immediate_refusal_uses_backend_reason():
+async def test_immediate_refusal_uses_backend_reason(monkeypatch):
+    notify = AsyncMock()
+    monkeypatch.setattr("roo.skills.executors.mlai_points.notify_coworking_cover_needed", notify)
     message = await SkillExecutor()._format_coworking_booking_rejection(
         client=Mock(), target_user_id="UMEMBER", requested_by_user_id="UMEMBER",
         booking_date=DATE, channel_id="C123", thread_ts="111.222",
@@ -37,11 +39,14 @@ async def test_immediate_refusal_uses_backend_reason():
     assert message == (
         f"🛑 I couldn't book you in for *{DATE}*: {COMMITTEE_BOOKING_REQUIRED_MESSAGE}"
     )
+    notify.assert_awaited_once_with(DATE)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("is_batch", [False, True])
 async def test_queued_refusal_saves_terminal_reason_and_delivers_it(monkeypatch, is_batch):
+    notify = AsyncMock()
+    monkeypatch.setattr(intents, "notify_coworking_cover_needed", notify)
     mutation = {
         "id": 1, "locked_by": "worker", "idempotency_key": "coworking:test",
         "booking_date": DATE, "channel_id": "C123", "thread_ts": "111.222",
@@ -72,6 +77,7 @@ async def test_queued_refusal_saves_terminal_reason_and_delivers_it(monkeypatch,
 
     assert outcome["status"] == status
     assert outcome["notification_status"] == "delivered"
+    notify.assert_awaited_once_with(DATE)
     blocked = store.mark_batch_blocked if is_batch else store.mark_blocked
     assert blocked.call_args.kwargs["error"] == COMMITTEE_BOOKING_REQUIRED
     store.mark_retryable_failure.assert_not_called()
@@ -130,3 +136,59 @@ async def test_direct_profile_check_in_uses_the_same_reminder():
     )
     assert f"{NO_FOOD_REMINDER}\n{REMINDER}" in message
     assert "drop a message in this channel to check what time they’ll be there." in message
+
+
+@pytest.mark.asyncio
+async def test_profile_refusal_requests_public_cover(monkeypatch):
+    notify = AsyncMock()
+    monkeypatch.setattr("roo.skills.executors.mlai_points.notify_coworking_cover_needed", notify)
+    message = await SkillExecutor()._book_coworking_for_profile(
+        client=SimpleNamespace(book_coworking_for_profile=AsyncMock(side_effect=rejection())),
+        admin_user_id="UADMIN", recipient=SimpleNamespace(profile_id="profile", display_name="Member"),
+        booking_date=DATE, channel_id="COTHER",
+    )
+    assert COMMITTEE_BOOKING_REQUIRED_MESSAGE in message
+    notify.assert_awaited_once_with(DATE)
+
+
+@pytest.mark.asyncio
+async def test_immediate_batch_refusal_requests_public_cover(monkeypatch):
+    notify = AsyncMock()
+    monkeypatch.setattr("roo.skills.executors.mlai_points.notify_coworking_cover_needed", notify)
+    store = Mock()
+    intent = {
+        "id": 1, "locked_by": "worker", "idempotency_key": "batch-key",
+        "requested_by_slack_id": "UADMIN", "booking_date": DATE,
+    }
+    store.record_batch_intent.return_value = intent
+    store.reserve_batch_for_processing.return_value = intent
+    store.batch_target_user_ids.return_value = ["UMEMBER"]
+    monkeypatch.setattr("roo.skills.executors.mlai_points.get_coworking_intent_store", lambda: store)
+    message = await SkillExecutor()._book_coworking_many_for_admin(
+        client=SimpleNamespace(book_coworking_many=AsyncMock(side_effect=rejection())),
+        admin_user_id="UADMIN", target_user_ids=["UMEMBER"],
+        booking_date=DATE, channel_id="COTHER", thread_ts="111.222",
+    )
+    assert COMMITTEE_BOOKING_REQUIRED_MESSAGE in message
+    notify.assert_awaited_once_with(DATE)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status_code,code", [
+    (400, "insufficient_balance"), (400, "capacity_full"),
+    (403, COMMITTEE_BOOKING_REQUIRED), (500, COMMITTEE_BOOKING_REQUIRED),
+    (409, "last_committee_cancellation_blocked"),
+])
+async def test_unrelated_refusal_does_not_request_cover(monkeypatch, status_code, code):
+    notify = AsyncMock()
+    monkeypatch.setattr("roo.skills.executors.mlai_points.notify_coworking_cover_needed", notify)
+    request = httpx.Request("POST", "https://backend.test/coworking/")
+    exc = httpx.HTTPStatusError("rejected", request=request, response=httpx.Response(
+        status_code, request=request, json={"code": code, "error": "Booking unavailable."},
+    ))
+    await SkillExecutor()._format_coworking_booking_rejection(
+        client=Mock(), target_user_id="UMEMBER", requested_by_user_id="UMEMBER",
+        booking_date=DATE, channel_id="C123", thread_ts=None,
+        admin_checkin=False, exc=exc,
+    )
+    notify.assert_not_awaited()
