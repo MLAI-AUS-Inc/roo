@@ -26,3 +26,17 @@ belongs in this flow. No live service or booking is used by the new tests.
 Run `roo/tests/test_internal_mentions.py` and `roo/tests/test_slack_security.py`
 with synthetic test settings to cover the reply contract, preserved bearer and
 surface gates, and the existing coworking shortcut.
+
+## Last committee opener cancellation
+
+When the cancellation API returns HTTP 409 with
+`code: last_committee_cancellation_blocked`, Roo displays the backend's full
+instructions. The committee member first seeks a replacement who books the
+same date. If nobody can open, they notify attendees in
+`#cowork-and-chill-melbourne` and privately, then arrange for all other bookings
+to be cancelled, with an authorised Points Admin helping where needed.
+
+The backend unlocks cancellation when an eligible replacement is booked or no
+other bookings remain. Roo does not ask for proof of notifications, send those
+notices, or automatically cancel attendees' bookings. A refusal does not report
+successful cancellation or a refund. Refunds retain the existing cutoff rules.

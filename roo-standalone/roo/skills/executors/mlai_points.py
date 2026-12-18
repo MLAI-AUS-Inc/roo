@@ -4463,6 +4463,18 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
             except httpx.HTTPStatusError as exc:
                 if is_historical_booking_refusal(exc):
                     return HISTORICAL_BOOKING_CANCEL_REPLY
+                if exc.response.status_code == 409:
+                    try:
+                        refusal = exc.response.json()
+                    except ValueError:
+                        refusal = None
+                    if (
+                        isinstance(refusal, dict)
+                        and refusal.get("code") == "last_committee_cancellation_blocked"
+                        and isinstance(refusal.get("error"), str)
+                        and refusal["error"].strip()
+                    ):
+                        return refusal["error"]
                 raise
             refunded = result.get("refunded", False)
             refund_amount = result.get("refund_amount", 0)
