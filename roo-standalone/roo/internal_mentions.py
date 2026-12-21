@@ -25,11 +25,12 @@ async def handle_internal_mention(payload, agent):
     result = await agent.handle_mention(
         text=payload.get("text", ""), user_id=payload.get("user_id", ""),
         channel_id=payload.get("channel_id"), thread_ts=payload.get("thread_ts"),
+        confirmation_delivery_mode="caller" if post_reply else "none",
     )
     # This is runtime state for Roo's notification boundary, not Chat output.
     binding = result.get("confirmation_binding")
     public_result = {key: value for key, value in result.items()
-                     if key != "confirmation_binding"}
+                     if key not in {"confirmation_binding", "content_factory_workflow_generation"}}
     if not post_reply:
         return public_result
     if not result.get("message") and not result.get("suppress_post"):
@@ -42,11 +43,24 @@ async def handle_internal_mention(payload, agent):
         }
         # Slack's synchronous client can wait on network I/O. Keep it off the
         # ASGI event loop, then bind locally only after confirmed delivery.
-        response = await asyncio.to_thread(post_message, **post_kwargs)
-        if not response.get("ok"):
-            raise HTTPException(status_code=503, detail="Roo could not post its reply")
-        if binding is not None:
-            agent.establish_delivered_confirmation(binding)
+        # RooAgent returns a caller-delivered card before Slack has posted it.
+        # Register its delivery across the await so immediate clicks can wait
+        # for the actual delivery and ownership decision in this worker.
+        card_id = getattr(binding, "prerequisite_card_id", None)
+        pending = getattr(agent, "_pending_content_factory_card_deliveries", None)
+        delivery = asyncio.Event() if card_id and isinstance(pending, dict) else None
+        if delivery is not None:
+            pending[card_id] = delivery
+        try:
+            response = await asyncio.to_thread(post_message, **post_kwargs)
+            if not response.get("ok"):
+                raise HTTPException(status_code=503, detail="Roo could not post its reply")
+            if binding is not None:
+                agent.establish_delivered_confirmation(binding)
+        finally:
+            if delivery is not None:
+                pending.pop(card_id, None)
+                delivery.set()
     return {**public_result, "reply_delivered": True}
 
 

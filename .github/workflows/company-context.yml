@@ -18,6 +18,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix company-context/frontend --no-audit --no-fund
+      - run: npm --prefix company-context/frontend run build
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -25,8 +30,8 @@ jobs:
       - run: python -m pytest company-context/tests -q
       - name: Validate isolated Compose without starting a database
         env:
-          CONTEXT_ADMIN_TOKENS: '{"ci":"synthetic-admin-token-with-32-characters"}'
-          HINDSIGHT_IMAGE: images.hindsight.ai/hindsight-api:1.3.1
+          CONTEXT_AUTH_BACKEND_URL: https://backend.test
+          CONTEXT_PUBLIC_URL: https://context.test
           HINDSIGHT_API_DATABASE_URL: postgresql://context:test@postgres/context
           HINDSIGHT_API_LLM_API_KEY: test
           POSTGRES_PASSWORD: test

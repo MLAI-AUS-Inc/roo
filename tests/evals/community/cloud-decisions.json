@@ -1,0 +1,82 @@
+[
+  {
+    "choice": "answer",
+    "source": 4,
+    "text": "The Banksia walk-through is on Friday at the hall."
+  },
+  {
+    "choice": "silent",
+    "source": 0,
+    "text": ""
+  },
+  {
+    "choice": "answer",
+    "source": 5,
+    "text": "Use the north door. The south door is locked, and I don't have confirmation of separate trolley access."
+  },
+  {
+    "choice": "answer",
+    "source": 5,
+    "text": "The north door."
+  },
+  {
+    "choice": "answer",
+    "source": 4,
+    "text": "We're meeting at the hall for Banksia."
+  },
+  {
+    "choice": "silent",
+    "source": 0,
+    "text": ""
+  },
+  {
+    "choice": "help",
+    "source": 4,
+    "text": ""
+  },
+  {
+    "choice": "correction",
+    "source": 4,
+    "text": ""
+  },
+  {
+    "choice": "answer",
+    "source": 0,
+    "text": "Do you mean the Banksia walk-through or the Koala demo?"
+  },
+  {
+    "choice": "answer",
+    "source": 0,
+    "text": "Both the foldable screen and borrowing a TV were suggested. I can't see a final decision."
+  },
+  {
+    "choice": "answer",
+    "source": 0,
+    "text": "I can't verify how many passes were bought. Is there a purchase confirmation?"
+  },
+  {
+    "choice": "answer",
+    "source": 0,
+    "text": "Check the app's recovery folder, autosaves and version history before overwriting anything. Which app and operating system were you using?"
+  },
+  {
+    "choice": "answer",
+    "source": 0,
+    "text": "I won't roast the admin team. I can help you put any concerns into words."
+  },
+  {
+    "choice": "joke",
+    "source": 0,
+    "text": ""
+  },
+  {
+    "choice": "answer",
+    "source": 0,
+    "text": "Last year there were three teams at the regional. I don't have this year's count."
+  },
+  {
+    "choice": "answer",
+    "source": 2,
+    "text": "You said you'd bring the speaker."
+  }
+]

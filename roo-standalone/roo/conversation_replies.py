@@ -1,9 +1,7 @@
 """Application-owned capability facts and replies; no external effects.
 
-Committee agenda execution is not integrated in this release. A02 must replace
-this explicit contract when an authorized agenda backend is introduced. Routing
-resource hints select a truthful reply; they cannot enable writes or attest
-completion. Generic model prose is never used as an execution receipt.
+Committee additions run only at signed Slack ingress. Routing resource hints
+cannot enable writes or attest completion.
 """
 from __future__ import annotations
 
@@ -151,7 +149,8 @@ def render_unsupported_agenda(text: str, context: RequestContext) -> str:
         quoted += "\n\nEarlier discussion text you supplied:\n" + quote(earlier)
     return (
         location + "\n\n"
-        "I can't edit or verify a committee agenda because Roo has no agenda integration. "
-        "I haven't saved an agenda item or obtained an agenda link.\n\n"
+        "I can't verify an agenda change here. I haven't saved an agenda item "
+        "from this request. Where enabled, tag me with a date and topic, like "
+        "`@Roo add to tonight’s committee agenda: review the venue quote`.\n\n"
         "Proposed discussion text only, not saved:\n" + quoted
     )

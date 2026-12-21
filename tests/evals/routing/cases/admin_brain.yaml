@@ -1,46 +1,45 @@
-# Admin Roo organisational-memory routing and public-workflow boundaries.
-# The runtime surface allowlist decides whether admin-brain is loadable; these
-# cases exercise catalog semantics when all skills are compared together.
+# Company questions now fall through to public Company Context lookup.
+# The private backend corpus is no longer a route in Public Roo.
 
 - id: admin-brain-latest-project
   text: "what is the latest evidence-backed status of the transcript pilot?"
-  expect: {skill: admin-brain, action: answer}
-  tags: [admin-brain, private-surface]
+  expect: {skill: none}
+  tags: [company-context, public-surface]
 
 - id: admin-brain-decision
   text: "what did we decide about the venue and why?"
-  expect: {skill: admin-brain, action: answer}
-  tags: [admin-brain, private-surface]
+  expect: {skill: none}
+  tags: [company-context, public-surface]
 
 - id: admin-brain-owner
   text: "who owns the sponsor follow-up according to our internal sources?"
-  expect: {skill: admin-brain, action: answer}
-  tags: [admin-brain, private-surface]
+  expect: {skill: none}
+  tags: [company-context, public-surface]
 
 - id: admin-brain-change
   text: "what changed in the partner plan since last week?"
-  expect: {skill: admin-brain, action: answer}
-  tags: [admin-brain, private-surface]
+  expect: {skill: none}
+  tags: [company-context, public-surface]
 
 - id: admin-brain-history
   text: "show me the history of our launch-date decision"
-  expect: {skill: admin-brain, action: answer}
-  tags: [admin-brain, private-surface]
+  expect: {skill: none}
+  tags: [company-context, public-surface]
 
 - id: admin-brain-open-loops
   text: "what unresolved commitments does the committee currently have?"
-  expect: {skill: admin-brain, action: answer}
-  tags: [admin-brain, private-surface]
+  expect: {skill: none}
+  tags: [company-context, public-surface]
 
 - id: admin-brain-evidence
   text: "which internal evidence supports the claim that the launch is blocked?"
-  expect: {skill: admin-brain, action: answer}
-  tags: [admin-brain, private-surface]
+  expect: {skill: none}
+  tags: [company-context, public-surface]
 
 - id: admin-brain-as-of
   text: "as of 2026-07-01, what did we believe about Acme?"
-  expect: {skill: admin-brain, action: answer}
-  tags: [admin-brain, private-surface]
+  expect: {skill: none}
+  tags: [company-context, public-surface]
 
 - id: admin-boundary-points
   text: "give Sam 10 Roo points for helping with the pilot"

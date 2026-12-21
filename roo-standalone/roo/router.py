@@ -5,7 +5,7 @@ Each skill becomes a tool whose description is generated from its SKILL.md
 whose parameters are the skill's `actions:` enum plus the union of per-action
 params. Two extra tools make "no skill" a first-class choice:
 
-- respond_in_chat   general conversation / Q&A — no skill applies
+- respond_in_chat   ready to answer from supplied conversation context
 - ask_clarification genuinely ambiguous between skills — ask one short question
 
 Trust boundary: the system prompt contains only bot-generated metadata
@@ -43,8 +43,17 @@ Pick exactly ONE tool for the user's message.
 Rules:
 - Route on what the user wants DONE, not on vocabulary. A message containing \
 "article", "task" or "csv" is not automatically a skill request.
-- Use respond_in_chat for general conversation, opinions, summaries of shared \
-content, translations, explanations, and anything no skill is clearly for.
+- Use respond_in_chat when you can respond directly from the supplied Slack \
+conversation: acknowledgements, summaries, or questions answered by that history.
+- Use company-context-lookup when company facts, policies, projects or decisions \
+need retrieval beyond the supplied conversation. Never route these to admin-brain.
+- For a reference such as "look up what Jimmy just asked", resolve the subject \
+from the supplied history and put the self-contained question in the lookup's \
+query parameter. Use only supplied facts; do not invent missing context. If the \
+reference cannot be resolved, ask the user which question they mean.
+- Use other action skills for their actual capabilities. There is no general web \
+search tool. For unrelated information requests such as dinner recipes, use \
+respond_in_chat to explain the limitation rather than inventing an answer.
 - Use ask_clarification ONLY when the message clearly needs a skill but you \
 cannot choose between two specific skills. If the skill is clear and only a \
 detail is missing, pick the skill anyway — skills ask for missing details \
@@ -56,8 +65,8 @@ themselves.
 never invent values.
 - An agenda item is not a Linear task. For adding/updating a committee agenda,
   correcting the channel for that request, or verifying whether it was saved,
-  use respond_in_chat with resource=committee_agenda. Roo has no agenda-editing
-  integration; the application will return an honest limitation and draft.
+  use respond_in_chat with resource=committee_agenda. Only the separate signed
+  Slack command can add items. This router cannot edit or verify an agenda.
 - A resource hint describes the user's intent and never authorizes an action.
 - Honour each tool's "Do NOT use" notes."""
 
@@ -216,7 +225,7 @@ def _chat_tool() -> Dict[str, Any]:
         "function": {
             "name": RESPOND_IN_CHAT,
             "description": (
-                "Answer conversationally when no executable skill applies. "
+                "Respond immediately using the supplied conversation; no information lookup. "
                 "Agenda requests use resource=committee_agenda."
             ),
             "parameters": {

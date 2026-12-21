@@ -2,6 +2,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import asyncio
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
@@ -16,6 +17,45 @@ PAYLOAD = {
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["success", "failed", "cancelled"])
+async def test_caller_card_delivery_wakes_waiters_and_cleans_up(outcome, monkeypatch):
+    agent = AsyncMock()
+    agent.establish_delivered_confirmation = Mock()
+    agent._pending_content_factory_card_deliveries = {}
+    binding = SimpleNamespace(prerequisite_card_id="card-1")
+    agent.handle_mention.return_value = {
+        "message": "Scan required", "blocks": [], "confirmation_binding": binding,
+    }
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def controlled_post(func, **kwargs):
+        started.set()
+        await release.wait()
+        return {"ok": outcome == "success"}
+
+    monkeypatch.setattr("roo.internal_mentions.asyncio.to_thread", controlled_post)
+    task = asyncio.create_task(handle_internal_mention(PAYLOAD, agent))
+    await asyncio.wait_for(started.wait(), timeout=2)
+    delivery = agent._pending_content_factory_card_deliveries["card-1"]
+    assert not delivery.is_set()
+    agent.establish_delivered_confirmation.assert_not_called()
+    if outcome == "cancelled":
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    else:
+        release.set()
+        if outcome == "failed":
+            with pytest.raises(HTTPException):
+                await task
+        else:
+            assert (await task)["reply_delivered"] is True
+    assert delivery.is_set()
+    assert agent._pending_content_factory_card_deliveries == {}
+    assert agent.establish_delivered_confirmation.call_count == (outcome == "success")
+
+
+@pytest.mark.asyncio
 async def test_booking_uses_normal_agent_and_posts_its_reply_with_stable_identity():
     agent = AsyncMock()
     agent.handle_mention.return_value = {"message": "Your desk is confirmed", "skill_used": "coworking"}
@@ -23,7 +63,8 @@ async def test_booking_uses_normal_agent_and_posts_its_reply_with_stable_identit
         result = await handle_internal_mention(PAYLOAD, agent)
     assert result["reply_delivered"] is True
     agent.handle_mention.assert_awaited_once_with(
-        text=PAYLOAD["text"], user_id="UMEMBER", channel_id="CCOWORK", thread_ts=PAYLOAD["thread_ts"])
+        text=PAYLOAD["text"], user_id="UMEMBER", channel_id="CCOWORK",
+        thread_ts=PAYLOAD["thread_ts"], confirmation_delivery_mode="caller")
     assert post.call_args.kwargs["client_msg_id"] == PAYLOAD["request_id"]
     assert post.call_args.kwargs["thread_ts"] == PAYLOAD["thread_ts"]
 
@@ -72,6 +113,7 @@ async def test_chat_confirmation_binds_only_after_confirmed_slack_reply(delivere
         if delivered:
             result = await handle_internal_mention(PAYLOAD, agent)
             assert result["reply_delivered"] is True
+            assert "content_factory_workflow_generation" not in result
             assert "confirmation_binding" not in result
             agent.establish_delivered_confirmation.assert_called_once_with(binding)
         else:
@@ -256,10 +298,13 @@ async def test_chat_without_slack_delivery_does_not_expose_confirmation_binding(
     agent = AsyncMock()
     agent.handle_mention.return_value = {
         "message": "Choose an article direction", "confirmation_binding": object(),
+        "content_factory_workflow_generation": {"identity_revision": 2},
     }
     result = await handle_internal_mention({**PAYLOAD, "post_reply": False}, agent)
+    assert "content_factory_workflow_generation" not in result
     assert "confirmation_binding" not in result
     agent.establish_delivered_confirmation.assert_not_called()
+    assert agent.handle_mention.await_args.kwargs["confirmation_delivery_mode"] == "none"
 
 
 @pytest.mark.asyncio

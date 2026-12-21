@@ -1,5 +1,6 @@
 """Publishing support skill execution."""
 from __future__ import annotations
+import asyncio
 from typing import Any, Optional, List
 from ...content_factory_progress import CONTENT_FACTORY_REQUEST_SOURCE, normalize_content_factory_domain
 from ...clients.mlai_backend import MLAIBackendUnavailableError
@@ -201,6 +202,7 @@ class PublishingSupport:
         text: Optional[str] = None,
         params: Optional[dict] = None,
         save_pending: bool = False,
+        confirmation_delivery_mode: str = "executor",
         include_resume: bool = False,
         resume_action: str = "resume_scan",
         resume_value: Optional[dict] = None,
@@ -240,8 +242,9 @@ class PublishingSupport:
                 domain=domain,
             )
 
+        pending_intent_stored = False
         if save_pending and text is not None and params is not None:
-            await self._save_content_factory_pending_intent(
+            pending_intent_stored = await self._save_content_factory_pending_intent(
                 api_client,
                 user_id,
                 params,
@@ -277,10 +280,22 @@ class PublishingSupport:
             else f"{message}\n\n{auth_url}"
         )
         if channel_id:
-            posted = post_message(channel_id, message, thread_ts=thread_ts, blocks=blocks)
+            posted = {"ok": False}
+            if confirmation_delivery_mode == "executor":
+                posted = await asyncio.to_thread(
+                    post_message, channel_id, message, thread_ts=thread_ts, blocks=blocks,
+                )
             response = self._already_posted_response(short_message, blocks=blocks)
-            if save_pending and posted.get("ok") is True:
+            if pending_intent_stored:
+                # The backend pending intent is established independently of
+                # whether Slack accepts the reconnect notification.
                 response["workflow_established"] = True
+            if confirmation_delivery_mode == "executor" and posted.get("ok") is True:
+                response["workflow_confirmation_delivered"] = True
+            elif confirmation_delivery_mode != "executor":
+                response["suppress_post"] = False
+                if not pending_intent_stored:
+                    response["workflow_confirmation_pending"] = bool(thread_ts)
             return response
         return {
             "message": short_message,
@@ -296,7 +311,7 @@ class PublishingSupport:
         text: str,
         channel_id: Optional[str],
         thread_ts: Optional[str],
-        ) -> None:
+    ) -> bool:
         """Persist the original content request so GitHub auth/repo selection can resume it."""
         from ...clients.mlai_backend import MLAIBackendUnavailableError
 
@@ -324,7 +339,7 @@ class PublishingSupport:
         )
 
         if is_delegated:
-            return
+            return False
 
         backend_intent: dict[str, Any] = {
             "type": "roo_content_factory",
@@ -389,17 +404,20 @@ class PublishingSupport:
 
         try:
             await api_client.save_pending_intent(requested_by_slack_user_id, backend_intent)
+            return True
         except MLAIBackendUnavailableError as exc:
             print(
                 "⚠️ Failed to persist content-factory pending intent to mlai-backend: "
                 f"{exc!r}"
             )
+            return False
         except (httpx.TimeoutException, httpx.TransportError, httpx.HTTPError) as exc:
             detail = str(exc).strip() or exc.__class__.__name__
             print(
                 "⚠️ Failed to persist content-factory pending intent to mlai-backend: "
                 f"{detail}"
             )
+            return False
 
 
     @staticmethod

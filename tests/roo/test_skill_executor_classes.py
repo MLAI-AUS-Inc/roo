@@ -490,7 +490,7 @@ async def test_f04_content_factory_consumes_separate_callback_context(monkeypatc
     async def fake_execute_content_factory(
         skill, text, params, user_id, channel_id, thread_ts,
         thread_history, *, request_context=None, publish_submission=None,
-        workflow_establishment=None,
+        workflow_establishment=None, workflow_identity_revision=None, prerequisite_card_id=None,
     ):
         assert publish_submission is None
         assert workflow_establishment == {}

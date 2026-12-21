@@ -9,6 +9,7 @@ test_slack_security.py; this harness does not replace those integration checks.
 import ast
 import asyncio
 import copy
+import json
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
@@ -100,7 +101,11 @@ def callback(monkeypatch):
         json=json, hashlib=hashlib, dataclass=dataclass, Any=Any, Optional=Optional,
         Request=Any, Depends=lambda dependency: None,
         verify_slack_signature=lambda: True,
-        get_agent=lambda: SimpleNamespace(get_thread_context=lambda *args: saved),
+        get_agent=lambda: SimpleNamespace(
+            get_thread_context=lambda *args: saved,
+            _thread_context_guard=nullcontext,
+            _get_skill_by_name=lambda name: content_skill() if name == "content-factory" else None,
+        ),
         get_settings=lambda: SimpleNamespace(
             MLAI_BACKEND_URL="http://backend.test", ROO_API_KEY="test",
             MLAI_API_KEY="test", SLACK_RECEIPTS_DB_PATH="receipts.db",
@@ -247,6 +252,21 @@ async def test_async_publish_denial_uses_verified_original_thread(callback):
         channel="C123", user="UOWNER", text="This action is stale.",
         thread_ts="111.222",
     )
+
+
+@pytest.mark.asyncio
+async def test_publish_verification_cannot_replace_a_newer_workflow(callback):
+    async def replace_workflow(**kwargs):
+        callback.saved.update(identity_revision=2, active_job_id="newer")
+        return callback.backend.resolve_content_thread.return_value
+
+    callback.saved["identity_revision"] = 1
+    callback.backend.resolve_content_thread.side_effect = replace_workflow
+    response = await callback.code.dispatch(callback.payload, "UOWNER")
+    assert b"ephemeral" in response.body
+    callback.receipt_store.claim_lease.assert_not_called()
+    callback.remember.assert_not_called()
+    callback.resume.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -406,9 +426,35 @@ async def test_pre_submission_handoff_releases_fenced_claim_for_retry(callback):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("ambiguous_submission", [False, True])
+async def test_definitive_publish_rejection_releases_claim_and_keeps_retry_button(callback):
+    callback.payload["message"]["blocks"] = [{
+        "type": "actions", "elements": [{"action_id": "publish_content_pr", "value": "source-job"}],
+    }]
+    async def rejected_handoff(*args, **kwargs):
+        kwargs["callback_context"].publish_submission.mark_rejected()
+
+    callback.resume.side_effect = rejected_handoff
+    response = await callback.code.dispatch(callback.payload, "UOWNER")
+
+    assert response.status_code == 200
+    callback.receipt_store.release.assert_called_once()
+    callback.update.assert_called_once()
+    updated_blocks = callback.update.call_args.kwargs["blocks"]
+    actions = [
+        element
+        for block in updated_blocks if block.get("type") == "actions"
+        for element in block.get("elements", [])
+    ]
+    assert any(item.get("action_id") == "publish_content_pr" for item in actions)
+    context = updated_blocks[-1]["elements"][0]["text"]
+    assert "authorization is required" in context
+    assert "Publishing" not in context
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("publish_failure", ["accepted", "ambiguous_timeout", "connection_interrupted", "auth_required"])
 async def test_real_publish_handoff_retries_after_second_verification_failure(
-    callback, publish_executor, monkeypatch, ambiguous_submission,
+    callback, publish_executor, monkeypatch, publish_failure,
 ):
     """Exercise the action branch through RooAgent and both executor layers."""
     from roo.agent import RooAgent
@@ -416,6 +462,18 @@ async def test_real_publish_handoff_retries_after_second_verification_failure(
     from roo.skills.executor import SkillExecutor
 
     executor, backend = publish_executor
+    from roo.skills.contracts import ContentFactoryCallbackContext, PublishSubmissionState
+
+    # Observe the real SkillRequest handoff without replacing executor behavior.
+    observed_contexts = []
+    execute_content_factory = executor.execute
+
+    async def observe_real_request(request):
+        observed_contexts.append(request.callback_context)
+        return await execute_content_factory(request)
+
+    monkeypatch.setattr(executor, "execute", observe_real_request)
+
     agent = object.__new__(RooAgent)
     agent.skills = [content_skill()]
     agent.skill_executor = SkillExecutor(executors={"content-factory": executor})
@@ -468,6 +526,8 @@ async def test_real_publish_handoff_retries_after_second_verification_failure(
     mention = next(node for node in tree.body
                    if getattr(node, "name", None) == "_handle_mention_with_context")
     namespace = callback.code.dispatch.__globals__
+    # This synthetic Slack event has no verified Community-room context.
+    namespace["_community_room"] = lambda settings, event: None
     exec(compile(ast.fix_missing_locations(ast.Module(body=[mention], type_ignores=[])),
                  str(MAIN), "exec"), namespace)
 
@@ -475,23 +535,91 @@ async def test_real_publish_handoff_retries_after_second_verification_failure(
     first = await callback.code.dispatch(callback.payload, "UOWNER")
     assert first.status_code == 200
     assert resolutions == 2
+    assert len(observed_contexts) == 1
+    assert isinstance(observed_contexts[0], ContentFactoryCallbackContext)
+    assert isinstance(observed_contexts[0].publish_submission, PublishSubmissionState)
+    assert observed_contexts[0].publish_submission.outcome == "not_started"
     backend.publish_article_as_pr.assert_not_awaited()
     callback.receipt_store.release.assert_called_once_with(
         callback.receipt_store.claim_lease.call_args.args[0], claim_token=1.0,
     )
     callback.update.assert_not_called()
 
-    if ambiguous_submission:
-        backend.publish_article_as_pr.side_effect = mlai_backend.MLAIBackendUnavailableError(
-            "publication response lost"
-        )
+    if publish_failure == "auth_required":
+        import httpx
+
+        async def reject(*args, **kwargs):
+            kwargs["on_request_started"]()
+            httpx.Response(
+                412, json={"error_code": "AUTH_REQUIRED", "pending_intent_stored": True},
+                request=httpx.Request("POST", "http://backend.test/publish"),
+            ).raise_for_status()
+
+        backend.publish_article_as_pr.side_effect = reject
+        callback.payload["message"]["blocks"] = [{
+            "type": "actions", "elements": [callback.payload["actions"][0]],
+        }]
+    elif publish_failure == "ambiguous_timeout":
+        async def ambiguous_publish(*args, **kwargs):
+            kwargs["on_request_started"]()
+            raise mlai_backend.MLAIBackendUnavailableError("publication response lost")
+
+        backend.publish_article_as_pr.side_effect = ambiguous_publish
+    elif publish_failure == "connection_interrupted":
+        async def interrupted_connection(*args, **kwargs):
+            kwargs["on_request_started"]()
+            raise mlai_backend.MLAIBackendUnavailableError("connection interrupted after request start")
+
+        backend.publish_article_as_pr.side_effect = interrupted_connection
     second = await callback.code.dispatch(callback.payload, "UOWNER")
     assert second.status_code == 200
     assert resolutions == 4
+    if publish_failure == "auth_required":
+        assert observed_contexts[-1].publish_submission.outcome == "rejected"
+        assert callback.receipt_store.release.call_count == 2
+        assert callback.receipt_store.release.call_args.kwargs == {"claim_token": 2.0}
+        blocks = callback.update.call_args.kwargs["blocks"]
+        assert blocks[0]["elements"] == callback.payload["actions"]
+        assert "Publishing" not in json.dumps(blocks)
+        callback.remember.assert_not_called()
+        backend.publish_article_as_pr.side_effect = None
+        callback.receipt_store.claim_lease.side_effect = [3.0, None]
+        await callback.code.dispatch(callback.payload, "UOWNER")
+        assert observed_contexts[-1].publish_submission.outcome == "accepted"
+        assert b"already being processed" in (await callback.code.dispatch(callback.payload, "UOWNER")).body
+        assert backend.publish_article_as_pr.await_count == 2
+        return
     assert callback.receipt_store.claim_lease.call_count == 2
     assert callback.receipt_store.release.call_count == 1
-    backend.publish_article_as_pr.assert_awaited_once_with("source-job", "UOWNER")
+    publish_call = backend.publish_article_as_pr.await_args
+    assert publish_call.args == ("source-job", "UOWNER")
+    assert callable(publish_call.kwargs["on_request_started"])
     callback.update.assert_called_once()
+    assert len(observed_contexts) == 2
+    callback_context = observed_contexts[-1]
+    assert isinstance(callback_context, ContentFactoryCallbackContext)
+    assert callback_context.requester_id == "UOWNER"
+    assert callback_context.job_id == "source-job"
+    assert isinstance(callback_context.publish_submission, PublishSubmissionState)
+    updated_blocks = callback.update.call_args.kwargs["blocks"]
+    remaining_publish_buttons = [
+        element for block in updated_blocks if block.get("type") == "actions"
+        for element in block.get("elements", [])
+        if element.get("action_id") == "publish_content_pr"
+    ]
+    if publish_failure == "accepted":
+        assert callback_context.publish_submission.outcome == "accepted"
+        assert callback_context.publish_submission.job_id == "child-job"
+        assert not remaining_publish_buttons
+        status_text = json.dumps(updated_blocks).lower()
+        assert "publishing this article as a draft pr" in status_text
+    else:
+        assert callback_context.publish_submission.outcome == "ambiguous"
+        assert callback_context.publish_submission.job_id is None
+        assert not remaining_publish_buttons
+        status_text = json.dumps(updated_blocks).lower()
+        assert "unknown" in status_text
+        assert "publishing" not in status_text and "accepted" not in status_text
 
     third = await callback.code.dispatch(callback.payload, "UOWNER")
     assert b"already being processed" in third.body
@@ -761,6 +889,8 @@ async def test_article_confirmation_keeps_privileged_state_out_of_schema(callbac
     assert event["param_overrides"] == {"action": "write", "domain": "example.com"}
     assert trusted.confirmed and trusted.effective_slack_user_id == "UOWNER"
     assert trusted.client_request_id == "request-123"
+    assert trusted.confirmed_action == "write"
+    assert trusted.confirmed_params == {"domain": "example.com"}
 
 
 @pytest.mark.asyncio
@@ -908,7 +1038,11 @@ async def test_verified_callback_reaches_publish_child_through_real_schema(publi
         requested_action="publish_pr", domain="example.com",
     )
     expected = {"requested_by_slack_user_id": "UOWNER"} if delegated else {}
-    backend.publish_article_as_pr.assert_awaited_once_with("source-job", target, **expected)
+    publish_call = backend.publish_article_as_pr.await_args
+    assert publish_call.args == ("source-job", target)
+    assert {key: value for key, value in publish_call.kwargs.items()
+            if key != "on_request_started"} == expected
+    assert callable(publish_call.kwargs["on_request_started"])
     assert backend.reconnect_content_factory_github.call_args.kwargs["slack_user_id"] == target
 
 
@@ -943,6 +1077,53 @@ async def test_executor_stops_before_reconnect_when_verification_is_unavailable(
     assert submission.submitted is False
     backend.reconnect_content_factory_github.assert_not_awaited()
     backend.publish_article_as_pr.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("outcome", "expected", "release_claim"),
+    [
+        ("pre_send", "not_started", True),
+        ("auth_required", "rejected", True),
+        ("timeout", "ambiguous", False),
+        ("accepted_without_id", "accepted", False),
+    ],
+)
+async def test_publish_outcome_fences_retry_claim_by_backend_evidence(
+    publish_executor, outcome, expected, release_claim
+):
+    import httpx
+    from roo.skills.contracts import PublishSubmissionState
+
+    executor, backend = publish_executor
+    submission = PublishSubmissionState()
+
+    async def publish(*args, **kwargs):
+        if outcome == "pre_send":
+            raise ValueError("configuration rejected before request")
+        kwargs["on_request_started"]()
+        if outcome == "auth_required":
+            response = httpx.Response(
+                412, json={"error_code": "AUTH_REQUIRED", "message": "Reconnect"},
+                request=httpx.Request("POST", "http://backend.test/publish"),
+            )
+            raise httpx.HTTPStatusError("precondition", request=response.request, response=response)
+        if outcome == "timeout":
+            raise TimeoutError("response lost after request start")
+        return {}
+
+    backend.publish_article_as_pr.side_effect = publish
+    result = await executor._publish_content_bundle_as_pr(
+        backend, job_id="source-job", domain="example.com",
+        requested_by_slack_user_id="UOWNER", effective_slack_user_id="UOWNER",
+        channel_id="C123", thread_ts="1.2", text="publish", params={},
+        publish_submission=submission,
+    )
+
+    assert isinstance(result, (str, dict))
+    assert submission.outcome == expected
+    assert submission.release_claim is release_claim
+    assert submission.submitted is (not release_claim)
 
 
 @pytest.mark.asyncio

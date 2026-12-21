@@ -148,7 +148,47 @@ def bind_confirmation_card(blocks: list, *, text: str, delivered_message: dict |
         )
 
 
-def get_confirmation(token: str, actor: str, **origin_fields: str) -> dict:
+def bind_confirmation_workflow_generation(
+    tokens: list[str] | tuple[str, ...], *, requested_by_slack_user_id: str,
+    effective_slack_user_id: str, identity_revision: int,
+) -> None:
+    """Bind delivered price consent to Roo's trusted workflow generation."""
+    requested = str(requested_by_slack_user_id or "").strip()
+    effective = str(effective_slack_user_id or "").strip()
+    if not requested or not effective or type(identity_revision) is not int or identity_revision < 1:
+        raise ValueError("The article confirmation has no verified workflow owner.")
+    generation = {
+        "requested_by_slack_user_id": requested,
+        "effective_slack_user_id": effective,
+        "identity_revision": identity_revision,
+    }
+    with _confirmation_lock:
+        records = []
+        for token in tokens:
+            record = _confirmation_record(str(token))
+            if not record.get("origin"):
+                raise ValueError("The article confirmation was not delivered.")
+            payload = record["payload"]
+            token_requester = str(
+                payload.get("requested_by_slack_user_id") or payload.get("slack_user_id") or ""
+            ).strip()
+            token_effective = str(
+                payload.get("effective_slack_user_id") or payload.get("slack_user_id") or ""
+            ).strip()
+            if token_requester != requested or token_effective != effective:
+                raise ValueError("The article confirmation owner does not match the workflow.")
+            existing = record.get("workflow_generation")
+            if existing is not None and existing != generation:
+                raise ValueError("The article confirmation belongs to a stale workflow generation.")
+            records.append(record)
+        for record in records:
+            record["workflow_generation"] = generation.copy()
+
+
+def get_confirmation(
+    token: str, actor: str, *, workflow_context: dict | None = None,
+    **origin_fields: str,
+) -> dict:
     with _confirmation_lock:
         record = _confirmation_record(token)
         payload = record["payload"]
@@ -157,15 +197,31 @@ def get_confirmation(token: str, actor: str, **origin_fields: str) -> dict:
             raise ValueError("Only the requesting user can confirm this article price.")
         if not record.get("origin") or record["origin"] != _card_origin(**origin_fields):
             raise ValueError("Confirm this price on its original message in the original conversation.")
+        if workflow_context is not None:
+            expected = record.get("workflow_generation")
+            current = {
+                "requested_by_slack_user_id": str(
+                    workflow_context.get("requested_by_slack_user_id") or ""
+                ).strip(),
+                "effective_slack_user_id": str(
+                    workflow_context.get("effective_slack_user_id") or ""
+                ).strip(),
+                "identity_revision": workflow_context.get("identity_revision"),
+            }
+            if not expected or current != expected:
+                raise ValueError("This article price confirmation belongs to a stale workflow generation.")
         return deepcopy(record)
 
 
 def verify_confirmation_content(
-    token: str, actor: str, *, clicked_message: dict, source_message: dict, **origin_fields: str,
+    token: str, actor: str, *, clicked_message: dict, source_message: dict,
+    workflow_context: dict | None = None, **origin_fields: str,
 ) -> dict:
     """Compare both the click snapshot and freshly read Slack source to our card."""
     with _confirmation_lock:
-        record = get_confirmation(token, actor, **origin_fields)
+        record = get_confirmation(
+            token, actor, workflow_context=workflow_context, **origin_fields,
+        )
         try:
             _require_card_content(record, clicked_message)
             _require_card_content(record, source_message)

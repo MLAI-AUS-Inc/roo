@@ -8,9 +8,38 @@ from ..request_context import RequestContext, validate_identity
 
 @dataclass
 class PublishSubmissionState:
-    """Tracks whether a verified callback reached the irreversible backend call."""
+    """Tracks a publish request's conservative backend outcome."""
 
-    submitted: bool = False
+    outcome: str = "not_started"
+    job_id: str | None = None
+
+    @property
+    def submitted(self) -> bool:
+        """Compatibility view: true whenever submission may have occurred."""
+        return self.outcome in {"in_flight", "accepted", "ambiguous"}
+
+    @submitted.setter
+    def submitted(self, value: bool) -> None:
+        # Existing in-process handoff fakes use this setter to signal that the
+        # operation completed successfully. Production uses the explicit methods.
+        self.outcome = "accepted" if value else "not_started"
+
+    def mark_request_started(self) -> None:
+        self.outcome = "in_flight"
+
+    def mark_accepted(self, job_id: str | None = None) -> None:
+        self.outcome = "accepted"
+        self.job_id = job_id
+
+    def mark_rejected(self) -> None:
+        self.outcome = "rejected"
+
+    def mark_ambiguous(self) -> None:
+        self.outcome = "ambiguous"
+
+    @property
+    def release_claim(self) -> bool:
+        return self.outcome in {"not_started", "rejected"}
 
 
 @dataclass(frozen=True)
@@ -22,6 +51,8 @@ class ContentFactoryConfirmationBinding:
     requested_by_slack_user_id: str
     effective_slack_user_id: str
     expected_identity_revision: int
+    price_confirmation_tokens: tuple[str, ...] = ()
+    prerequisite_card_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -36,6 +67,9 @@ class ContentFactoryCallbackContext:
     effective_slack_user_id: str | None = None
     client_request_id: str | None = None
     publish_submission: PublishSubmissionState | None = None
+    confirmation_card_id: str | None = None
+    confirmed_action: str | None = None
+    confirmed_params: dict[str, Any] = field(default_factory=dict)
 
 @dataclass
 class SkillRequest:
@@ -75,6 +109,7 @@ class SkillResult:
     suppress_post: bool = False
     workflow_established: bool = False
     workflow_confirmation_pending: bool = False
+    workflow_confirmation_delivered: bool = False
 
 class SkillExecutorInterface(ABC):
     """Required interface for every chat skill executor."""

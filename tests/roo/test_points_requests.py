@@ -1474,6 +1474,7 @@ async def test_set_points_admin_allowance_surfaces_target_not_admin(monkeypatch)
     assert "<@UTARGET> isn't a Points Admin yet, so I can't update their allowance." == result
 
 
+@pytest.mark.usefixtures("configured_points_manager")
 @pytest.mark.asyncio
 async def test_award_flow_reroutes_management_phrase_to_allowance_update(monkeypatch):
     executor = SkillExecutor()
@@ -1502,6 +1503,7 @@ async def test_award_flow_reroutes_management_phrase_to_allowance_update(monkeyp
     assert "✅ Set <@UTARGET>'s weekly points allowance to 48 points." == result
 
 
+@pytest.mark.usefixtures("configured_points_manager")
 @pytest.mark.asyncio
 async def test_award_flow_reroutes_missing_tag_management_phrase_to_clarification(monkeypatch):
     executor = SkillExecutor()
@@ -2805,7 +2807,7 @@ async def test_admin_checkin_books_target_for_today(tmp_path, monkeypatch):
 
     intent = store.get_by_key("coworking:UTARGET:2026-05-04")
     assert "Checked <@UTARGET> in for **2026-05-04**" in result["message"]
-    assert "Their balance: 13 pts" in result["message"]
+    assert "balance" not in result["message"].lower()
     assert direct_messages[0][0] == "UTARGET"
     assert "Balance remaining: 13 points" in direct_messages[0][1]
     assert client.book_args == ("UTARGET", "2026-05-04", "C123")
@@ -3919,7 +3921,7 @@ async def test_book_coworking_surfaces_terminal_backend_reason_instead_of_outage
     assert result["message"] == ""
     assert result["suppress_post"] is True
     assert posted_messages[0]["text"] == (
-        "🛑 I couldn't book you in for **2026-08-25**: "
+        "🛑 I couldn't book you in for *2026-08-25*: "
         "Please link your Slack account first"
     )
     assert "connecting" not in posted_messages[0]["text"]
@@ -4031,14 +4033,13 @@ async def test_book_coworking_explains_balance_rejection_in_channel(
     assert result["message"] == ""
     assert result["suppress_post"] is True
     assert posted_messages[0]["text"] == (
-        "🛑 I couldn't book you in for **2026-08-25**: "
-        "Not enough Roo Points: **0** available, **8** needed. "
-        "DM Roo `topup` to add more."
+        "🛑 I couldn't book you in for *2026-08-25*: "
+        "Not enough Roo Points. DM Roo `points` to check your balance privately."
     )
     assert direct_messages == [
         (
             "U123",
-            "🛑 I couldn't book you in for **2026-08-25**: "
+            "🛑 I couldn't book you in for *2026-08-25*: "
             "Not enough Roo Points: **0** available, **8** needed. "
             "DM Roo `topup` to add more.\n\n"
             "Your current balance is **0 Roo Points**.",
@@ -4198,7 +4199,7 @@ async def test_book_coworking_nudges_founder_when_charged_standard_price(tmp_pat
 
     assert "Booked you in for **2026-05-04**" in result["message"]
     assert "Cost: 8 points" in result["message"]
-    assert "Balance remaining:" in result["message"]
+    assert "Balance remaining:" not in result["message"]
     assert "may qualify for 4-point coworking" in result["message"]
     assert "https://chat.mlai.au/my-startup/updates?view=new" in result["message"]
     assert "@Roo link" not in result["message"]
@@ -4289,7 +4290,7 @@ async def test_book_coworking_omits_nudge_when_discount_applied(tmp_path, monkey
 
     assert "Booked you in for **2026-05-04**" in result["message"]
     assert f"Cost: {0 if office_manager else 4} points" in result["message"]
-    assert "Balance remaining:" in result["message"]
+    assert "Balance remaining:" not in result["message"]
     assert "may qualify for 4-point coworking" not in result["message"]
     assert "@Roo link" not in result["message"]
 
@@ -4399,7 +4400,8 @@ async def test_coworking_bridged_admin_checkin_books_slackless_member_by_profile
     )
 
     assert "Checked Isaak Eriksson in for **2026-11-17**" in result
-    assert "Their balance: 7 pts" in result
+    assert "balance" not in result.lower()
+    assert "Cost:" in result
     assert "<@" not in result
     assert client.book_args is None
     admin, profile, day, channel, operation_id = client.profile_args[0]

@@ -118,12 +118,14 @@ class SkillExecutor:
             suppress_post = False
             workflow_established = False
             workflow_confirmation_pending = False
+            workflow_confirmation_delivered = False
             if isinstance(result, dict) and "message" in result:
                 blocks = result.get("blocks")
                 result_data = result.get("data", params)
                 suppress_post = bool(result.get("suppress_post", False))
                 workflow_established = result.get("workflow_established") is True
                 workflow_confirmation_pending = result.get("workflow_confirmation_pending") is True
+                workflow_confirmation_delivered = result.get("workflow_confirmation_delivered") is True
                 result = result["message"]
 
             return SkillResult(
@@ -134,6 +136,7 @@ class SkillExecutor:
                 suppress_post=suppress_post,
                 workflow_established=workflow_established,
                 workflow_confirmation_pending=workflow_confirmation_pending,
+                workflow_confirmation_delivered=workflow_confirmation_delivered,
             )
             
         except ChatAwardRetryableError:

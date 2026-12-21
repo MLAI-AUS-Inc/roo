@@ -104,6 +104,19 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                 params["effective_slack_user_id"] = callback.effective_slack_user_id
 
         workflow_establishment = {}
+        confirmation_delivery_mode = request.metadata.get(
+            "confirmation_delivery_mode", "executor"
+        )
+        workflow_identity_revision = request.metadata.get(
+            "content_factory_workflow_identity_revision"
+        )
+        if type(workflow_identity_revision) is not int or workflow_identity_revision < 0:
+            workflow_identity_revision = None
+        prerequisite_card_id = request.metadata.get("content_factory_prerequisite_card_id")
+        delivery_options = (
+            {"confirmation_delivery_mode": confirmation_delivery_mode}
+            if confirmation_delivery_mode != "executor" else {}
+        )
         result = await self._execute_content_factory(
             skill,
             text,
@@ -115,7 +128,23 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
             request_context=request.request_context,
             publish_submission=callback.publish_submission if callback is not None else None,
             workflow_establishment=workflow_establishment,
+            workflow_identity_revision=workflow_identity_revision,
+            prerequisite_card_id=prerequisite_card_id,
+            **delivery_options,
         )
+        if workflow_establishment.get("confirmation_pending") is True:
+            message = result.get("message") if isinstance(result, dict) else result
+            if confirmation_delivery_mode == "none":
+                return {"message": message or workflow_establishment.get("message", "")}
+            return {
+                "message": message or workflow_establishment.get("message", ""),
+                "blocks": workflow_establishment.get("blocks"),
+                "workflow_confirmation_pending": True,
+            }
+        if workflow_establishment.get("confirmation_delivered") is True:
+            if isinstance(result, dict) and "message" in result:
+                return {**result, "workflow_confirmation_delivered": True}
+            return {"message": result, "workflow_confirmation_delivered": True}
         if workflow_establishment.get("established") is True:
             if isinstance(result, dict) and "message" in result:
                 return {**result, "workflow_established": True}
@@ -563,6 +592,7 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
         text: str,
         params: dict,
         publish_submission=None,
+        confirmation_delivery_mode: str = "executor",
     ) -> Any:
         from ...clients.mlai_backend import MLAIBackendUnavailableError
 
@@ -587,22 +617,26 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
             text=text,
             params=params,
             save_pending=True,
+            confirmation_delivery_mode=confirmation_delivery_mode,
         )
         if reconnect_result is not None:
             return reconnect_result
 
         try:
-            if publish_submission is not None:
-                publish_submission.submitted = True
-            response = await api_client.publish_article_as_pr(
-                job_id,
-                effective_slack_user_id,
-                **self._delegated_backend_kwargs(
-                    requested_by_slack_user_id,
-                    effective_slack_user_id,
-                ),
+            publish_kwargs = self._delegated_backend_kwargs(
+                requested_by_slack_user_id, effective_slack_user_id,
             )
+            if publish_submission is not None:
+                publish_kwargs["on_request_started"] = publish_submission.mark_request_started
+            response = await api_client.publish_article_as_pr(
+                job_id, effective_slack_user_id, **publish_kwargs,
+            )
+            if publish_submission is not None:
+                child_job_id = str(response.get("job_id") or response.get("run_id") or "").strip()
+                publish_submission.mark_accepted(child_job_id or None)
         except MLAIBackendUnavailableError:
+            if publish_submission is not None and publish_submission.outcome == "in_flight":
+                publish_submission.mark_ambiguous()
             return self._content_factory_backend_unavailable_message()
         except httpx.HTTPStatusError as exc:
             error_message = str(exc)
@@ -612,6 +646,10 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                 error_data = {}
             if isinstance(error_data, dict):
                 if error_data.get("error_code") == "AUTH_REQUIRED":
+                    if publish_submission is not None:
+                        # This explicit backend response is a precondition
+                        # rejection; no publish run was accepted.
+                        publish_submission.mark_rejected()
                     if is_delegated_content_factory_request(
                         requested_by_slack_user_id,
                         effective_slack_user_id,
@@ -646,8 +684,11 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                             auth_url,
                             button_label=f"Reconnect GitHub for {domain or 'this domain'}",
                         )
-                        if channel_id:
-                            post_message(channel_id, message, thread_ts=thread_ts, blocks=blocks)
+                        if channel_id and confirmation_delivery_mode == "executor":
+                            await asyncio.to_thread(
+                                post_message, channel_id, message,
+                                thread_ts=thread_ts, blocks=blocks,
+                            )
                             return self._already_posted_response(
                                 f"{message} Use the button above to continue.",
                                 blocks=blocks,
@@ -656,6 +697,11 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                             "message": f"{message}\n\n{auth_url}",
                             "blocks": blocks,
                         }
+            if publish_submission is not None and publish_submission.outcome == "in_flight":
+                # Other status responses have no verified no-side-effect
+                # contract; retain the claim as an ambiguous outcome.
+                publish_submission.mark_ambiguous()
+            if isinstance(error_data, dict):
                 error_message = (
                     error_data.get("error")
                     or error_data.get("message")
@@ -663,6 +709,8 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                 )
             return f"❌ I couldn't publish that article bundle as a PR: {error_message}"
         except Exception as exc:
+            if publish_submission is not None and publish_submission.outcome == "in_flight":
+                publish_submission.mark_ambiguous()
             return f"❌ I couldn't publish that article bundle as a PR: {exc}"
 
         child_job_id = str(response.get("job_id") or response.get("run_id") or "").strip()
@@ -915,7 +963,8 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
         thread_ts: Optional[str],
         thread_history: Optional[List[dict]] = None,
         *, request_context=None, publish_submission=None,
-        workflow_establishment=None,
+        workflow_establishment=None, confirmation_delivery_mode="executor",
+        workflow_identity_revision=None, prerequisite_card_id=None,
     ) -> str:
         """Execute the content factory generation workflow."""
         from ...clients.mlai_backend import MLAIBackendUnavailableError
@@ -945,6 +994,35 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
         def mark_workflow_established() -> None:
             if workflow_establishment is not None:
                 workflow_establishment["established"] = True
+
+        # Chat owns the final reply or explicitly requested no Slack post.
+        # Retain the channel for backend correlation in both cases.
+        post_progress = bool(channel_id) and confirmation_delivery_mode == "executor"
+
+        async def post_confirmation_message(message: str, blocks: list) -> dict:
+            """Deliver an interactive card off-loop or return it to its owner."""
+            if confirmation_delivery_mode != "executor":
+                if workflow_establishment is not None:
+                    workflow_establishment.update({
+                        "confirmation_pending": True,
+                        "message": message,
+                        "blocks": blocks,
+                    })
+                return {"ok": False}
+            posted = await asyncio.to_thread(
+                post_message, channel_id, message,
+                thread_ts=thread_ts, blocks=blocks,
+            )
+            if posted.get("ok") is True and workflow_establishment is not None:
+                workflow_establishment["confirmation_delivered"] = True
+            return posted
+
+        card_generation = {}
+        if prerequisite_card_id and workflow_identity_revision is not None:
+            card_generation = {
+                "prerequisite_card_id": prerequisite_card_id,
+                "identity_revision": workflow_identity_revision + 1,
+            }
 
         def content_factory_identity_payload(**extra: Any) -> dict[str, Any]:
             return build_content_factory_identity_payload(
@@ -993,6 +1071,7 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                 text=text,
                 params=params,
                 publish_submission=publish_submission,
+                confirmation_delivery_mode=confirmation_delivery_mode,
             )
         is_scan_request = self._is_explicit_scan_request(text, params)
         is_article_flow = action != "scaffold" and not is_scan_request
@@ -1033,6 +1112,7 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                     params=params,
                     channel_id=channel_id,
                     thread_ts=thread_ts,
+                    **card_generation,
                 )
             )
             disclaimer_cost_text = (
@@ -1084,9 +1164,7 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
             ]
             
             if channel_id:
-                posted = post_message(channel_id, "Please review the requirements above.", thread_ts=thread_ts, blocks=blocks)
-                if posted.get("ok") is True:
-                    mark_workflow_established()
+                await post_confirmation_message("Please review the requirements above.", blocks)
                 return "Please review the requirements above to get started! 👆"
             return "Please confirm you have a Next.js/Tailwind project and are ready to connect GitHub."
 
@@ -1157,12 +1235,11 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
             ]
             
             if channel_id:
-                posted = post_message(channel_id, "Please re-connect GitHub", thread_ts=thread_ts, blocks=blocks)
+                await post_confirmation_message("Please re-connect GitHub", blocks)
                 response = self._already_posted_response(
                     "Please re-connect your GitHub account using the button above. 🔌",
                     blocks=blocks,
                 )
-                response["workflow_established"] = posted.get("ok") is True
                 return response
             return f"GitHub connection issue ({error_msg}). Please re-connect here: {auth_url}"
 
@@ -1246,12 +1323,11 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                 )
 
                 if channel_id:
-                    posted = post_message(channel_id, "Please connect GitHub", thread_ts=thread_ts, blocks=blocks)
+                    await post_confirmation_message("Please connect GitHub", blocks)
                     response = self._already_posted_response(
                         "I've sent a button to connect your GitHub account. 🔌",
                         blocks=blocks,
                     )
-                    response["workflow_established"] = posted.get("ok") is True
                     return response
                 return f"Please connect your GitHub account here: {auth_url}"
 
@@ -1279,8 +1355,8 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                     for d in connected_domains
                 )
                 msg = f"You have multiple connected codebases. Which one should I work with?\n\n{domain_list}\n\nTry: `@Roo scan <domain>` or `@Roo write an article for <domain>`"
-                if channel_id:
-                    post_message(channel_id, msg, thread_ts)
+                if post_progress:
+                    await asyncio.to_thread(post_message, channel_id, msg, thread_ts)
                 return msg
 
         # Refresh integration with domain context once we know the target domain.
@@ -1329,6 +1405,7 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                 text=text,
                 params=params,
                 save_pending=True,
+                confirmation_delivery_mode=confirmation_delivery_mode,
             )
             if reconnect_result is not None:
                 return reconnect_result
@@ -1350,6 +1427,7 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                 text=text,
                 params=params,
                 save_pending=True,
+                confirmation_delivery_mode=confirmation_delivery_mode,
             )
             if reconnect_result is not None:
                 return reconnect_result
@@ -1374,6 +1452,7 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                 text=text,
                 params=params,
                 save_pending=True,
+                confirmation_delivery_mode=confirmation_delivery_mode,
             )
             if reconnect_result is not None:
                 return reconnect_result
@@ -1402,6 +1481,7 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                                         channel_id=channel_id,
                                         thread_ts=thread_ts,
                                         original_intent={"action": "scaffold"},
+                                        **card_generation,
                                     )
                                 ),
                                 "action_id": "prerequisite_scan"
@@ -1410,7 +1490,7 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                                 "type": "button",
                                 "text": {"type": "plain_text", "text": "Cancel", "emoji": True},
                                 "value": json.dumps(
-                                    content_factory_identity_payload(domain=domain)
+                                    content_factory_identity_payload(domain=domain, **card_generation)
                                 ),
                                 "action_id": "prerequisite_cancel"
                             }
@@ -1418,12 +1498,12 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                     }
                 ]
                 if channel_id:
-                    post_message(channel_id, f"Scan required for {domain}", thread_ts=thread_ts, blocks=blocks)
+                    await post_confirmation_message(f"Scan required for {domain}", blocks)
                 return "I need to scan your codebase first before I can scaffold the articles directory."
 
-            if channel_id:
-                post_message(
-                    channel_id,
+            if post_progress:
+                await asyncio.to_thread(
+                    post_message, channel_id,
                     f"📁 Creating articles directory for *{domain}*...",
                     thread_ts
                 )
@@ -1482,6 +1562,7 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                                             channel_id=channel_id,
                                             thread_ts=thread_ts,
                                             original_intent={"action": "scaffold"},
+                                            **card_generation,
                                         )
                                     ),
                                     "action_id": "prerequisite_scan"
@@ -1490,7 +1571,7 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                                     "type": "button",
                                     "text": {"type": "plain_text", "text": "Cancel", "emoji": True},
                                     "value": json.dumps(
-                                        content_factory_identity_payload(domain=domain)
+                                        content_factory_identity_payload(domain=domain, **card_generation)
                                     ),
                                     "action_id": "prerequisite_cancel"
                                 }
@@ -1498,7 +1579,7 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                         }
                     ]
                     if channel_id:
-                        post_message(channel_id, f"Scan required for {domain}", thread_ts=thread_ts, blocks=blocks)
+                        await post_confirmation_message(f"Scan required for {domain}", blocks)
                     return "I need to scan your codebase first."
                 elif status_code == 400:
                     if data.get("needs_github_auth"):
@@ -1576,7 +1657,7 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
         ).strip().lower()
         needs_github_auth = bool((integration or {}).get("needs_github_auth")) or connection_state == "auth_required"
 
-        if channel_id:
+        if post_progress:
             if needs_github_auth and repo_name and domain:
                 connected_msg = f"👋 G'day! Repository selected: `{repo_name}` for *{domain}*.\n\n"
             elif needs_github_auth and repo_name:
@@ -1602,7 +1683,7 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
             else:
                 status_msg += "• Repository: not connected (content-only is still available)"
 
-            post_message(channel_id, status_msg, thread_ts)
+            await asyncio.to_thread(post_message, channel_id, status_msg, thread_ts)
 
         if needs_scan:
             reconnect_result = await self._request_github_reconnect(
@@ -1620,6 +1701,7 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                 text=text,
                 params=params,
                 save_pending=True,
+                confirmation_delivery_mode=confirmation_delivery_mode,
             )
             if reconnect_result is not None:
                 return reconnect_result
@@ -1649,8 +1731,8 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                         for d in available
                     )
                     msg = f"{error_msg}\n\n{domain_list}\n\nTry: `@Roo scan <domain>`"
-                    if channel_id:
-                        post_message(channel_id, msg, thread_ts)
+                    if post_progress:
+                        await asyncio.to_thread(post_message, channel_id, msg, thread_ts)
                     return msg
 
                 # If backend says GitHub isn't connected for this domain
@@ -1689,7 +1771,7 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                             }
                         ]
                         if channel_id:
-                            post_message(channel_id, f"GitHub not connected for {domain_name}", thread_ts=thread_ts, blocks=blocks)
+                            await post_confirmation_message(f"GitHub not connected for {domain_name}", blocks)
                             return self._already_posted_response(
                                 f"GitHub isn't connected for {domain_name}. Click the button above to connect, then try again! 🔌",
                                 blocks=blocks,
@@ -1735,7 +1817,7 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                             }
                         ]
                         if channel_id:
-                            post_message(channel_id, "Please re-connect GitHub", thread_ts=thread_ts, blocks=blocks)
+                            await post_confirmation_message("Please re-connect GitHub", blocks)
                             return self._already_posted_response(
                                 "Please re-connect your GitHub App using the button above. 🔌",
                                 blocks=blocks,
@@ -1756,8 +1838,8 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
             if not integration or not integration.get("project_scanned"):
                 return "Scanning is taking a bit longer than expected. Please wait for the notification! 🦘"
             
-            if channel_id:
-                post_message(channel_id, "✅ Repository analysis complete! Ready to write.", thread_ts)
+            if post_progress:
+                await asyncio.to_thread(post_message, channel_id, "✅ Repository analysis complete! Ready to write.", thread_ts)
 
         # 3. Validation: Check parameters (Domain/Topic)
         topic = params.get("topic")
@@ -1808,8 +1890,11 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                 target=registry_target,
                 article_system=article_system,
             )
-            if channel_id:
-                post_message(channel_id, f"Registry target needs confirmation for {domain}", thread_ts=thread_ts, blocks=blocks)
+            if post_progress:
+                await asyncio.to_thread(
+                    post_message, channel_id, f"Registry target needs confirmation for {domain}",
+                    thread_ts=thread_ts, blocks=blocks,
+                )
                 return self._already_posted_response(message, blocks=blocks)
             return message
 
@@ -1883,9 +1968,7 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                 },
             ]
             if channel_id:
-                posted = post_message(channel_id, f"Confirm article system for {domain}", thread_ts=thread_ts, blocks=blocks)
-                if posted.get("ok") is True:
-                    mark_workflow_established()
+                await post_confirmation_message(f"Confirm article system for {domain}", blocks)
             return "I found an existing article structure, but I need you to confirm whether I should use it."
 
         try:
@@ -1927,6 +2010,7 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                     text=text,
                     params=params,
                     save_pending=True,
+                    confirmation_delivery_mode=confirmation_delivery_mode,
                 )
                 if reconnect_result is not None:
                     return reconnect_result
@@ -1957,7 +2041,7 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
             )
             
             if response.get("status") == "awaiting_price_confirmation":
-                if channel_id and thread_ts and any(
+                has_confirmation = bool(channel_id and thread_ts and any(
                     isinstance(block, dict)
                     and block.get("type") == "actions"
                     and any(
@@ -1965,12 +2049,14 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                         for element in (block.get("elements") or [])
                     )
                     for block in (response.get("blocks") or [])
-                ):
-                    mark_workflow_established()
-                # The backend card is display data; only the local workflow
-                # marker above may establish saved Roo identity.
-                return {key: value for key, value in response.items()
-                        if key not in {"workflow_established", "workflow_confirmation_pending"}}
+                ))
+                # A backend-produced price card is still only a local delivery
+                # boundary; ownership changes after the reply is delivered.
+                return {
+                    **{key: value for key, value in response.items()
+                       if key not in {"workflow_established", "workflow_confirmation_pending"}},
+                    "workflow_confirmation_pending": has_confirmation,
+                }
 
             job_id = response.get("job_id")
             if not job_id:
@@ -2043,7 +2129,7 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                             button_label=f"Reconnect GitHub for {domain}",
                         )
                         if channel_id:
-                            post_message(channel_id, message, thread_ts=thread_ts, blocks=blocks)
+                            await post_confirmation_message(message, blocks)
                             return self._already_posted_response(
                                 f"{message} Use the button above to continue.",
                                 blocks=blocks,
@@ -2077,9 +2163,9 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                             target=error_registry_target,
                             article_system=error_article_system,
                         )
-                        if channel_id:
-                            post_message(
-                                channel_id,
+                        if post_progress:
+                            await asyncio.to_thread(
+                                post_message, channel_id,
                                 f"Registry target needs confirmation for {domain}",
                                 thread_ts=thread_ts,
                                 blocks=blocks,
@@ -2123,7 +2209,7 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                                 ],
                             },
                         ]
-                        post_message(channel_id, f"Publish mode needs GitHub for {domain}", thread_ts=thread_ts, blocks=blocks)
+                        await post_confirmation_message(f"Publish mode needs GitHub for {domain}", blocks)
                         return (
                             f"Publish mode needs GitHub for {domain}. Use the button above to connect it, "
                             "or ask me for content-only delivery."
@@ -2163,9 +2249,9 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                             target=error_registry_target,
                             article_system=article_system,
                         )
-                        if channel_id:
-                            post_message(
-                                channel_id,
+                        if post_progress:
+                            await asyncio.to_thread(
+                                post_message, channel_id,
                                 f"Registry target needs confirmation for {domain}",
                                 thread_ts=thread_ts,
                                 blocks=blocks,
@@ -2239,9 +2325,7 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                             },
                         ]
                         if channel_id:
-                            posted = post_message(channel_id, f"Confirm article system for {domain}", thread_ts=thread_ts, blocks=blocks)
-                            if posted.get("ok") is True:
-                                mark_workflow_established()
+                            await post_confirmation_message(f"Confirm article system for {domain}", blocks)
                         return "I found an existing article structure, but I need you to confirm whether I should use it."
 
                     if article_system.get("state") in {"existing", "roo_scaffolded"}:
@@ -2275,6 +2359,7 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                                             channel_id=channel_id,
                                             thread_ts=thread_ts,
                                             original_intent=original_intent,
+                                            **card_generation,
                                         )
                                     ),
                                     "action_id": "prerequisite_scaffold",
@@ -2283,7 +2368,7 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                                     "type": "button",
                                     "text": {"type": "plain_text", "text": "Cancel", "emoji": True},
                                     "value": json.dumps(
-                                        content_factory_identity_payload(domain=domain)
+                                        content_factory_identity_payload(domain=domain, **card_generation)
                                     ),
                                     "action_id": "prerequisite_cancel",
                                 },
@@ -2291,9 +2376,7 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                         },
                     ]
                     if channel_id:
-                        posted = post_message(channel_id, f"Scaffold required for {domain}", thread_ts=thread_ts, blocks=blocks)
-                        if posted.get("ok") is True:
-                            mark_workflow_established()
+                        await post_confirmation_message(f"Scaffold required for {domain}", blocks)
                     return "I need to set up your articles directory first."
                 missing_step = error_data.get("missing_step", "")
                 if missing_step == "scan":
@@ -2325,6 +2408,7 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                                             channel_id=channel_id,
                                             thread_ts=thread_ts,
                                             original_intent=original_intent,
+                                            **card_generation,
                                         )
                                     ),
                                     "action_id": "prerequisite_scan"
@@ -2333,7 +2417,7 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                                     "type": "button",
                                     "text": {"type": "plain_text", "text": "Cancel", "emoji": True},
                                     "value": json.dumps(
-                                        content_factory_identity_payload(domain=domain)
+                                        content_factory_identity_payload(domain=domain, **card_generation)
                                     ),
                                     "action_id": "prerequisite_cancel"
                                 }
@@ -2341,9 +2425,7 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                         }
                     ]
                     if channel_id:
-                        posted = post_message(channel_id, f"Scan required for {domain}", thread_ts=thread_ts, blocks=blocks)
-                        if posted.get("ok") is True:
-                            mark_workflow_established()
+                        await post_confirmation_message(f"Scan required for {domain}", blocks)
                     return "I need to scan your codebase first."
                 elif missing_step == "scaffold":
                     original_intent = {
@@ -2374,6 +2456,7 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                                             channel_id=channel_id,
                                             thread_ts=thread_ts,
                                             original_intent=original_intent,
+                                            **card_generation,
                                         )
                                     ),
                                     "action_id": "prerequisite_scaffold"
@@ -2382,7 +2465,7 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                                     "type": "button",
                                     "text": {"type": "plain_text", "text": "Cancel", "emoji": True},
                                     "value": json.dumps(
-                                        content_factory_identity_payload(domain=domain)
+                                        content_factory_identity_payload(domain=domain, **card_generation)
                                     ),
                                     "action_id": "prerequisite_cancel"
                                 }
@@ -2390,9 +2473,7 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                         }
                     ]
                     if channel_id:
-                        posted = post_message(channel_id, f"Scaffold required for {domain}", thread_ts=thread_ts, blocks=blocks)
-                        if posted.get("ok") is True:
-                            mark_workflow_established()
+                        await post_confirmation_message(f"Scaffold required for {domain}", blocks)
                     return "I need to set up your articles directory first."
                 else:
                     return f"A prerequisite step is missing: {error_data.get('error', 'Unknown')}. Please try again."
@@ -2436,7 +2517,7 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                                 ]
                             }
                         ]
-                        post_message(channel_id, f"GitHub not connected for {domain_name}", thread_ts=thread_ts, blocks=blocks)
+                        await post_confirmation_message(f"GitHub not connected for {domain_name}", blocks)
                         return f"GitHub isn't connected for {domain_name}. Click the button above to connect, then try again! 🔌"
                     elif oauth_url:
                         return f"GitHub isn't connected for {domain_name}. Connect here: {oauth_url}"
