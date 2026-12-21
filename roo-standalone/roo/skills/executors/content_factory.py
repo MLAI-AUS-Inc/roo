@@ -634,9 +634,15 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
             if publish_submission is not None:
                 child_job_id = str(response.get("job_id") or response.get("run_id") or "").strip()
                 publish_submission.mark_accepted(child_job_id or None)
-        except MLAIBackendUnavailableError:
+        except MLAIBackendUnavailableError as exc:
             if publish_submission is not None and publish_submission.outcome == "in_flight":
-                publish_submission.mark_ambiguous()
+                # The client marks the attempt before calling httpx. A failure
+                # while establishing a connection proves the request was never
+                # sent; a failure after that point may have reached the backend.
+                if isinstance(exc.__cause__, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)):
+                    publish_submission.mark_rejected()
+                else:
+                    publish_submission.mark_ambiguous()
             return self._content_factory_backend_unavailable_message()
         except httpx.HTTPStatusError as exc:
             error_message = str(exc)

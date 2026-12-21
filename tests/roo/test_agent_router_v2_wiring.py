@@ -514,6 +514,59 @@ def test_real_first_time_confirmation_rebinds_for_new_requester(monkeypatch, del
     assert saved["effective_slack_user_id"] == (target if delivered else "UOLD")
 
 
+@pytest.mark.parametrize("delivered", [False, True])
+def test_github_scan_confirmation_rebinds_only_after_delivery(monkeypatch, delivered):
+    import json
+    from roo.clients import mlai_backend
+    from roo.skills.executor import SkillExecutor
+    from roo.skills.executors.github_integration import GithubIntegrationExecutor
+
+    agent = _make_agent()
+    agent.skills.append(Skill(name="github-integration", description="github", content="", path=Path(".")))
+    agent.remember_thread_context(
+        "content-factory", "C123", "1.2", workflow="write",
+        requested_by_slack_user_id="UOLD", effective_slack_user_id="UOLD",
+    )
+    agent.skill_executor = SkillExecutor(executors={"github-integration": GithubIntegrationExecutor()})
+
+    class Backend:
+        async def get_integration(self, *args, **kwargs):
+            return {"domain_github_repo": "owner/repo", "scan_completed": True,
+                    "last_scanned_at": "2026-12-01"}
+
+        async def reconnect_content_factory_github(self, **kwargs):
+            return {"status": "already_connected"}
+
+    async def route(self, text, thread_history, channel_id, thread_ts,
+                    event_files=None, *, request_context=None):
+        return RouteDecision(skill="github-integration", action="scan",
+                             params={"domain": "new.example"})
+
+    monkeypatch.setattr(mlai_backend, "MLAIBackendClient", lambda **kwargs: Backend())
+    monkeypatch.setattr("roo.skills.executors.github_integration.get_settings", lambda: SimpleNamespace(
+        MLAI_BACKEND_URL="http://backend.test", ROO_API_KEY="test",
+        MLAI_API_KEY="test", INTERNAL_API_KEY="test",
+    ))
+    monkeypatch.setattr(RooAgent, "_route_v2", route)
+    monkeypatch.setattr("roo.agent.get_settings", _on_settings)
+    monkeypatch.setattr("roo.agent.get_thread_messages", lambda *args: [])
+
+    result = asyncio.run(agent.handle_mention(
+        text="scan new.example again", user_id="UNEW", channel_id="C123", thread_ts="1.2",
+    ))
+    assert result["skill_used"] == "github-integration"
+    button = result["blocks"][1]["elements"][0]
+    assert button["action_id"] == "prerequisite_scan"
+    assert json.loads(button["value"])["requested_by_slack_user_id"] == "UNEW"
+    assert agent._get_thread_context("C123", "1.2")["requested_by_slack_user_id"] == "UOLD"
+    binding = result["confirmation_binding"]
+    assert binding is not None
+    if delivered:
+        assert agent.establish_delivered_confirmation(binding)
+    saved = agent._get_thread_context("C123", "1.2")
+    assert saved["requested_by_slack_user_id"] == ("UNEW" if delivered else "UOLD")
+
+
 @pytest.mark.parametrize("delivery_succeeds", [False, True])
 @pytest.mark.parametrize("delegated", [False, True])
 @pytest.mark.parametrize("action", ["write", "scan", "scaffold"])

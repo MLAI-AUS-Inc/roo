@@ -641,8 +641,11 @@ class RooAgent:
                         }
                 confirmation_binding = None
                 if (
-                    skill.name == "content-factory"
-                    and v2_decision.action in {"scan", "scaffold", "research", "write"}
+                    (
+                        skill.name == "content-factory"
+                        and v2_decision.action in {"scan", "scaffold", "research", "write"}
+                        or skill.name == "github-integration" and v2_decision.action == "scan"
+                    )
                     and may_bind
                     and getattr(result, "workflow_confirmation_pending", False) is True
                     and kwargs.get("confirmation_delivery_mode") != "none"

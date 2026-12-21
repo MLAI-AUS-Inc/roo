@@ -452,7 +452,9 @@ async def test_definitive_publish_rejection_releases_claim_and_keeps_retry_butto
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("publish_failure", ["accepted", "ambiguous_timeout", "connection_interrupted", "auth_required"])
+@pytest.mark.parametrize("publish_failure", [
+    "accepted", "ambiguous_timeout", "connection_interrupted", "auth_required", "connection_refused",
+])
 async def test_real_publish_handoff_retries_after_second_verification_failure(
     callback, publish_executor, monkeypatch, publish_failure,
 ):
@@ -559,6 +561,17 @@ async def test_real_publish_handoff_retries_after_second_verification_failure(
         callback.payload["message"]["blocks"] = [{
             "type": "actions", "elements": [callback.payload["actions"][0]],
         }]
+    elif publish_failure == "connection_refused":
+        import httpx
+
+        async def refused_connection(*args, **kwargs):
+            kwargs["on_request_started"]()
+            raise mlai_backend.MLAIBackendUnavailableError("connection failed") from httpx.ConnectError("refused")
+
+        backend.publish_article_as_pr.side_effect = refused_connection
+        callback.payload["message"]["blocks"] = [{
+            "type": "actions", "elements": [callback.payload["actions"][0]],
+        }]
     elif publish_failure == "ambiguous_timeout":
         async def ambiguous_publish(*args, **kwargs):
             kwargs["on_request_started"]()
@@ -574,7 +587,7 @@ async def test_real_publish_handoff_retries_after_second_verification_failure(
     second = await callback.code.dispatch(callback.payload, "UOWNER")
     assert second.status_code == 200
     assert resolutions == 4
-    if publish_failure == "auth_required":
+    if publish_failure in {"auth_required", "connection_refused"}:
         assert observed_contexts[-1].publish_submission.outcome == "rejected"
         assert callback.receipt_store.release.call_count == 2
         assert callback.receipt_store.release.call_args.kwargs == {"claim_token": 2.0}
@@ -1084,6 +1097,8 @@ async def test_executor_stops_before_reconnect_when_verification_is_unavailable(
     ("outcome", "expected", "release_claim"),
     [
         ("pre_send", "not_started", True),
+        ("connect_refused", "rejected", True),
+        ("connect_timeout", "rejected", True),
         ("auth_required", "rejected", True),
         ("timeout", "ambiguous", False),
         ("accepted_without_id", "accepted", False),
@@ -1102,6 +1117,10 @@ async def test_publish_outcome_fences_retry_claim_by_backend_evidence(
         if outcome == "pre_send":
             raise ValueError("configuration rejected before request")
         kwargs["on_request_started"]()
+        if outcome in {"connect_refused", "connect_timeout"}:
+            cause = (httpx.ConnectError("refused") if outcome == "connect_refused"
+                     else httpx.ConnectTimeout("connection timed out"))
+            raise mlai_backend.MLAIBackendUnavailableError("backend unavailable") from cause
         if outcome == "auth_required":
             response = httpx.Response(
                 412, json={"error_code": "AUTH_REQUIRED", "message": "Reconnect"},
