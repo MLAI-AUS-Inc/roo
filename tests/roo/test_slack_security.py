@@ -928,6 +928,15 @@ def test_retired_coworking_slash_command_only_gives_mention_guidance(tmp_path, m
 @pytest.mark.parametrize("command,threaded,admin,outcome,day", [
     ("book in <@UTHIAGO>", True, {"role": "committee"}, "booked", "2026-12-22"),
     ("book <@UTHIAGO>", False, {"role": "admin"}, "booked", "2026-12-22"),
+    ("book <@UTHIAGO>", False, {"role": "committee"}, "booked", "2026-12-22"),
+    ("book <@UTHIAGO>", True, {"role": "committee"}, "booked", "2026-12-22"),
+    ("book in <@UTHIAGO>", True, {"role": "admin"}, "booked", "2026-12-22"),
+    ("check in <@UTHIAGO>", True, {"role": "committee"}, "booked", "2026-12-22"),
+    ("Check <@UTHIAGO|Thiago> in tomorrow!", False, {"role": "admin"}, "booked", "2026-12-23"),
+    ("please check <@UTHIAGO> in for coworking", True, {"role": "admin"}, "booked", "2026-12-22"),
+    ("Book <@UTHIAGO> on 2026-12-23 please", True, {"role": "committee"}, "booked", "2026-12-23"),
+    ("check in <@UTHIAGO>", True, {"role": "committee", "is_active": False}, "denied", None),
+    ("check <@UTHIAGO> in", False, None, "denied", None),
     ("book <@UTHIAGO|Thiago> in tomorrow", True, {"role": "portfolio_lead"}, "booked", "2026-12-23"),
     ("book in <@UTHIAGO>", True, None, "denied", None),
     ("book in <@UTHIAGO>", True, {"role": "admin", "is_active": False}, "denied", None),
@@ -1030,8 +1039,11 @@ def test_signed_tagged_coworking_booking(tmp_path, monkeypatch, command, threade
     assert "137" not in reply["text"]
     if outcome == "denied":
         assert "full Points Admin" in reply["text"]
+        if (admin or {}).get("role") != "partner":
+            assert "admins, committee members and portfolio leads" in reply["text"]
         assert len(requests) == 1
         store.record_intent.assert_not_called()
+        store.record_batch_intent.assert_not_called()
         dm.assert_not_called()
         return
 

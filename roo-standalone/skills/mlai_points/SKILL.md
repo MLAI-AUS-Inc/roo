@@ -13,6 +13,8 @@ routing:
     - {text: "flex my points", action: flex_points}
     - {text: "book me in for coworking tomorrow", action: book_coworking}
     - {text: "pls book me in sept 18th", action: book_coworking}
+    - {text: "book in <@U123ABC>", action: admin_checkin_coworking}
+    - {text: "could you check <@U123ABC> in for coworking on Friday?", action: admin_checkin_coworking}
     - {text: "is coworking available next Friday?", action: check_coworking}
     - {text: "claim task ROO-12", action: claim_task}
     - {text: "how busy was the coworking space in may?", action: coworking_report}
@@ -109,7 +111,7 @@ actions:
     params:
       date: {type: string, description: "Preserve the user's date phrase, including any year; the handler resolves natural dates or asks for clarification."}
   - name: admin_checkin_coworking
-    description: Admin — check other members in for coworking.
+    description: Book coworking for tagged members. Roo checks the current sender's role, even after a refusal in the thread.
     params:
       date: {type: string, description: "Preserve the user's date phrase, including any year; the handler resolves natural dates or asks for clarification."}
       target_users: {type: array}
@@ -179,11 +181,11 @@ to explicitly say `room` or `meeting room`.
 - Submit completed work for approval
 - Unclaim a task before any submission exists
 - Book and cancel coworking days
-- Points Admins can check another member in for coworking from Slack
 - View rewards catalog and request redemptions
 - Buy fixed packs of Top-up Roo Points through MLAI checkout
 
 ### Full Admin Actions (requires `admin`, `committee`, or `portfolio_lead` role)
+- Check in tagged members for coworking with `book @member`, `book in @member`, `check in @member` or `check @member in`
 - Create new tasks with point values
 - Edit supported task fields
 - Cancel/archive tasks while preserving history

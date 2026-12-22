@@ -173,8 +173,13 @@ def test_generic_booking_date_and_resource_boundaries(monkeypatch):
     "don't book in <@UTHIAGO>", "book in @Thiago", "book in <@UTHIAGO>?",
     "book <@UTHIAGO> a meeting room", "book <@UTHIAGO> and <@UOTHER>",
     "book in <@UTHIAGO> tomorrow or Friday", "book in <@BOTHER>",
+    "check <@UTHIAGO>", "check in with <@UTHIAGO>", "check in @Thiago",
+    "don't check <@UTHIAGO> in", "check in <@UTHIAGO> for the meetup",
+    "check <@UTHIAGO> in?", "check in <@UTHIAGO> and a friend",
+    "check in <@UTHIAGO> today or tomorrow", "check in <@UTHIAGO> <@BOTHER>",
+    "check in <@uthiago>", "book <@Uthiago>",
 ])
-def test_tagged_coworking_shortcut_requires_one_unambiguous_member_command(text):
+def test_tagged_coworking_shortcut_requires_an_unambiguous_command(text):
     assert _make_agent()._match_fast_path(text) is None
 
 

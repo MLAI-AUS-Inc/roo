@@ -221,6 +221,56 @@ def test_thread_award_requires_a_matching_receipt_and_reuses_the_operation(repla
         replay.slack.conversations_open.assert_not_called()
 
 
+@pytest.mark.parametrize("command,role", [
+    ("check in <@UONE> and <@WTWO> tomorrow", "committee"),
+    ("book <@UONE> <@WTWO> <@UONE> in tomorrow", "admin"),
+    ("check <@UONE>, <@WTWO> in tomorrow", "partner"),
+])
+def test_group_checkin_uses_only_the_current_mentions(replay, monkeypatch, command, role):
+    store = Mock()
+    monkeypatch.setattr(mlai_points, "get_coworking_intent_store", lambda: store)
+    replay.expect("GET", f"{POINTS}/admins/UACTOR/",
+                  {"slack_user_id": "UACTOR", "role": role, "is_active": True})
+    if role == "partner":
+        replay.run(command)
+        store.record_batch_intent.assert_not_called()
+        store.record_intent.assert_not_called()
+        assert not replay.mutations
+        assert "full Points Admin" in replay.posts("CROOM")[0]["text"]
+        return
+
+    day = "2026-12-23"
+    targets = ["UONE", "WTWO"]
+    store.record_batch_intent.return_value = {"id": 1}
+    store.reserve_batch_for_processing.return_value = {
+        "id": 1, "locked_by": "lease", "idempotency_key": "op",
+        "requested_by_slack_id": "UACTOR", "channel_id": "CROOM", "booking_date": day,
+    }
+    store.batch_target_user_ids.return_value = targets
+    store.mark_batch_confirmed.return_value = {"child_intent_ids": []}
+    replay.expect("POST", f"{POINTS}/coworking/book-many/", {
+        "date": day, "admin_slack_user_id": "UACTOR", "target_count": 2,
+        "created_count": 2, "already_booked_count": 0, "standard_points_cost": 8,
+        "results": [{
+            "slack_user_id": target, "created": True, "already_booked": False,
+            "booking": {"id": BOOKING_ID[:-1] + str(i), "date": day, "status": "booked", "points_cost": 8},
+            "points_cost": 8, "standard_points_cost": 8, "monthly_update_discount_applied": False,
+            "founder_tools_account_linked": False, "founder_tools_connection_type": None,
+            "founder_tools_explicitly_linked": False,
+        } for i, target in enumerate(targets, 1)],
+    })
+    replay.run(command)
+    store.record_batch_intent.assert_called_once_with(
+        admin_slack_user_id="UACTOR", target_slack_user_ids=targets, target_profile_ids=(),
+        booking_date=day, channel_id="CROOM", thread_ts=ROOT,
+    )
+    store.record_intent.assert_not_called()
+    payload, = replay.mutations
+    assert payload["target_slack_user_ids"] == targets and payload["admin_slack_user_id"] == "UACTOR"
+    assert payload["operation_id"] == build_coworking_operation_id("op")
+    assert "Processed **2** coworking check-ins" in replay.posts("CROOM")[0]["text"]
+
+
 def test_channel_booking_uses_the_signed_member_and_tomorrows_date(replay, monkeypatch):
     booking = {
         "id": BOOKING_ID, "date": "2026-12-23", "status": "booked",

@@ -4,6 +4,15 @@ A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
 
+## 2026-12-23
+
+- Route explicit Slack `check in @member`, `check @member in` and tagged group
+  check-ins through the same Points Admin check as `book @member`. Explain
+  which roles qualify if Roo cannot verify the sender. Signed Slack replays
+  covered channel and thread bookings, prior refusals, duplicate deliveries,
+  role denials and one batch for distinct attendees. All 500 targeted offline
+  tests passed and public skill lint found no errors. No live bookings or messages.
+
 ## 2026-12-22
 
 - Route verified MLAI Chat posts through Public Roo's Slack handlers.

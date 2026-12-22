@@ -2707,7 +2707,12 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
             or admin_details.get("is_active", True) is not True
             or admin_details.get("slack_user_id", user_id) != user_id
         ):
-            return self._full_points_admin_denial(admin_details, "check people in for coworking")
+            if self._points_admin_role(admin_details) == "partner":
+                return self._full_points_admin_denial(admin_details, "check people in for coworking")
+            return (
+                "I couldn't verify a full Points Admin role for your Slack account. "
+                "Active admins, committee members and portfolio leads can check in other members."
+            )
 
         if len(profile_targets) + len(target_slack_ids) > 1:
             return await self._book_coworking_many_for_admin(
