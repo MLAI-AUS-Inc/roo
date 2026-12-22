@@ -55,6 +55,14 @@
   text: "coworking book today"
   expect: {skill: mlai-points, action: book_coworking}
   tags: [blessed, fast-path]
+- id: fast-coworking-book-member
+  text: "book <@U123ABC>"
+  expect: {skill: mlai-points, action: admin_checkin_coworking}
+  tags: [blessed, fast-path]
+- id: fast-coworking-book-in-member
+  text: "book in <@U123ABC>"
+  expect: {skill: mlai-points, action: admin_checkin_coworking}
+  tags: [blessed, fast-path]
 - id: fast-coworking-cancel
   text: "coworking cancel"
   expect: {skill: mlai-points, action: cancel_coworking}

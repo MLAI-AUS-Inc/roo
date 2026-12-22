@@ -2814,7 +2814,7 @@ async def test_admin_checkin_books_target_for_today(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_admin_checkin_book_mention_phrase_books_target_for_today(tmp_path, monkeypatch):
+async def test_coworking_admin_checkin_book_mention_phrase_books_target_for_today(tmp_path, monkeypatch):
     store = coworking_intent_store(tmp_path / "intents.db")
     client = FakeAdminCheckinCoworkingClient(balance=13)
     executor = SkillExecutor()
@@ -2841,14 +2841,14 @@ async def test_admin_checkin_book_mention_phrase_books_target_for_today(tmp_path
     intent = store.get_by_key("coworking:UTARGET:2026-05-04")
     assert action == "admin_checkin_coworking"
     assert "Checked <@UTARGET> in for **2026-05-04**" in result["message"]
-    assert "their balance:" in result["message"].lower()
+    assert "balance" not in result["message"].lower()
     assert client.book_args == ("UTARGET", "2026-05-04", "C123")
     assert client.balance_args == "UTARGET"
     assert intent["requested_by_slack_id"] == "UADMIN"
 
 
 @pytest.mark.asyncio
-async def test_admin_checkin_honors_explicit_date(tmp_path, monkeypatch):
+async def test_coworking_admin_checkin_honors_explicit_date(tmp_path, monkeypatch):
     store = coworking_intent_store(tmp_path / "intents.db")
     client = FakeAdminCheckinCoworkingClient()
     executor = SkillExecutor()
@@ -2868,7 +2868,7 @@ async def test_admin_checkin_honors_explicit_date(tmp_path, monkeypatch):
     )
 
     assert "Checked <@UTARGET> in for **2026-06-01**" in result["message"]
-    assert "their balance:" in result["message"].lower()
+    assert "balance" not in result["message"].lower()
     assert client.book_args == ("UTARGET", "2026-06-01", "C123")
 
 
@@ -2945,7 +2945,7 @@ async def test_book_coworking_with_target_mention_uses_admin_checkin(tmp_path, m
 
 
 @pytest.mark.asyncio
-async def test_admin_checkin_insufficient_balance_message_names_target(tmp_path, monkeypatch):
+async def test_coworking_admin_checkin_insufficient_balance_message_names_target(tmp_path, monkeypatch):
     request = httpx.Request("POST", "https://backend.test/api/v1/points/coworking/book/")
     response = httpx.Response(
         400,
@@ -2975,7 +2975,8 @@ async def test_admin_checkin_insufficient_balance_message_names_target(tmp_path,
 
     intent = store.get_by_key("coworking:UTARGET:2026-05-04")
     assert "I couldn't check <@UTARGET> in" in result
-    assert "Insufficient balance: need 1 point" in result
+    assert "Not enough Roo Points" in result
+    assert "need 1 point" not in result
     assert "UADMIN" not in result
     assert client.balance_args is None
     assert intent["status"] == "blocked"
