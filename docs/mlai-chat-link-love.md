@@ -11,11 +11,15 @@ It checks the exact completed Chat-to-Slack delivery, public channel mapping,
 thread, current verified device, account, consent, and original posting authority.
 It returns the canonical profile and original reply without requiring a Roo
 mention or a Slack account. That result enters only the reward handler.
+For a Slack event-photo thread the same verified reply enters the existing
+photo review. Only an approved review can release the two-point engagement
+award. See the [trigger audit](chat-post-triggers.md).
 
 The award store uses `profile:<uuid>` in its existing recipient field for these
 members; retry records need no schema change. The backend system award API
-accepts `target_profile_id` only with Roo's credential, exactly two points,
-`link-love`, a stable operation key and a currently verified consenting account.
+requires Roo's credential and a currently verified consenting account for
+`target_profile_id`. Ordinary link-love requires exactly two points, the
+`link-love` reason and a stable operation key.
 Chat and Slack awards normalize to one canonical ledger key per member/post,
 while retaining existing historical Slack keys. A member's own root is ineligible.
 Notifications display an escaped account name with `(MLAI Chat)`.

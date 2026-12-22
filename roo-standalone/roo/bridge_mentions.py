@@ -13,6 +13,20 @@ from .clients.mlai_backend import MLAIBackendClient, MLAIBackendUnavailableError
 logger = logging.getLogger(__name__)
 
 
+def attributed(event):
+    """Transport hints only. A member poster may have no bot_id."""
+    blocks = event.get("blocks")
+    return bool(
+        event.get("bot_id") or event.get("app_id") or event.get("bot_profile")
+        or event.get("subtype") == "bot_message"
+        or isinstance(blocks, list) and any(
+            isinstance(block, dict) and block.get("type") == "image"
+            and "/integrations/bridge/slack-image/" in str(block.get("image_url") or "")
+            for block in blocks
+        )
+    )
+
+
 def is_chat_dm_candidate(event: dict[str, Any]) -> bool:
     """Select bot-marked DMs for verification, never grant them authority."""
     return (
@@ -122,7 +136,7 @@ async def resolve_bridge_mention(
     Resolution happens before agent execution. Transient failures propagate to
     the Slack delivery wrapper, which releases its receipt for a safe retry.
     """
-    if not event.get("bot_id") and not event.get("app_id") and event.get("subtype") != "bot_message":
+    if not attributed(event):
         return event
     if surface != "public":
         return None

@@ -734,6 +734,16 @@ def _build_backend_client():
     )
 
 
+def recipient_label(award):
+    user_id = award.get("slack_user_id")
+    if str(user_id).startswith("profile:"):
+        result = json.loads(award.get("backend_result_json") or "{}")
+        name = str(result.get("display_name") or "MLAI Chat member")
+        name = html.escape(re.sub(r"[\x00-\x1f\x7f`*_~]", " ", name), quote=False)[:200]
+        return f"{name} (MLAI Chat)"
+    return f"<@{user_id}>"
+
+
 def _build_notification_text(awards: list[dict[str, Any]]) -> str:
     if len(awards) == 1:
         heading = ":tada: Awarded 2 points for link-love."
@@ -742,14 +752,7 @@ def _build_notification_text(awards: list[dict[str, Any]]) -> str:
 
     lines = [heading]
     for award in awards:
-        user_id = award.get("slack_user_id")
-        if str(user_id).startswith("profile:"):
-            result = json.loads(award.get("backend_result_json") or "{}")
-            name = str(result.get("display_name") or "MLAI Chat member")
-            name = html.escape(re.sub(r"[\x00-\x1f\x7f`*_~]", " ", name), quote=False)[:200]
-            label = f"{name} (MLAI Chat)"
-        else:
-            label = f"<@{user_id}>"
+        label = recipient_label(award)
         lines.append(f":white_check_mark: {label}: awarded 2 pts")
     return "\n".join(lines)
 

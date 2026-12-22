@@ -19,6 +19,7 @@ _STAGES = {
     "sent_followup", "sent_reference",
     "proposed_answer", "proposed_joke", "proposed_help", "proposed_correction",
     "sent_answer", "sent_joke", "sent_help", "sent_correction", "sent_control",
+    "chat_post_verified", "chat_meme_candidate", "sent_chat_meme", "chat_meme_reward_confirmed",
     "meme_candidate", "meme_skipped", "meme_invalid", "meme_unavailable",
     "meme_withdrawn", "meme_unknown", "sent_meme", "meme_model_called",
     "meme_reward_limited", "meme_reward_confirmed", "meme_reward_unconfirmed",

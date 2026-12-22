@@ -119,6 +119,7 @@ def remember(store, room, rows):
 
 
 def _observe(settings, team, event):
+    from ..bridge_mentions import attributed
     from ..slack_client import get_bot_user_id
 
     channel, kind = event["channel"], event["type"]
@@ -147,7 +148,7 @@ def _observe(settings, team, event):
     author = msg.get("user")
     if not author or (
         author != room.bot
-        and (msg.get("bot_id") or msg.get("app_id") or msg.get("subtype") == "bot_message")
+        and attributed(msg)
     ):
         return None
     revision = (msg.get("edited") or {}).get("ts")

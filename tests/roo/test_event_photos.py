@@ -815,3 +815,41 @@ async def test_native_route_precedes_slack_classification(flow, monkeypatch, rou
     flow.classifier.assert_not_awaited()
     flow.posted.assert_not_called()
     assert paid.await_count == (1 if route == "paid" else 0)
+
+
+@pytest.mark.asyncio
+async def test_chat_support_of_slack_recap_waits_for_approval_and_cannot_self_award(flow, monkeypatch):
+    profile = "00000000-0000-4000-8000-000000000001"
+    flow.settings.BOOST_LINK_LOVE_ENABLED = True
+    flow.settings.BOOST_LINK_LOVE_CHANNEL_ID = CHANNEL
+    await flow.request()
+    backend = AsyncMock()
+    monkeypatch.setattr(main, "_make_mlai_backend_client", lambda: backend)
+    monkeypatch.setattr(main, "get_settings", lambda: flow.settings)
+    regular = AsyncMock()
+    monkeypatch.setattr(main, "handle_link_love_reply", regular)
+    event = dict(type="message", user="UBRIDGE", channel=CHANNEL, _slack_team_id=TEAM,
+                 bot_id="BBRIDGE", ts="1796000010.000002", thread_ts=ROOT_TS, text="untrusted")
+    actor = dict(purpose="link_love", workspace_id=TEAM, channel_id=CHANNEL, message_id=event["ts"],
+                 thread_ts=ROOT_TS, bridge_user_id="UBRIDGE", actor_profile_id=profile, text="done",
+                 source_event_id="ab" * 32, actor_slack_user_id="UAUTHOR", is_root_author=False)
+    backend.resolve_chat_bridge_actor.return_value = httpx.Response(200, json=actor)
+    await main._handle_chat_link_love(event)
+    assert not flow.rewards.threads.read(ROOT_TS.replace(".", "_"))["pending"]
+    backend.resolve_chat_bridge_actor.return_value = httpx.Response(200, json={**actor, "actor_slack_user_id": ""})
+    await main._handle_chat_link_love(event)
+    await main._handle_chat_link_love(event)
+    regular.assert_not_called()
+    assert not flow.rewards.awards.claim_due_awards(limit=10, owner="before")
+    await flow.approve()
+    awards = flow.rewards.awards.claim_due_awards(limit=10, owner="after")
+    assert sorted(r["slack_user_id"] for r in awards) == ["UAUTHOR", "profile:" + profile]
+    support = next(r for r in awards if r["slack_user_id"].startswith("profile:"))
+    backend.system_award_points.return_value = {
+        "success": True, "points_awarded": 2, "display_name": "<!channel>", "target_profile_id": profile,
+    }
+    result = await flow.rewards.deliver(support, store=flow.rewards.awards, client=backend, notification_delay_seconds=0)
+    assert result["status"] == "awarded"
+    assert backend.system_award_points.call_args.kwargs["target_profile_id"] == profile
+    assert backend.system_award_points.call_args.kwargs["reason"] == "MLAI event photo engagement"
+    assert "&lt;!channel&gt; (MLAI Chat)" in photos.notification_text([result["award"]])
