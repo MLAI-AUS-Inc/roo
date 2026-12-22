@@ -6,6 +6,13 @@ are labelled as such.
 
 ## 2026-12-22
 
+- Run the full Points request suite in CI and replay signed self-bookings,
+  cancellations, private balance requests and thread awards against fake
+  Slack and backend services. Removing the booking route in a local test
+  failed on the missing booking POST. Reproduced and fixed exact shortfalls
+  in shared award and reward rejection messages. Added a tagged booking to
+  the opt-in model checks. No live inference or transactions were used.
+
 - Route explicit Slack `book @member` and `book in @member` commands to the
   existing Points Admin check-in. Use the current speaker and tagged member
   even after a refusal in the thread. Verified signed channel and thread

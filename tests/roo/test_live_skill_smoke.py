@@ -138,6 +138,34 @@ async def test_live_coworking_booking(live_router,sandbox,text,expected_date):
 
 
 @pytest.mark.asyncio
+async def test_live_tagged_booking_after_a_refusal(live_router, sandbox):
+    """A previous denial must not prevent a new speaker reaching the admin check."""
+    history = [
+        {"user": "USMOKEOTHER", "text": "book <@USMOKEGUEST>"},
+        {"user": "USMOKEBOT", "text": "They need to make their own booking."},
+    ]
+    text = "Could you check <@USMOKEGUEST> in for coworking tomorrow?"
+    decision, skill, row = await live_router(text, "mlai-points/admin_checkin_coworking", history)
+    assert decision.skill == "mlai-points"
+    # The executor safely upgrades a tagged self-booking action to admin check-in.
+    assert decision.action in {"book_coworking", "admin_checkin_coworking"}
+    sandbox.backend.get_admin_details = AsyncMock(return_value={
+        "slack_user_id": ACTOR, "role": "committee", "is_active": True,
+    })
+    result = await sandbox.coordinator.execute(
+        skill, text, ACTOR, channel_id=CHANNEL, thread_ts=THREAD,
+        param_overrides={**decision.params, "action": decision.action}, event_id="EVTAGGED",
+    )
+    assert result.success, result.message
+    sandbox.backend.get_admin_details.assert_awaited_once_with(ACTOR)
+    sandbox.booking.assert_awaited_once()
+    args = sandbox.booking.call_args.kwargs
+    assert args["admin_checkin"] is True and args["target_user_id"] == "USMOKEGUEST"
+    assert args["requested_by_user_id"] == ACTOR and args["booking_date"] == "2026-10-24"
+    row["passed"] = True
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('text,amount,reason',[
     ('Request 5 Roo Points for helping at the event.',5,'helping at the event'),
     ('Can I request 8 Roo Points for writing documentation?',8,'writing documentation'),

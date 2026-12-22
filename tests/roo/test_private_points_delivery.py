@@ -31,34 +31,26 @@ def coworking_intent_store(db_path):
     return coworking_module.CoworkingBookingIntentStore(db_path)
 
 
-@pytest.mark.parametrize(
-    ("detail", "expected"),
-    [
-        (
-            "One or more users have insufficient Roo Points",
-            "One or more users have insufficient Roo Points",
-        ),
-        (
-            "Insufficient balance: 4 < 8 required",
-            "Not enough Roo Points: **4** available, **8** needed. "
-            "DM Roo `topup` to add more.",
-        ),
-        (
-            "Insufficient microroo balance: 2500000 < 8000000 required",
-            "Not enough Roo Points: **2.5** available, **8** needed. "
-            "DM Roo `topup` to add more.",
-        ),
-        (
-            "You have 4 Roo Points but need 8",
-            "You have 4 Roo Points but need 8",
-        ),
-    ],
-)
-def test_points_error_shows_the_shortfall_numbers(
-    detail,
-    expected,
-):
-    assert SkillExecutor().owner_of("_redact_points_balance_error")._redact_points_balance_error(detail) == expected
+@pytest.mark.parametrize("detail", [
+    "Insufficient balance: 4 < 8 required",
+    "Insufficient microroo balance: 2500000 < 8000000 required",
+    "You have 4 Roo Points but need 8",
+])
+def test_shared_points_error_omits_amounts(detail):
+    executor = SkillExecutor().owner_of("_redact_points_balance_error")
+    assert executor._redact_points_balance_error(detail) == (
+        "Not enough Roo Points. DM Roo `points` to check your balance privately."
+    )
+
+
+def test_only_private_shortfall_formatting_converts_microroo_to_points():
+    from roo.points_shortfall import private_points_error
+
+    detail = "Insufficient microroo balance: 2500000 < 8000000 required"
+    assert "**2.5** available, **8** needed" in private_points_error(detail)
+    generic = "One or more users have insufficient Roo Points"
+    executor = SkillExecutor().owner_of("_redact_points_balance_error")
+    assert executor._redact_points_balance_error(generic) == generic
 
 
 class PersonalPointsClient:
@@ -129,6 +121,40 @@ def _capture_private_delivery(
         "roo.skills.executors.mlai_points.post_message", fake_post_message,
     )
     return direct_messages, ephemeral_messages
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("dm_ok", [True, False, None], ids=["delivered", "failed-dm", "failed-lookup"])
+async def test_rejected_reward_only_explains_the_shortfall_in_the_requesters_dm(monkeypatch, dm_ok):
+    from unittest.mock import AsyncMock
+
+    direct, _ = _capture_private_delivery(monkeypatch, dm_ok=dm_ok)
+    settings = SimpleNamespace(MLAI_BACKEND_URL="https://backend.test", MLAI_API_KEY="test",
+                               ROO_API_KEY="test", INTERNAL_API_KEY="test")
+    monkeypatch.setattr("roo.skills.executors.mlai_points.get_settings", lambda: settings)
+    response = httpx.Response(400, request=httpx.Request("POST", "https://backend.test/"),
+                              json={"error": "Insufficient balance: 37 < 84 required"})
+    client = PersonalPointsClient()
+    if dm_ok is None:
+        client.get_balance = AsyncMock(side_effect=httpx.ReadTimeout("unavailable"))
+    client.request_reward = AsyncMock(side_effect=httpx.HTTPStatusError(
+        "rejected", request=response.request, response=response))
+    monkeypatch.setattr("roo.clients.mlai_backend.MLAIBackendClient", lambda **kwargs: client)
+    result = await SkillExecutor()._execute_mlai_points(
+        skill=SimpleNamespace(name="mlai-points"), text="request reward TICKET",
+        params={"action": "request_reward", "reward_code": "TICKET"}, user_id="UVERIFIED",
+        channel_id="CPOINTS", thread_ts="111.222",
+    )
+    client.request_reward.assert_awaited_once()
+    if dm_ok is None:
+        assert not direct
+        message = result
+    else:
+        assert direct[0]["user"] == "UVERIFIED"
+        assert "**37** available, **84** needed" in direct[0]["text"]
+        message = result["message"]
+    assert "Not enough Roo Points" in message
+    assert "37" not in message and "84" not in message
 
 
 @pytest.mark.asyncio

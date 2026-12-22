@@ -236,7 +236,7 @@ def score(case: RoutingCase, prediction: Prediction) -> CaseResult:
         verdict = "misroute"
 
     action_verdict = None
-    if verdict == "correct" and case.expect_action and prediction.action:
+    if verdict == "correct" and case.expect_action:
         action_verdict = "correct" if prediction.action == case.expect_action else "wrong"
 
     # params subset check folds into the action verdict reporting

@@ -33,7 +33,7 @@ import calendar
 from ...llm import chat
 from datetime import date, datetime, timedelta, timezone
 from ...backend_identity import get_backend_actor_context
-from ...points_shortfall import COWORKING_SHORTFALL_NOTICE, public_points_error
+from ...points_shortfall import SHORTFALL_NOTICE, private_points_error
 from ...slack_client import get_bot_user_id, post_ephemeral, post_message, send_dm, upload_file
 from ...config import get_settings
 import httpx
@@ -259,7 +259,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
                                 channel_id=channel_id,
                                 thread_ts=thread_ts,
                                 private_message=(
-                                    f"🛑 Computer says no: {safe_detail}\n\n"
+                                    f"🛑 Computer says no: {private_points_error(error_detail)}\n\n"
                                     f"Your current balance is **{current_balance} points**."
                                 ),
                                 public_message=f"🛑 Computer says no: {safe_detail}",
@@ -1468,10 +1468,11 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
         )
 
 
-    @staticmethod
-    def _redact_points_balance_error(error_detail: str) -> str:
-        """Public wording for a backend error; shortfalls keep their numbers."""
-        return public_points_error(error_detail)
+    def _redact_points_balance_error(self, error_detail: str) -> str:
+        """Keep amounts out of shared replies even if the private lookup fails."""
+        if re.search(r"\d", error_detail) and self._is_points_balance_error(error_detail):
+            return SHORTFALL_NOTICE
+        return error_detail
 
 
     def _public_coworking_error(self, detail: str) -> str:
@@ -1480,7 +1481,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
             self._is_points_balance_error(detail)
             or re.search(r"\b(?:points?|pts|microroo)\b", detail, re.IGNORECASE)
         ):
-            return COWORKING_SHORTFALL_NOTICE
+            return SHORTFALL_NOTICE
         return detail
 
     def _points_award_error(self, exc: Exception) -> tuple[str, bool]:
@@ -1509,6 +1510,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
                     self._extract_http_error_detail(exc)
                 )
                 public_details = {
+                    SHORTFALL_NOTICE,
                     "Award exceeds the administrator's remaining weekly allowance",
                     "Admins cannot award points to themselves",
                     "Only Points Admins can award points manually",
@@ -1522,7 +1524,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
                 }
                 return (
                     detail
-                    if detail in public_details or detail.startswith("Not enough Roo Points:")
+                    if detail in public_details
                     else "The points backend rejected this award.",
                     False,
                 )
@@ -3004,7 +3006,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
         if safe_detail == error_detail and not self._is_points_balance_error(error_detail):
             return public_message
 
-        private_detail = public_points_error(error_detail)
+        private_detail = private_points_error(error_detail)
         private_message = (
             f"🛑 I couldn't book you in for *{booking_date}*: {private_detail}"
         )
