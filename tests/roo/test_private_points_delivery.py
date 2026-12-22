@@ -116,7 +116,7 @@ def _capture_private_delivery(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("dm_ok", [True, False])
+@pytest.mark.parametrize("dm_ok", [True, False, None], ids=["delivered", "failed-dm", "failed-lookup"])
 async def test_rejected_reward_only_explains_the_shortfall_in_the_requesters_dm(monkeypatch, dm_ok):
     from unittest.mock import AsyncMock
 
@@ -124,6 +124,8 @@ async def test_rejected_reward_only_explains_the_shortfall_in_the_requesters_dm(
     response = httpx.Response(400, request=httpx.Request("POST", "https://backend.test/"),
                               json={"error": "Insufficient balance: 37 < 84 required"})
     client = PersonalPointsClient()
+    if dm_ok is None:
+        client.get_balance = AsyncMock(side_effect=httpx.ReadTimeout("unavailable"))
     client.request_reward = AsyncMock(side_effect=httpx.HTTPStatusError(
         "rejected", request=response.request, response=response))
     monkeypatch.setattr("roo.clients.mlai_backend.MLAIBackendClient", lambda **kwargs: client)
@@ -133,10 +135,15 @@ async def test_rejected_reward_only_explains_the_shortfall_in_the_requesters_dm(
         channel_id="CPOINTS", thread_ts="111.222",
     )
     client.request_reward.assert_awaited_once()
-    assert direct[0]["user"] == "UVERIFIED"
-    assert "**37** available, **84** needed" in direct[0]["text"]
-    assert "Not enough Roo Points" in result["message"]
-    assert "37" not in result["message"] and "84" not in result["message"]
+    if dm_ok is None:
+        assert not direct
+        message = result
+    else:
+        assert direct[0]["user"] == "UVERIFIED"
+        assert "**37** available, **84** needed" in direct[0]["text"]
+        message = result["message"]
+    assert "Not enough Roo Points" in message
+    assert "37" not in message and "84" not in message
 
 
 @pytest.mark.asyncio

@@ -2,7 +2,7 @@
 
 Since Phase 3 of the routing redesign deleted the regex/keyword funnel, the
 only deterministic routing is the exact-match fast path; everything else is
-the v2 tool-calling router (validated by `scripts/run_routing_eval.py
+the v2 tool-calling router (validated by `../tests/evals/run_routing_eval.py
 --mode v2`, which needs a live LLM key — run it after any SKILL.md, router,
 or model change).
 
@@ -12,8 +12,8 @@ These gates protect what CI can check without a network:
 2. nothing is EVER deterministically misrouted (a tripwire against
    reintroducing keyword/regex capture);
 3. no per-case regression against the committed baseline
-   (roo/routing_eval/baseline.json) — run
-   `scripts/run_routing_eval.py --write-baseline` when a change is
+   (tests/evals/routing/baseline.json) — run
+   `../tests/evals/run_routing_eval.py --write-baseline` when a change is
    intentional and commit the diff.
 """
 import sys
@@ -52,6 +52,12 @@ def test_fast_path_cases_route_deterministically_correct(results):
     assert not failures, "fast-path regressions:\n" + "\n".join(failures)
 
 
+def test_points_skill_without_the_expected_action_is_a_miss():
+    case = runner.RoutingCase("cancel", "coworking cancel", "mlai-points", "cancel_coworking")
+    prediction = runner.Prediction(layer="fast", skill="mlai-points")
+    assert runner.score(case, prediction).action_verdict == "wrong"
+
+
 def test_nothing_is_deterministically_misrouted(results):
     failures = [
         f"{result.case.id}: {result.prediction.layer} -> {result.prediction.skill} "
@@ -68,12 +74,12 @@ def test_nothing_is_deterministically_misrouted(results):
 def test_no_regression_vs_committed_baseline(results):
     baseline = runner.load_baseline()
     if baseline is None:
-        pytest.skip("no committed baseline yet (run scripts/run_routing_eval.py --write-baseline)")
+        pytest.skip("no committed baseline yet (run ../tests/evals/run_routing_eval.py --write-baseline)")
     if baseline.get("mode") != "deterministic":
         pytest.skip(f"baseline is {baseline.get('mode')}-mode; gate compares deterministic runs")
     regressions, _improvements = runner.compare_to_baseline(results, baseline)
     assert not regressions, (
         "routing regressions vs baseline (if intentional, re-run "
-        "scripts/run_routing_eval.py --write-baseline and commit the diff):\n"
+        "../tests/evals/run_routing_eval.py --write-baseline and commit the diff):\n"
         + "\n".join(regressions)
     )
