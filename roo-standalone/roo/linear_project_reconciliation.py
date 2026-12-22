@@ -377,7 +377,6 @@ async def reconcile_project_meeting(
     inventory: ProjectIssueInventory,
     candidates: list[dict],
     facts: list[dict],
-    allow_astra: bool = False,
     safety_identifier: str | None = None,
 ) -> ProjectReconciliation:
     """Consume one complete extraction pass. A partial inventory cannot authorize conclusions."""
@@ -470,7 +469,6 @@ async def reconcile_project_meeting(
                     source_chars=len(data),
                     candidate_count=len(scoped["candidates"]),
                     ambiguity=bool(scoped["issues"] or (last_update and scoped["claims"]) or len(scoped["candidates"]) > 1),
-                    allow_astra=allow_astra,
                 ),
                 safety_identifier=safety_identifier,
                 validator=validate,

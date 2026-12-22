@@ -15,8 +15,7 @@ from .llm import ToolCallParseError, get_llm_client
 
 logger = logging.getLogger(__name__)
 
-LINEAR_SKILL_MODEL = "gpt-6.2-sol"
-LINEAR_PROJECT_REASONING_MODEL = "gpt-6.2-astra"
+LINEAR_SKILL_MODEL = "gpt-6.3-astra"
 
 LinearReasoningEffort = Literal["low", "medium", "high", "xhigh", "max"]
 LinearInferenceStage = Literal[
@@ -185,7 +184,6 @@ class LinearReasoningSignals:
     dependency_count: int = 0
     artifact_count: int = 0
     conflicting_context: bool = False
-    allow_astra: bool = False
 
 
 @dataclass(frozen=True)
@@ -301,12 +299,6 @@ def choose_linear_reasoning(signals: LinearReasoningSignals) -> LinearReasoningD
         timeout_seconds=timeout_seconds,
         complexity_score=score,
         reasons=tuple(reasons) or ("stage_baseline",),
-        model=(
-            LINEAR_PROJECT_REASONING_MODEL
-            if signals.stage == "project_reconciliation" and signals.allow_astra
-            and (signals.conflicting_context or signals.ambiguity or signals.source_count > 1 or score >= 3)
-            else LINEAR_SKILL_MODEL
-        ),
     )
 
 

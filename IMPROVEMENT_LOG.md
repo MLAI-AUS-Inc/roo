@@ -19,6 +19,11 @@ are labelled as such.
   replays, repeated deliveries, role checks, booking dates and private
   balances with a mock backend and Slack delivery doubles.
 
+- Use GPT-6.3 Astra across Linear inference and meeting image reading. Remove
+  the project pilot setting and verify the model in deployment checks. Document
+  the proposed meeting context improvements. All 306 local Linear and deployment
+  tests passed with dummy credentials. Live provider calls remain unverified.
+
 ## 2026-12-17
 
 - Keep remaining Roo Points and exact shortfall amounts out of shared

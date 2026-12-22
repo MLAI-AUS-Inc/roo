@@ -359,17 +359,12 @@ class LinearMeetingActionsExecutor(SkillExecutorInterface):
                             **updates.get("project", {}),
                             "lastUpdate": previous_updates[0] if previous_updates else None,
                         }
-                    astra_projects = {
-                        value.strip() for value in getattr(settings, "LINEAR_MEETING_ASTRA_PROJECTS", "").split(",")
-                        if value.strip()
-                    }
                     reconciliation = await reconcile_project_meeting(
                         sources=source_result.sources,
                         facts=meeting_facts,
                         project=reconciliation_project,
                         inventory=inventory,
                         candidates=candidates,
-                        allow_astra="*" in astra_projects or project_id in astra_projects,
                         safety_identifier=linear_safety_identifier(params.get("requester_slack_id")),
                     )
                 except LinearInferenceTimeoutError:
@@ -1396,7 +1391,7 @@ class LinearMeetingActionsExecutor(SkillExecutorInterface):
                     image_bytes=image_bytes,
                     mime_type=mime_type,
                     prompt=prompt,
-                    model=getattr(settings, "OPENAI_VISION_MODEL", None),
+                    model=LINEAR_SKILL_MODEL,
                 )
 
         return await parse_linear_meeting_sources(

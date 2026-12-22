@@ -53,16 +53,15 @@ def fake_provider(monkeypatch, *, mutate=None):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("allow_astra,expected", [(False, "gpt-6.2-sol"), (True, "gpt-6.2-astra")])
-async def test_complex_meeting_uses_scoped_model_and_chronological_evidence(monkeypatch, meeting, allow_astra, expected):
+async def test_complex_meeting_uses_astra_and_chronological_evidence(monkeypatch, meeting):
     calls = fake_provider(monkeypatch)
     meeting["sources"][0].text = meeting["sources"][0].text.replace("security", "“security”")
     meeting["facts"][0]["evidence"] = 'hold CSV export until "security" signs off.'
     meeting["candidates"][0].update({"evidence": "two merged quotes", "source_label": "Demo, mirror", "_source_quote": "I will add CSV export.", "_source_label": "Demo"})
-    result = await reconcile_project_meeting(**meeting, allow_astra=allow_astra)
+    result = await reconcile_project_meeting(**meeting)
     assert len(calls) == 1
     payload, params = calls[0]
-    assert params["model"] == expected and params["store"] is False
+    assert params["model"] == "gpt-6.3-astra" and params["store"] is False
     assert [c["kind"] for c in payload["claims"]] == ["requirement", "blocker"]
     assert result.evidence[result.changes[0].evidence_ids[0]] == 'hold CSV export until "security" signs off.'
     assert result.actions[0].matched_issue_id == "i" and result.health is None
@@ -101,7 +100,7 @@ def test_meeting_candidates_require_source_and_explicit_commitment():
     inference.validate_meeting_fact_quotes(batch, "We should consider\n“shipping”.")
     with pytest.raises(inference.LinearInferenceValidationError):
         inference.validate_meeting_fact_quotes(batch, "Tomorrow we'll cancel.")
-    assert inference.choose_linear_reasoning(inference.LinearReasoningSignals(stage="project_reconciliation", allow_astra=True)).model == "gpt-6.2-sol"
+    assert inference.choose_linear_reasoning(inference.LinearReasoningSignals(stage="project_reconciliation")).model == "gpt-6.3-astra"
 
 
 def test_large_meeting_fits_by_shortening_issue_descriptions_before_touching_evidence():

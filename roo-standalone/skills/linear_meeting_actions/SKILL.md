@@ -64,7 +64,7 @@ This skill turns pasted Slack meeting transcripts, summaries, supported Slack fi
 - Assign new issues to the best matching Linear user.
 - Attach new issues to the best matching Linear project and team.
 - Consolidate paraphrased action items that produce the same deliverable, preserve genuinely separate work, avoid likely duplicate open issues, and make retries idempotent from Slack source evidence.
-- Use `gpt-6.2-sol` via the OpenAI Responses API for one evidence extraction pass, direct requests, sizing and routine reconciliation. For complex reconciliation, opt in by setting `LINEAR_MEETING_ASTRA_PROJECTS` to comma-separated Linear project IDs or `*` for all projects. The eligible stage uses `gpt-6.2-astra`. Public Roo reads the production scope from the `LINEAR_MEETING_ASTRA_PROJECTS` repository variable on deploy.
+- Use `gpt-6.3-astra` via the OpenAI Responses API for evidence extraction, direct requests, sizing and reconciliation across all projects, including retries. Read meeting images with the same model through the shared image reader.
 - Select model reasoning effort from source length, source count, ambiguity, partial work, dependencies, artifacts, and conflicting context; never derive model effort from the XS/S/M/L/XL task label.
 - Recover a timed-out meeting-note chunk at progressively smaller scope while keeping the overall extraction bounded and creating no partial Linear issues.
 - For every resolved project, estimate remaining effort in bounded batches and apply exactly one compatible XS/S/M/L/XL label to each new non-terminal issue.
@@ -106,7 +106,7 @@ This skill turns pasted Slack meeting transcripts, summaries, supported Slack fi
 11. Resolve relative dates from the evidence message in the configured workspace timezone.
 12. Suppress candidates that are already completed or cancelled. Consolidate candidates that share the same action family, object, owner, project, and outcome before effort sizing; do not merge distinct setup, evaluation, implementation, documentation, outreach, or scheduling deliverables merely because their wording overlaps.
     After validated project reconciliation identifies a new commitment, check exact issue titles and honor verified issue links. Broader word overlap only helps retrieve issues for comparison.
-13. For each resolved project, read its bounded project updates, active work, terminal references, related issues, label registry, and labelled precedents. Estimate candidates in bounded groups of three with structured `gpt-6.2-sol` Responses API calls.
+13. For each resolved project, read its bounded project updates, active work, terminal references, related issues, label registry, and labelled precedents. Estimate candidates in bounded groups of three with structured `gpt-6.3-astra` Responses API calls.
     For large reconciliations, validate smaller groups of actions against the same issue inventory and compare duplicates across the whole meeting. Summarize project evidence in groups, then combine those findings into one update. Every action group and the final status must validate before any write.
 14. Estimate remaining work rather than original scope: XS is up to 15 minutes, S is up to 1 hour, M is up to 2 hours, L is up to 3 hours, and XL is up to 5 hours or has substantial uncertainty. Work over 5 hours is XL and should be split.
 15. Start direct cleanup at `low`, ordinary extraction at `medium`, and contextual inference, project reconciliation, and effort sizing at `high`. Increase to `xhigh` when deterministic complexity signals warrant it.
