@@ -1474,6 +1474,7 @@ async def test_set_points_admin_allowance_surfaces_target_not_admin(monkeypatch)
     assert "<@UTARGET> isn't a Points Admin yet, so I can't update their allowance." == result
 
 
+@pytest.mark.usefixtures("configured_points_manager")
 @pytest.mark.asyncio
 async def test_award_flow_reroutes_management_phrase_to_allowance_update(monkeypatch):
     executor = SkillExecutor()
@@ -1502,6 +1503,7 @@ async def test_award_flow_reroutes_management_phrase_to_allowance_update(monkeyp
     assert "✅ Set <@UTARGET>'s weekly points allowance to 48 points." == result
 
 
+@pytest.mark.usefixtures("configured_points_manager")
 @pytest.mark.asyncio
 async def test_award_flow_reroutes_missing_tag_management_phrase_to_clarification(monkeypatch):
     executor = SkillExecutor()

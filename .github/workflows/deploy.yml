@@ -109,10 +109,12 @@ jobs:
           python -m pytest ../tests/roo/test_slack_award_results.py ../tests/roo/test_thread_awards.py -q
           # Chart rendering and binary uploads run offline, isolated from legacy stubs.
           python -m pytest ../tests/roo/test_coworking_charts.py ../tests/roo/test_slack_file_upload.py -q
-          python -m pytest ../tests/roo/test_points_requests.py -k coworking -q
-          python -m pytest ../tests/roo/test_points_requests.py -k 'promote_points_admin or revoke_points_admin or set_points_admin_allowance' -q
+          # Signed receipts use the real skill loader. Keep them isolated from
+          # test_points_requests, which installs module stubs at import time.
+          python -m pytest ../tests/roo/test_signed_slack_workflows.py -q
+          # Run all points tests so a change in test names cannot drop coverage.
+          python -m pytest ../tests/roo/test_points_requests.py -q
           python -m pytest ../tests/roo/test_points_confirmation_delivery.py -q
-          python -m pytest ../tests/roo/test_points_requests.py -k 'claim_flow or award_me_phrase' -q
           # Meeting-room schema tests need the real skill parser, so keep them
           # isolated from legacy suites that stub the frontmatter module.
           python -m pytest \
