@@ -41,7 +41,15 @@ def test_shared_points_error_omits_amounts(detail):
     assert executor._redact_points_balance_error(detail) == (
         "Not enough Roo Points. DM Roo `points` to check your balance privately."
     )
+
+
+def test_only_private_shortfall_formatting_converts_microroo_to_points():
+    from roo.points_shortfall import private_points_error
+
+    detail = "Insufficient microroo balance: 2500000 < 8000000 required"
+    assert "**2.5** available, **8** needed" in private_points_error(detail)
     generic = "One or more users have insufficient Roo Points"
+    executor = SkillExecutor().owner_of("_redact_points_balance_error")
     assert executor._redact_points_balance_error(generic) == generic
 
 
@@ -121,6 +129,9 @@ async def test_rejected_reward_only_explains_the_shortfall_in_the_requesters_dm(
     from unittest.mock import AsyncMock
 
     direct, _ = _capture_private_delivery(monkeypatch, dm_ok=dm_ok)
+    settings = SimpleNamespace(MLAI_BACKEND_URL="https://backend.test", MLAI_API_KEY="test",
+                               ROO_API_KEY="test", INTERNAL_API_KEY="test")
+    monkeypatch.setattr("roo.skills.executors.mlai_points.get_settings", lambda: settings)
     response = httpx.Response(400, request=httpx.Request("POST", "https://backend.test/"),
                               json={"error": "Insufficient balance: 37 < 84 required"})
     client = PersonalPointsClient()
