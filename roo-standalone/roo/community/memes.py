@@ -11,6 +11,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from ..request_context import parse_slack_timestamp
 from . import diagnostics, intake
+from .bridge_posts import Post
 from .controls import Controls, command
 from .meme_images import FORMATS, image_part, read_images
 from .participation import Conversation, Reply, _plain
@@ -92,11 +93,12 @@ class Rating:
     score: int
     line: str
 
-    def render(self, author: str, *, confirmed_points: int = 0) -> str:
+    def render(self, author: str | None, *, confirmed_points: int = 0) -> str:
         # Only the verified Slack author is allowed to produce a mention.
-        if not re.fullmatch(r"[UW][A-Z0-9]+", author):
+        if author is not None and not re.fullmatch(r"[UW][A-Z0-9]+", author):
             raise ValueError("Invalid meme author")
-        text = f"<@{author}>  {self.score}/10  {escape(self.line, quote=False)}"
+        prefix = f"<@{author}>  " if author else ""
+        text = f"{prefix}{self.score}/10  {escape(self.line, quote=False)}"
         if confirmed_points:
             unit = "point" if confirmed_points == 1 else "points"
             text += f"\n🏆 You earned {confirmed_points} Roo {unit} for a funny meme!"
@@ -105,6 +107,14 @@ class Rating:
 
 def candidate(settings, room, event):
     """Limit the extra path to original, untagged, top-level member uploads."""
+    post = event.get("_chat_post")
+    if post is not None and (
+        not isinstance(post, Post) or not post.images or post.tagged
+        or (post.workspace, post.channel, post.ts, post.root) != (TEAM, CHANNEL, event.get("ts"), event.get("ts"))
+        or post.author != event.get("user") or post.text != event.get("text")
+        or event.get("_slack_event_id") != f"mlai-chat:{post.source}"
+    ):
+        return False
     if (
         not isinstance(room, intake.Room)
         or (room.workspace, room.channel, room.name) != (TEAM, CHANNEL, "random-and-memes")
@@ -119,7 +129,7 @@ def candidate(settings, room, event):
         or not parse_slack_timestamp(event.get("ts"))
         or event.get("thread_ts") not in (None, "", event["ts"])
         or any(event.get(k) for k in ("edited", "bot_id", "app_id", "bot_profile", "is_ext_shared_channel"))
-        or not re.fullmatch(r"[UW][A-Z0-9]+", event.get("user") or "")
+        or (not post and not re.fullmatch(r"[UW][A-Z0-9]+", event.get("user") or ""))
         or event["user"] == room.bot
     ):
         return False
@@ -129,13 +139,19 @@ def candidate(settings, room, event):
         isinstance(caption, str) and len(caption) <= 800
         and not command(caption, room.bot)
         and not re.search(r"<[@!]|https?://", caption, re.I)
-        and isinstance(files, list) and 1 <= len(files) <= 3
+        and (post is not None or _slack_uploads(files))
+    )
+
+
+def _slack_uploads(files):
+    return (
+        isinstance(files, list) and 1 <= len(files) <= 3
         and all(isinstance(f, dict) and re.fullmatch(r"F[A-Z0-9]+", f.get("id") or "")
                 and f.get("mimetype") in FORMATS for f in files)
     )
 
 
-def _current_files(settings, room, scene, file_ids):
+def _current_files(settings, room, scene, file_ids, post):
     from ..slack_client import get_slack_client
 
     if intake.verify(settings, TEAM, CHANNEL) != room:
@@ -147,6 +163,8 @@ def _current_files(settings, room, scene, file_ids):
     if not response.get("ok") or not isinstance(rows, list) or len(rows) != 1:
         return None
     row = rows[0]
+    if post:
+        return post.images if post.matches(row) else None
     files = row.get("files", [])
     if (
         row.get("ts") != scene.ts or row.get("user") != scene.author
@@ -191,7 +209,7 @@ async def _judge(caption, images, tools):
     return None
 
 
-async def _reward(settings, controls, scene, images, room, rating, post_ts, now, points):
+async def _reward(settings, controls, scene, images, room, rating, post_ts, now, points, post):
     from ..clients.mlai_backend import MLAIBackendClient, MLAIBackendUnavailableError
     from ..slack_client import get_slack_client
 
@@ -203,13 +221,17 @@ async def _reward(settings, controls, scene, images, room, rating, post_ts, now,
         return
     try:
         client = MLAIBackendClient(base_url=settings.MLAI_BACKEND_URL, api_key=settings.ROO_API_KEY)
+        recipient = {"target_slack_id": scene.author}
+        if post:
+            recipient = {"target_slack_id": "", "target_profile_id": post.profile}
+            key = f"meme:chat:{post.ts}:{post.sender}:{post.source}"
         # A timeout can follow a successful ledger write. Retries use the
         # same verified Slack root, independently of model output.
         for attempt in range(2):
             try:
                 async with asyncio.timeout(6):
                     result = await client.system_award_points(
-                        admin_slack_id=room.bot, target_slack_id=scene.author, points=points,
+                        admin_slack_id=room.bot, **recipient, points=points,
                         reason="Top-rated meme in #random-and-memes", idempotency_key=key,
                     )
                 break
@@ -220,6 +242,7 @@ async def _reward(settings, controls, scene, images, room, rating, post_ts, now,
             not isinstance(result, dict) or result.get("success") is not True
             or type(result.get("points_awarded")) is not int or result["points_awarded"] != points
             or not result.get("ledger_id")
+            or (post and result.get("target_profile_id") != post.profile)
         ):
             diagnostics.record("meme_reward_unconfirmed")
             return
@@ -227,11 +250,13 @@ async def _reward(settings, controls, scene, images, room, rating, post_ts, now,
         diagnostics.record("meme_reward_unconfirmed")
         return
     diagnostics.record("meme_reward_confirmed")
+    if post:
+        diagnostics.record("chat_meme_reward_confirmed")
     diagnostics.record(f"meme_points_{points}")
     try:
         update = await asyncio.to_thread(
             get_slack_client().chat_update, channel=room.channel, ts=post_ts,
-            text=rating.render(scene.author, confirmed_points=points), mrkdwn=True, parse="none",
+            text=rating.render((post.alias or None) if post else scene.author, confirmed_points=points), mrkdwn=True, parse="none",
         )
         if not update.get("ok"):
             diagnostics.record("meme_reward_notice_failed")
@@ -250,7 +275,10 @@ async def rate(settings, room, event, *, tools=None, clock=time.time):
         or settings.default_llm_provider != "openai"
     ):
         return
+    post = event.get("_chat_post")
     diagnostics.record("meme_candidate")
+    if post:
+        diagnostics.record("chat_meme_candidate")
     ts = event["ts"]
     caption = event.get("text", "")
     if not -5 <= clock() - float(ts) < 120:
@@ -263,18 +291,28 @@ async def rate(settings, room, event, *, tools=None, clock=time.time):
     controls = Controls(settings, room.key)
     if not await asyncio.to_thread(controls.claim, scene, clock(), rating=True):
         return
-    file_ids = [f["id"] for f in event["files"]]
+    file_ids = [] if post else [f["id"] for f in event["files"]]
+
+    async def current():
+        files = await asyncio.to_thread(_current_files, settings, room, scene, file_ids, post)
+        if files and post and not await post.current(settings):
+            return None
+        return files
+
     try:
         async with asyncio.timeout(30):
-            files = await asyncio.to_thread(_current_files, settings, room, scene, file_ids)
+            files = await current()
             if not files:
                 diagnostics.record("meme_withdrawn")
                 return
-            images = await asyncio.to_thread(read_images, settings.SLACK_BOT_TOKEN, files)
+            if post:
+                images = await post.read_images(settings)
+            else:
+                images = await asyncio.to_thread(read_images, settings.SLACK_BOT_TOKEN, files)
             rating = await _judge(caption, images, tools or chat_tools)
             if not rating:
                 return
-            if not await asyncio.to_thread(_current_files, settings, room, scene, file_ids):
+            if not await current():
                 diagnostics.record("meme_withdrawn")
                 return
     except Exception as exc:
@@ -282,7 +320,7 @@ async def rate(settings, room, event, *, tools=None, clock=time.time):
         diagnostics.record("meme_unavailable")
         return
 
-    reply = Reply("meme", rating.render(scene.author))
+    reply = Reply("meme", rating.render((post.alias or None) if post else scene.author))
     if clock() - float(ts) >= 150 or not await asyncio.to_thread(controls.reserve, scene, reply, clock()):
         diagnostics.record("reservation_denied")
         return
@@ -302,8 +340,10 @@ async def rate(settings, room, event, *, tools=None, clock=time.time):
         diagnostics.record("meme_unknown")
         return
     diagnostics.record("sent_meme")
+    if post:
+        diagnostics.record("sent_chat_meme")
     diagnostics.record(f"meme_score_{rating.score}")
     await asyncio.to_thread(controls.remember_post, receipt["ts"], ts, clock())
     points = REWARDS.get(rating.score)
     if settings.ROO_MEME_MODE == "rewards" and points:
-        await _reward(settings, controls, scene, images, room, rating, receipt["ts"], clock(), points)
+        await _reward(settings, controls, scene, images, room, rating, receipt["ts"], clock(), points, post)

@@ -6,6 +6,13 @@ are labelled as such.
 
 ## 2026-12-22
 
+- Route verified MLAI Chat posts through Public Roo's Slack handlers.
+  Use original Chat images for meme scores and share receipts across
+  deliveries. The [trigger audit](docs/chat-post-triggers.md) covers
+  permissions, exceptions and rollout. Verified 1,537 offline Roo tests,
+  143 backend tests and a synthetic cross-service replay with one score,
+  one threaded reply and one points request. No live posts or awards.
+
 - Add project-scoped Linear meeting briefs with dated updates, verified
   context excerpts, optional approved sources and a review-first preview.
   Verified 346 offline Linear and deployment tests, public skill lint,

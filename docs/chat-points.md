@@ -147,8 +147,9 @@ acknowledgement until it can confirm the original operation. It does not ask the
 admin to issue a new command for an uncertain award outcome.
 
 Native introduction awards use the backend receipt pipeline and its separate
-introduction gate. Roo's Slack introduction normalizer continues to ignore bot
-posts so bridge echoes cannot earn a second introduction award. Activate the
+introduction gate. The [verified mirror path](chat-post-triggers.md) can send
+a linked member's original introduction through the usual classifier. Both paths
+share the backend's once-per-member recognition rule. Activate the
 native introduction channel and reward gate only after the backend collector
 is configured. Historical recovery requires a bounded, reviewed canonical
 introduction operation rather than blindly replaying an ambiguous old command.

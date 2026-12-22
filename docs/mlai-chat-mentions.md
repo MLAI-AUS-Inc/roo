@@ -1,7 +1,8 @@
 # Public Roo mentions from MLAI Chat
 
-The Chat bridge posts to Slack using its bot identity. For bot-origin
-`app_mention` events, Public Roo resolves the exact workspace/channel/message/
+The Chat bridge can post as the member or use its bot identity. For
+[verified Chat posts](chat-post-triggers.md) with a signed Roo tag, Public
+Roo resolves the exact workspace/channel/message/
 thread through the backend's authenticated
 `GET /api/v1/integrations/bridge/roo/actor` endpoint before running the agent.
 The backend returns the active account-backed Slack author and the stored
@@ -27,7 +28,7 @@ must match the backend's strict Roo credential; an unrelated internal API key
 cannot authorize the lookup. No extra Slack scopes or database migrations are
 needed. This change does not replay past requests or award points on deployment.
 
-Validation: `roo/tests/test_bridge_mentions.py`, `test_slack_security.py`,
+Validation includes `tests/roo/test_bridge_mentions.py`, `test_slack_security.py`,
 `test_internal_mentions.py`, `test_meeting_room_clarifications.py`, and
 `test_points_requests.py`. Use synthetic credentials and stub external calls.
 

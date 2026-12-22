@@ -35,7 +35,7 @@ from .addressing import (
 )
 from .conversation_sessions import get_contextual_conversation_store
 from .community import snapshot as conversation
-from .community import inbox, intake
+from .community import bridge_posts, diagnostics, inbox, intake
 from .community import delivery as room_delivery
 from .community import memes
 from .community.controls import Controls, command as room_command
@@ -107,7 +107,7 @@ from .boost_moderation import (
 from . import event_photos
 from .link_love import handle_link_love_reply, link_love_retry_loop
 from .logging_safety import redact_log_text, slack_destination_type
-from .bridge_mentions import is_chat_dm_candidate, resolve_chat_dm, resolve_link_love_reply
+from .bridge_mentions import attributed, is_chat_dm_candidate, resolve_chat_dm, resolve_link_love_reply
 from .slack_moderation import validate_slack_moderator_configuration
 from .start_here_introductions import (
     handle_start_here_intro,
@@ -213,8 +213,7 @@ def _request_settings(request: Request) -> Settings:
 def _is_chat_link_love_candidate(event: dict, settings: Settings) -> bool:
     return bool(
         event.get("type") == "message" and getattr(settings, "ROO_SURFACE", "public") == "public"
-        and (event.get("bot_id") or event.get("app_id") or event.get("subtype") == "bot_message")
-        and event.get("subtype") in (None, "", "bot_message")
+        and attributed(event) and event.get("subtype") in (None, "", "bot_message", "file_share")
         and getattr(settings, "BOOST_LINK_LOVE_ENABLED", False)
         and event.get("channel") == getattr(settings, "BOOST_LINK_LOVE_CHANNEL_ID", "")
         and event.get("channel") and event.get("thread_ts") and event.get("thread_ts") != event.get("ts")
@@ -241,7 +240,8 @@ def _retry_managed_slack_event_fingerprint(
     ):
         return None
     if (event.get("bot_id") and event.get("type") != "app_mention" and not is_chat_dm_candidate(event)
-            and not (settings and _is_chat_link_love_candidate(event, settings))):
+            and not (settings and (_is_chat_link_love_candidate(event, settings)
+                                   or bridge_posts.candidate(settings, team_id, event)))):
         return None
     event_id = str(payload.get("event_id") or "").strip()
     if not event_id:
@@ -299,52 +299,43 @@ async def _release_slack_event_receipt(request: Request) -> None:
     )
 
 
-async def _renew_slack_event_receipt(request: Request) -> bool:
-    state = getattr(request, "state", None)
-    fingerprint = getattr(state, "slack_event_fingerprint", None)
-    claim_token = getattr(state, "slack_event_claim_token", None)
-    settings = getattr(state, "roo_settings", None)
-    if fingerprint is None or claim_token is None or settings is None:
-        return False
+@asynccontextmanager
+async def _event_lease(settings, fingerprint, token):
+    """Renew a claimed delivery or logical source until its handler finishes."""
+    if token is None:
+        yield
+        return
     store = get_slack_receipt_store(str(settings.SLACK_RECEIPTS_DB_PATH))
-    return await asyncio.to_thread(
-        store.renew,
-        fingerprint,
-        claim_token=claim_token,
-        lease_seconds=settings.SLACK_EVENT_PROCESSING_LEASE_SECONDS,
-    )
+    seconds = settings.SLACK_EVENT_PROCESSING_LEASE_SECONDS
+
+    async def renew():
+        while True:
+            await asyncio.sleep(max(1.0, seconds / 3))
+            if not await asyncio.to_thread(store.renew, fingerprint, claim_token=token, lease_seconds=seconds):
+                return
+
+    renewal = asyncio.create_task(renew())
+    try:
+        yield
+    except BaseException:
+        await asyncio.to_thread(store.release, fingerprint, claim_token=token)
+        raise
+    else:
+        await asyncio.to_thread(store.complete, fingerprint, claim_token=token, ttl_seconds=settings.SLACK_RECEIPT_TTL_SECONDS)
+    finally:
+        renewal.cancel()
+        with suppress(asyncio.CancelledError):
+            await renewal
 
 
 def _start_slack_event_task(request: Request, coro: Any) -> asyncio.Task[Any]:
     """Keep a durable lease until async work finishes, then mark it complete."""
 
     async def run_with_receipt() -> Any:
-        settings = _request_settings(request)
-
-        async def renew_while_running() -> None:
-            interval = max(1.0, settings.SLACK_EVENT_PROCESSING_LEASE_SECONDS / 3)
-            while True:
-                await asyncio.sleep(interval)
-                if not await _renew_slack_event_receipt(request):
-                    return
-
-        renewal_task = None
         state = getattr(request, "state", None)
-        if getattr(state, "slack_event_claim_token", None) is not None:
-            renewal_task = asyncio.create_task(renew_while_running())
-        try:
-            result = await coro
-        except BaseException:
-            await _release_slack_event_receipt(request)
-            raise
-        else:
-            await _complete_slack_event_receipt(request)
-            return result
-        finally:
-            if renewal_task is not None:
-                renewal_task.cancel()
-                with suppress(asyncio.CancelledError):
-                    await renewal_task
+        async with _event_lease(_request_settings(request), getattr(state, "slack_event_fingerprint", None),
+                                getattr(state, "slack_event_claim_token", None)):
+            return await coro
 
     return start_slack_action(run_with_receipt())
 
@@ -1129,13 +1120,39 @@ async def _handle_points_claim_reply(event: dict[str, Any], *, slack_team_id: st
         return False
 
 
+async def _chat_exact_command(settings, event):
+    """Run exact commands only on a backend-verified explicit mention or owner DM."""
+    text = str(event.get("text") or "")
+    if event.get("subtype") in (None, "", "bot_message"):
+        # Call the same queue admissions, with the verified human and the
+        # original Slack timestamp so cross-delivery retries share one key.
+        args = dict(team=event.get("_slack_team_id"), actor=event["user"], channel=event["channel"],
+                    source_id=event["ts"], thread_ts=event.get("thread_ts") or event["ts"],
+                    text=text, dm=event.get("channel_type") == "im")
+        for enqueue, ack in ((enqueue_invoice, _invoice_ack), (enqueue_timesheet, _timesheet_ack)):
+            queued = await asyncio.to_thread(enqueue, settings, **args)
+            if queued.get("handled"):
+                if queued.get("new") and queued.get("text"):
+                    await ack(event, queued["text"])
+                return True
+    if parse_coworking_mention(text) is not None:
+        await handle_coworking_mention(event, settings)
+        return True
+    if getattr(settings, "BADGE_NOMINATIONS_ENABLED", False) and await badge_command_for_roo(text) is not None:
+        await handle_badge_nomination(event, settings)
+        return True
+    return False
+
+
 async def _handle_app_mention_with_room_choice(
     event: dict[str, Any],
     *,
     slack_team_id: str,
+    observed_post: bridge_posts.Post | None = None,
 ) -> Optional[dict[str, Any]]:
     settings = get_settings()
-    if event.get("bot_id") or event.get("app_id") or event.get("subtype") == "bot_message":
+    if attributed(event):
+        transport = event
         from .bridge_mentions import BridgeMentionRefused, resolve_bridge_mention
 
         try:
@@ -1152,6 +1169,42 @@ async def _handle_app_mention_with_room_choice(
             channel_type=event.get("channel_type"),
         ):
             return None
+        if observed_post:
+            context = event.get("_verified_bridge_context")
+            if (not context or context.actor_profile_id != observed_post.profile
+                    or context.source_event_id != observed_post.source
+                    or event["user"] != observed_post.alias or event["text"] != observed_post.text):
+                return None
+        # Slack may emit both message and app_mention, or only the message.
+        # Only the explicit signed mention resolver above can authorise either.
+        if getattr(settings, "SLACK_RECEIPTS_DB_PATH", None):
+            key = hashlib.sha256(f"chat-mention:{slack_team_id}:{event['_slack_event_id']}".encode()).hexdigest()
+            store = get_slack_receipt_store(str(settings.SLACK_RECEIPTS_DB_PATH))
+            token = await asyncio.to_thread(store.claim_lease, key, lease_seconds=settings.SLACK_EVENT_PROCESSING_LEASE_SECONDS)
+            if token is None:
+                return None
+            async with _event_lease(settings, key, token):
+                return await _dispatch_chat_mention(settings, transport, event, slack_team_id)
+        return await _dispatch_chat_mention(settings, transport, event, slack_team_id)
+    return await _dispatch_mention(settings, event, slack_team_id)
+
+
+async def _dispatch_chat_mention(settings, transport, event, team):
+    if await _chat_exact_command(settings, event):
+        return None
+    if (intake.permitted(settings, team, event["channel"]) and not event.get("is_ext_shared_channel")
+            and event.get("channel_type") in (None, "channel") and not event.get("edited")):
+        room = await asyncio.to_thread(intake.verify, settings, team, event["channel"])
+        if room and room_command(event["text"], room.bot):
+            post = await bridge_posts.resolve(_make_mlai_backend_client(), team, transport)
+            if (post and post.tagged and post.alias == event["user"] and post.text == event["text"]
+                    and event["_slack_event_id"] == f"mlai-chat:{post.source}"):
+                await room_delivery.slack_event(settings, room, dict(post.event(room), type="app_mention"))
+            return None
+    return await _dispatch_mention(settings, event, team)
+
+
+async def _dispatch_mention(settings, event, slack_team_id):
     room = _community_room(settings, event)
     if room and room_command(event.get("text", ""), room.bot):
         await room_delivery.slack_event(settings, room, event)
@@ -3352,7 +3405,7 @@ async def slack_events(
     # a previous attempt may have failed to persist the command before its 200.
     timesheet_event = payload.get("event") or {}
     timesheet_settings = _request_settings(request)
-    if _is_slack_context_allowed(
+    if not attributed(timesheet_event) and _is_slack_context_allowed(
         timesheet_settings, channel_id=timesheet_event.get("channel"),
         user_id=timesheet_event.get("user"), channel_type=timesheet_event.get("channel_type"),
     ):
@@ -3411,6 +3464,35 @@ async def slack_events(
     if committee_agenda.candidate(settings, payload):
         _start_slack_event_task(request, committee_agenda.handle(settings, payload))
         return _slack_event_response(request, work_pending=True)
+
+    team = str(payload.get("team_id") or payload.get("team") or "").strip()
+    if (_is_chat_link_love_candidate(event, settings) and payload.get("event_id")
+            and not payload.get("is_ext_shared_channel") and bridge_posts.candidate(settings, team, event)):
+        _start_slack_event_task(request, _handle_chat_link_love(_with_slack_delivery_context(event, payload)))
+        return _slack_event_response(request, work_pending=True)
+
+    if (event_type == "message" and attributed(event)
+            and event.get("subtype") in (None, "", "bot_message", "file_share")
+            and event.get("channel_type") in (None, "channel")):
+        if (payload.get("event_id") and not payload.get("is_ext_shared_channel")
+                and bridge_posts.candidate(settings, team, event)
+                and await _chat_post_enabled(settings, team, event)):
+            _start_slack_event_task(request, _handle_chat_post(settings, team, _with_slack_delivery_context(event, payload)))
+            return _slack_event_response(request, work_pending=True)
+        await _complete_slack_event_receipt(request)
+        return JSONResponse(status_code=200, content={})
+
+    # Resolve the original sender and signed mention before inspecting exact
+    # commands. The Slack rendering can include an unrelated display header.
+    if event_type == "app_mention" and attributed(event):
+        if (payload.get("event_id") and not payload.get("is_ext_shared_channel")
+                and bridge_posts.candidate(settings, team, event)):
+            _start_slack_event_task(request, _handle_app_mention_with_room_choice(
+                _with_slack_delivery_context(event, payload), slack_team_id=team,
+            ))
+            return _slack_event_response(request, work_pending=True)
+        await _complete_slack_event_receipt(request)
+        return JSONResponse(status_code=200, content={})
 
     if event_type in {"app_mention", "message"} and parse_coworking_mention(str(event.get("text") or "")) is not None:
         # Channel message subscriptions can deliver the same mention separately.
@@ -3474,7 +3556,6 @@ async def slack_events(
         )
         return _slack_event_response(request, work_pending=True)
 
-    team = str(payload.get("team_id") or payload.get("team") or "").strip()
     if event_type == "reaction_added":
         item = event.get("item") or {}
         if (event.get("reaction") in ("-1", "thumbsdown") and event.get("user")
@@ -3549,12 +3630,6 @@ async def slack_events(
                 await _complete_slack_event_receipt(request)
             return JSONResponse(status_code=200, content={})
     
-    # Only the reward handler receives these verified bot-authored replies.
-    # All other bot traffic retains the normal filtering and addressing gates.
-    if _is_chat_link_love_candidate(event, settings):
-        _start_slack_event_task(request, _handle_chat_link_love(_with_slack_delivery_context(event, payload)))
-        return _slack_event_response(request, work_pending=True)
-
     if (
         event_type == "message"
         and not event.get("bot_id")
@@ -3643,11 +3718,7 @@ async def slack_events(
             start_slack_action(memes.rate(settings, scope, _with_slack_delivery_context(event, payload)))
             return _slack_event_response(request)
 
-        workflow = _is_contextual_channel_enabled(settings, event.get("channel")) or (
-            (getattr(settings, "MEETING_ROOM_BOOKING_ENABLED", False)
-             or getattr(settings, "ROO_POINTS_CLAIMS_ENABLED", False))
-            and event.get("thread_ts")
-        )
+        workflow = _public_workflow_enabled(settings, event)
         if not event.get("subtype") and isinstance(scope, intake.Room) and not workflow:
             # A signed observation has already been processed. Never solicit
             # redeliveries while a best-effort conversational reply waits.
@@ -3671,6 +3742,71 @@ async def slack_events(
     return JSONResponse(status_code=200, content={})
 
 
+def _public_workflow_enabled(settings, event):
+    return _is_contextual_channel_enabled(settings, event.get("channel")) or (
+        (getattr(settings, "MEETING_ROOM_BOOKING_ENABLED", False)
+         or getattr(settings, "ROO_POINTS_CLAIMS_ENABLED", False))
+        and event.get("thread_ts")
+    )
+
+
+async def _intro_channel(settings, channel):
+    from .slack_client import get_channel_id
+
+    return (getattr(settings, "START_HERE_INTRO_ENABLED", False)
+            and channel == await asyncio.to_thread(get_channel_id, settings.START_HERE_INTRO_CHANNEL_NAME))
+
+
+async def _chat_post_enabled(settings, team, event):
+    channel = event["channel"]
+    # Chat admission, recap review and link-love already have independent
+    # owners here. A mirror must not start a second charge or review.
+    if (event_photos.in_channel(settings, team, channel)
+            or channel == getattr(settings, "BOOST_LINK_LOVE_CHANNEL_ID", "")):
+        return False
+    return (intake.permitted(settings, team, channel)
+            or _public_workflow_enabled(settings, event)
+            or "<@" in str(event.get("text") or "")
+            or (not event.get("thread_ts") and await _intro_channel(settings, channel)))
+
+
+async def _handle_chat_post(settings, team, event):
+    """Dispatch only the verified source, leaving unrelated bots silent."""
+    channel = event["channel"]
+    room = None
+    if intake.permitted(settings, team, channel):
+        room = await asyncio.to_thread(intake.verify, settings, team, channel, fresh=False)
+        if room and event["user"] == room.bot:
+            return
+    post = await bridge_posts.resolve(_make_mlai_backend_client(), team, event)
+    if post is None or not _is_slack_context_allowed(
+        settings, channel_id=channel, user_id=post.author, channel_type="channel",
+    ):
+        return
+    diagnostics.record("chat_post_verified")
+    if post.tagged:
+        # Do not give an observation authority to run a command. Require the
+        # signed mention and its own verified actor/recipient contract as well.
+        return await _handle_app_mention_with_room_choice(
+            dict(event, type="app_mention"), slack_team_id=team, observed_post=post,
+        )
+    observed = post.event(room)
+    if await _intro_channel(settings, channel):
+        if post.alias and post.root == post.ts:
+            await _handle_start_here_intro(observed)
+        return
+    if post.has_media:
+        if memes.candidate(settings, room, observed):
+            await memes.rate(settings, room, observed)
+        return
+    if not post.text.strip():
+        return
+    if post.alias and _public_workflow_enabled(settings, observed):
+        return await _handle_public_message_with_room_choice(observed, slack_team_id=team)
+    if room:
+        await room_delivery.slack_event(settings, room, observed)
+
+
 async def _handle_chat_dm(event: dict):
     """Verify private Chat ownership before entering normal Roo skill routing."""
     settings = get_settings()
@@ -3682,6 +3818,8 @@ async def _handle_chat_dm(event: dict):
         settings, channel_id=resolved.get("channel"), user_id=resolved.get("user"),
         channel_type=resolved.get("channel_type"),
     ):
+        return None
+    if await _chat_exact_command(settings, resolved):
         return None
     return await _handle_mention(resolved)
 
@@ -3699,7 +3837,9 @@ async def _handle_chat_link_love(event: dict):
     if await event_photos.owns_thread(
         settings, str(event.get("_slack_team_id") or ""), resolved["channel"], str(resolved.get("thread_ts") or "")
     ):
-        return None
+        return await event_photos.handle_chat_support(
+            resolved, settings, str(event.get("_slack_team_id") or "")
+        )
     return await handle_link_love_reply(resolved)
 
 
