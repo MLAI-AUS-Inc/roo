@@ -6,6 +6,11 @@ are labelled as such.
 
 ## 2026-12-22
 
+- Add project-scoped Linear meeting briefs with dated updates, verified
+  context excerpts, optional approved sources and a review-first preview.
+  Verified 346 offline Linear and deployment tests, public skill lint,
+  workflow YAML and shell syntax. Live model quality remains unmeasured.
+
 - Run the full Points request suite in CI and replay signed self-bookings,
   cancellations, private balance requests and thread awards against fake
   Slack and backend services. Removing the booking route in a local test
@@ -18,6 +23,11 @@ are labelled as such.
   even after a refusal in the thread. Verified signed channel and thread
   replays, repeated deliveries, role checks, booking dates and private
   balances with a mock backend and Slack delivery doubles.
+
+- Use GPT-6.3 Astra across Linear inference and meeting image reading. Remove
+  the project pilot setting and verify the model in deployment checks. Document
+  the proposed meeting context improvements. All 306 local Linear and deployment
+  tests passed with dummy credentials. Live provider calls remain unverified.
 
 ## 2026-12-17
 

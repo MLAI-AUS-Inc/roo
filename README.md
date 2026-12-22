@@ -96,7 +96,7 @@ pip install -r requirements.txt
 test -f .env || cp .env.example .env
 ```
 
-OpenAI routing, Linear inference and tone rewriting use GPT-6.2 Sol. Short text replies and event copy use GPT-6 Luna. Vision extraction and the simulated patient use GPT-6.1 Terra. The router uses the Responses API for GPT-6 function calls.
+Linear inference and meeting image extraction use GPT-6.3 Astra for all projects. See [meeting context](docs/linear-project-sources.md) for project previews, source controls and rollback. OpenAI routing and tone rewriting use GPT-6.2 Sol. Short text replies and event copy use GPT-6 Luna. Other vision extraction and the simulated patient use GPT-6.1 Terra. The router uses the Responses API for GPT-6 function calls.
 
 At least one supported model provider must be configured for live model calls.
 Slack and backend credentials are only required for features that call those

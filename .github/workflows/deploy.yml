@@ -93,6 +93,9 @@ jobs:
           python -m pytest \
             ../tests/roo/test_linear_meeting_actions.py \
             ../tests/roo/test_linear_meeting_sources.py \
+            ../tests/roo/test_linear_project_brief.py \
+            ../tests/roo/test_linear_project_sources.py \
+            ../tests/roo/test_linear_meeting_context.py \
             ../tests/roo/test_linear_project_context.py \
             ../tests/roo/test_linear_project_reconciliation.py \
             ../tests/roo/test_linear_project_update.py \
@@ -282,8 +285,9 @@ jobs:
           ROO_PRIVATE_COMMAND_API_KEY: ${{ secrets.ROO_PRIVATE_COMMAND_API_KEY }}
           ROO_PRIVATE_BASE_URL: ${{ vars.ROO_PRIVATE_BASE_URL }}
           MEETING_ROOM_BOOKING_ENABLED: ${{ vars.MEETING_ROOM_BOOKING_ENABLED || 'false' }}
+          LINEAR_MEETING_CONTEXT_PREVIEW_PROJECTS: ${{ vars.LINEAR_MEETING_CONTEXT_PREVIEW_PROJECTS }}
+          LINEAR_MEETING_CONTEXT_PROJECTS: ${{ vars.LINEAR_MEETING_CONTEXT_PROJECTS }}
           LINEAR_CHANNEL_ISSUE_WRITES_ENABLED: ${{ vars.LINEAR_CHANNEL_ISSUE_WRITES_ENABLED || 'false' }}
-          LINEAR_MEETING_ASTRA_PROJECTS: ${{ vars.LINEAR_MEETING_ASTRA_PROJECTS }}
           FOUNDER_ACCOUNT_LINK_ENABLED: ${{ vars.FOUNDER_ACCOUNT_LINK_ENABLED || 'false' }}
           EVENT_PHOTO_SLACK_TEAM_ID: ${{ vars.EVENT_PHOTO_SLACK_TEAM_ID }}
           EVENT_PHOTO_SLACK_CHANNEL_ID: ${{ vars.EVENT_PHOTO_SLACK_CHANNEL_ID }}
@@ -309,7 +313,7 @@ jobs:
           host: ${{ secrets.DO_HOST }}
           username: ${{ secrets.DO_USERNAME }}
           key: ${{ secrets.DO_SSH_KEY }}
-          envs: SIM_PATIENT_API_KEY,SIM_PATIENT_SAFETY_SALT,POINTS_SUPER_ADMIN_SLACK_ID,POINTS_SUPER_ADMIN_SLACK_TEAM_ID,ROO_API_KEY,ROO_PUBLIC_HOST,ROO_PRIVATE_BASE_URL,ROO_PRIVATE_COMMAND_API_KEY,MEETING_ROOM_BOOKING_ENABLED,LINEAR_CHANNEL_ISSUE_WRITES_ENABLED,LINEAR_MEETING_ASTRA_PROJECTS,FOUNDER_ACCOUNT_LINK_ENABLED,COWORKING_REPORT_SLACK_TEAM_ID,COWORKING_REPORT_SLACK_CHANNEL_ID,COWORKING_INTENTS_V3_MIGRATION_APPROVED,ROO_MANUAL_TIME_SLACK_WORKSPACE_ID,ROO_MANUAL_TIME_SLACK_REVIEW_CHANNEL_ID,BADGE_SLACK_ACTIONS_ENABLED,ROO_POINTS_CLAIMS_ENABLED,BADGE_NOMINATIONS_ENABLED,BADGE_ACTION_SIGNING_SECRET,EVENT_PHOTO_SLACK_TEAM_ID,EVENT_PHOTO_SLACK_CHANNEL_ID,EVENT_PHOTO_NATIVE_ROUTE_ENABLED,RELEASE_SHA,ROO_ROOM_ROLLOUT,ROO_MEME_MODE,ROO_HERMES_ROLLOUT,PROACTIVE_TASK_API_KEY,ROO_AGENDA_GRANT,ROO_AGENDA_BOOTSTRAP
+          envs: SIM_PATIENT_API_KEY,SIM_PATIENT_SAFETY_SALT,POINTS_SUPER_ADMIN_SLACK_ID,POINTS_SUPER_ADMIN_SLACK_TEAM_ID,ROO_API_KEY,ROO_PUBLIC_HOST,ROO_PRIVATE_BASE_URL,ROO_PRIVATE_COMMAND_API_KEY,MEETING_ROOM_BOOKING_ENABLED,LINEAR_CHANNEL_ISSUE_WRITES_ENABLED,LINEAR_MEETING_CONTEXT_PREVIEW_PROJECTS,LINEAR_MEETING_CONTEXT_PROJECTS,FOUNDER_ACCOUNT_LINK_ENABLED,COWORKING_REPORT_SLACK_TEAM_ID,COWORKING_REPORT_SLACK_CHANNEL_ID,COWORKING_INTENTS_V3_MIGRATION_APPROVED,ROO_MANUAL_TIME_SLACK_WORKSPACE_ID,ROO_MANUAL_TIME_SLACK_REVIEW_CHANNEL_ID,BADGE_SLACK_ACTIONS_ENABLED,ROO_POINTS_CLAIMS_ENABLED,BADGE_NOMINATIONS_ENABLED,BADGE_ACTION_SIGNING_SECRET,EVENT_PHOTO_SLACK_TEAM_ID,EVENT_PHOTO_SLACK_CHANNEL_ID,EVENT_PHOTO_NATIVE_ROUTE_ENABLED,RELEASE_SHA,ROO_ROOM_ROLLOUT,ROO_MEME_MODE,ROO_HERMES_ROLLOUT,PROACTIVE_TASK_API_KEY,ROO_AGENDA_GRANT,ROO_AGENDA_BOOTSTRAP
           script: |
             # Stop if any command fails
             set -eu
@@ -350,19 +354,18 @@ jobs:
                 exit 1
                 ;;
             esac
+            project_id_pattern='[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}'
+            for scope in "${LINEAR_MEETING_CONTEXT_PREVIEW_PROJECTS:-}" "${LINEAR_MEETING_CONTEXT_PROJECTS:-}"; do
+              if [ -n "$scope" ] && ! python3 -c 'import re,sys; assert re.fullmatch(sys.argv[1],sys.argv[2])' "${project_id_pattern}(,${project_id_pattern})*" "$scope"; then
+                echo "Expected comma-separated Linear project UUIDs" >&2
+                exit 1
+              fi
+            done
             case "$LINEAR_CHANNEL_ISSUE_WRITES_ENABLED" in
               true|TRUE|True|1|yes|YES|Yes|on|ON|On) LINEAR_CHANNEL_ISSUE_WRITES_ENABLED=true ;;
               false|FALSE|False|0|no|NO|No|off|OFF|Off|'') LINEAR_CHANNEL_ISSUE_WRITES_ENABLED=false ;;
               *) echo "LINEAR_CHANNEL_ISSUE_WRITES_ENABLED must be boolean" >&2; exit 1 ;;
             esac
-            LINEAR_MEETING_ASTRA_PROJECTS="${LINEAR_MEETING_ASTRA_PROJECTS:-}"
-            if [ -n "$LINEAR_MEETING_ASTRA_PROJECTS" ] && [ "$LINEAR_MEETING_ASTRA_PROJECTS" != "*" ]; then
-              project_id_pattern='[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}'
-              if ! printf '%s' "$LINEAR_MEETING_ASTRA_PROJECTS" | grep -Eiq "^${project_id_pattern}(,${project_id_pattern})*$"; then
-                echo "LINEAR_MEETING_ASTRA_PROJECTS must contain comma-separated Linear project UUIDs" >&2
-                exit 1
-              fi
-            fi
             case "$FOUNDER_ACCOUNT_LINK_ENABLED" in
               true|TRUE|True|1|yes|YES|Yes|on|ON|On) FOUNDER_ACCOUNT_LINK_ENABLED=true ;;
               false|FALSE|False|0|no|NO|No|off|OFF|Off|'') FOUNDER_ACCOUNT_LINK_ENABLED=false ;;
@@ -634,8 +637,9 @@ jobs:
               implicit_actions="$implicit_actions,mlai-points:link_founder_account"
             fi
             upsert_env "ROO_IMPLICIT_ACTION_ALLOWLIST" "$implicit_actions"
+            upsert_env "LINEAR_MEETING_CONTEXT_PREVIEW_PROJECTS" "${LINEAR_MEETING_CONTEXT_PREVIEW_PROJECTS:-}"
+            upsert_env "LINEAR_MEETING_CONTEXT_PROJECTS" "${LINEAR_MEETING_CONTEXT_PROJECTS:-}"
             upsert_env "LINEAR_CHANNEL_ISSUE_WRITES_ENABLED" "$LINEAR_CHANNEL_ISSUE_WRITES_ENABLED"
-            upsert_env "LINEAR_MEETING_ASTRA_PROJECTS" "$LINEAR_MEETING_ASTRA_PROJECTS"
             
             # Only deployment-owned Public Roo flags. No conversation grants on Admin Roo.
             room_env="$(python3 roo/community/rollout.py env "$ROO_ROOM_ROLLOUT" "$ROO_HERMES_ROLLOUT" "$ROO_MEME_MODE")"
@@ -731,8 +735,20 @@ jobs:
                 roo python -m roo.agenda_release "$agenda_check"
 
             docker compose --env-file .env -f ../infra/docker-compose.yml exec -T \
-              -e EXPECTED_LINEAR_MEETING_ASTRA_PROJECTS="$LINEAR_MEETING_ASTRA_PROJECTS" \
-              roo python -c 'import os; from roo.config import get_settings; scope = get_settings().LINEAR_MEETING_ASTRA_PROJECTS; assert scope == os.environ["EXPECTED_LINEAR_MEETING_ASTRA_PROJECTS"]; print({"linear_meeting_astra_projects": scope})'
+              -e EXPECTED_PREVIEW="${LINEAR_MEETING_CONTEXT_PREVIEW_PROJECTS:-}" \
+              -e EXPECTED_ACTIVE="${LINEAR_MEETING_CONTEXT_PROJECTS:-}" \
+              roo python -c '
+            import os
+            from roo.config import get_settings
+            from roo.linear_inference import LINEAR_SKILL_MODEL
+            from roo.linear_meeting_context import context_mode
+            settings = get_settings()
+            assert LINEAR_SKILL_MODEL == "gpt-6.3-astra"
+            assert settings.LINEAR_MEETING_CONTEXT_PREVIEW_PROJECTS == os.environ["EXPECTED_PREVIEW"]
+            assert settings.LINEAR_MEETING_CONTEXT_PROJECTS == os.environ["EXPECTED_ACTIVE"]
+            scopes = set(filter(None, (os.environ["EXPECTED_PREVIEW"] + "," + os.environ["EXPECTED_ACTIVE"]).split(",")))
+            print(LINEAR_SKILL_MODEL, {m: sum(context_mode(settings, p) == m for p in scopes) for m in ("preview", "active")})
+            '
 
             docker compose --env-file .env -f ../infra/docker-compose.yml exec -T \
               -e EXPECTED_BADGE_SLACK_ACTIONS_ENABLED="${BADGE_SLACK_ACTIONS_ENABLED:-}" \
