@@ -200,7 +200,22 @@ def format_review_item(item: dict[str, Any]) -> str:
         details.append(f"due {_text(item['due_date'])}")
     if item.get("effort_label"):
         details.append(_text(item["effort_label"]))
-    return "\n".join(filter(None, [f"*{_text(item.get('title') or 'Untitled action')}*", " · ".join(details)]))
+    lines = [f"*{_text(item.get('title') or 'Untitled action')}*", " · ".join(details)]
+    if item.get("remaining_work"):
+        if item["remaining_work"] != item.get("title"):
+            lines.append(_text(item["remaining_work"]))
+        context = item.get("project_context") or {}
+        if context.get("note"):
+            lines.append(f"Project context · {_text(context['note'])}")
+        refs = [_link(row.get("link"), row["label"]) for row in context.get("citations", [])]
+        if refs:
+            lines.append(" · ".join(refs))
+        related = item.get("related_issue") or {}
+        if related:
+            lines.append("Related · " + _link(related.get("url"), related.get("identifier") or "Linear issue"))
+        source = _link(item.get("source_permalink"), item.get("source") or "Meeting")
+        lines.append(f"{source} · “{_text(item.get('evidence'))}”")
+    return "\n".join(filter(None, lines))
 
 
 def format_meeting_result(

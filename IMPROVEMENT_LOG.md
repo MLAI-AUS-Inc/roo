@@ -6,6 +6,11 @@ are labelled as such.
 
 ## 2026-12-22
 
+- Add project-scoped Linear meeting briefs with dated updates, verified
+  context excerpts, optional approved sources and a review-first preview.
+  Verified 346 offline Linear and deployment tests, public skill lint,
+  workflow YAML and shell syntax. Live model quality remains unmeasured.
+
 - Run the full Points request suite in CI and replay signed self-bookings,
   cancellations, private balance requests and thread awards against fake
   Slack and backend services. Removing the booking route in a local test
