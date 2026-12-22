@@ -169,6 +169,15 @@ def test_generic_booking_date_and_resource_boundaries(monkeypatch):
     assert agent._match_fast_path("book a photographer") is None
 
 
+@pytest.mark.parametrize("text", [
+    "don't book in <@UTHIAGO>", "book in @Thiago", "book in <@UTHIAGO>?",
+    "book <@UTHIAGO> a meeting room", "book <@UTHIAGO> and <@UOTHER>",
+    "book in <@UTHIAGO> tomorrow or Friday", "book in <@BOTHER>",
+])
+def test_tagged_coworking_shortcut_requires_one_unambiguous_member_command(text):
+    assert _make_agent()._match_fast_path(text) is None
+
+
 def test_generic_booking_fast_path_preserves_tomorrow_and_iso_dates(monkeypatch):
     agent = _make_agent()
     calls = []

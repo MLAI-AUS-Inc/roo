@@ -2698,7 +2698,13 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
     ) -> Any:
         """Check tagged members in as a full Points Admin."""
         admin_details = await client.get_admin_details(user_id)
-        if not self._is_full_points_admin_details(admin_details):
+        # The actor-scoped endpoint returns active rows only. Reject contradictory
+        # identity or status fields before recording an intent for another member.
+        if (
+            not self._is_full_points_admin_details(admin_details)
+            or admin_details.get("is_active", True) is not True
+            or admin_details.get("slack_user_id", user_id) != user_id
+        ):
             return self._full_points_admin_denial(admin_details, "check people in for coworking")
 
         if len(profile_targets) + len(target_slack_ids) > 1:
@@ -4319,6 +4325,8 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
                 bot_id = get_bot_user_id()
             except Exception:
                 bot_id = None
+            if not bot_id and verified_bridge_context is None:
+                return "I couldn't verify Roo's Slack identity, so I didn't check anyone in."
 
             target_slack_ids, profile_targets = self._coworking_checkin_targets(
                 text,

@@ -4,6 +4,14 @@ A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
 
+## 2026-12-22
+
+- Route explicit Slack `book @member` and `book in @member` commands to the
+  existing Points Admin check-in. Use the current speaker and tagged member
+  even after a refusal in the thread. Verified signed channel and thread
+  replays, repeated deliveries, role checks, booking dates and private
+  balances with a mock backend and Slack delivery doubles.
+
 ## 2026-12-17
 
 - Keep remaining Roo Points and exact shortfall amounts out of shared
