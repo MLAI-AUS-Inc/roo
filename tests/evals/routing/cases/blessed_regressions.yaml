@@ -55,6 +55,14 @@
   text: "coworking book today"
   expect: {skill: mlai-points, action: book_coworking}
   tags: [blessed, fast-path]
+- id: fast-coworking-book-member
+  text: "book <@U123ABC>"
+  expect: {skill: mlai-points, action: admin_checkin_coworking}
+  tags: [blessed, fast-path]
+- id: fast-coworking-book-in-member
+  text: "book in <@U123ABC>"
+  expect: {skill: mlai-points, action: admin_checkin_coworking}
+  tags: [blessed, fast-path]
 - id: fast-coworking-cancel
   text: "coworking cancel"
   expect: {skill: mlai-points, action: cancel_coworking}
@@ -224,11 +232,19 @@
 - id: blessed-coworking-checkin-mention
   text: "check <@U123ABC> in today"
   expect: {skill: mlai-points, action: admin_checkin_coworking}
-  tags: [blessed]
+  tags: [blessed, fast-path]
+- id: blessed-coworking-checkin-before-mention
+  text: "check in <@U123ABC>"
+  expect: {skill: mlai-points, action: admin_checkin_coworking}
+  tags: [blessed, fast-path]
+- id: blessed-coworking-checkin-group
+  text: "check <@U123ABC>, <@W456DEF> in tomorrow"
+  expect: {skill: mlai-points, action: admin_checkin_coworking}
+  tags: [blessed, fast-path]
 - id: blessed-coworking-book-mention
   text: "book <@U123ABC> in today"
   expect: {skill: mlai-points, action: admin_checkin_coworking}
-  tags: [blessed]
+  tags: [blessed, fast-path]
 - id: blessed-coworking-report-3-months
   text: "coworking report last 3 months"
   expect: {skill: mlai-points, action: coworking_report}

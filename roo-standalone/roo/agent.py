@@ -330,10 +330,16 @@ class RooAgent:
             and not self._is_implicit_action_allowed("mlai-points", fast_action)
         ):
             return self._implicit_action_blocked("mlai-points", fast_action)
-        fast_result = None if verified_confirmation else await self._try_fast_path(
-            clean_text, user_id, channel_id, thread_ts,
-            request_context=request_context,
-        )
+        # A native Slack check-in must retain the signed actor and current mention.
+        # Leave bridged requests on the path that carries verified profile targets.
+        fast_result = None
+        if not verified_confirmation and (fast_action != "admin_checkin_coworking" or (
+            actor and actor.slack_team_id and actor.event_id and actor.acting_slack_user_id
+            and self._surface == "public" and kwargs.get("verified_bridge_context") is None
+        )):
+            fast_result = await self._try_fast_path(
+                clean_text, user_id, channel_id, thread_ts, request_context=request_context,
+            )
         if fast_result:
             print(f"⚡ Fast Path matched!")
             self._log_routing_decision(
@@ -1361,6 +1367,20 @@ class RooAgent:
         if re.match(r'^(?:points\s+rewards|rewards)$', text_lower):
             return "list_rewards"
 
+        # Let the Points Admin check decide access, even after a refusal in
+        # the thread. Bare "book" takes one mention. Groups and "check" need
+        # an explicit "in" so a lookup like "check @member" cannot book a desk.
+        member = r"(?-i:<@[UW][A-Z0-9]+>)"  # Slack IDs remain case-sensitive.
+        attendees = rf"{member}(?:(?:, ?| (?:and )?){member})*"
+        check_in = rf"(?:book|check) (?:in {attendees}|{attendees} in)"
+        if re.fullmatch(
+            rf"(?:please )?(?:book {member}|{check_in})(?: for coworking)?"
+            r"(?: (?:for |on )?(?:today|tomorrow|\d{4}-\d{2}-\d{2}))?(?: please)?[.!]?",
+            text.strip(),
+            re.IGNORECASE | re.ASCII,
+        ):
+            return "admin_checkin_coworking"
+
         # 6. A generic self-booking means coworking. Keep this grammar narrow:
         # an explicitly named resource (for example, a meeting room) must still
         # go through the tool-calling router for the appropriate skill.
@@ -1441,7 +1461,10 @@ class RooAgent:
         if action is None:
             return None
 
-        if action in {"quote_event_discount", "redeem_event_discount", "list_event_redemptions"}:
+        if action in {
+            "quote_event_discount", "redeem_event_discount", "list_event_redemptions",
+            "admin_checkin_coworking",
+        }:
             return await self._execute_fast_points(
                 user_id, action, text=text,
                 channel_id=channel_id, thread_ts=thread_ts, **context_kwargs
@@ -1550,7 +1573,10 @@ class RooAgent:
                     verified_bridge_context=kwargs.get("verified_bridge_context"),
                 )
 
-            elif action in {"quote_event_discount", "redeem_event_discount", "list_event_redemptions"}:
+            elif action in {
+                "quote_event_discount", "redeem_event_discount", "list_event_redemptions",
+                "admin_checkin_coworking",
+            }:
                 msg = await self.skill_executor._handle_points_action(
                     client=client, action=action, params={},
                     text=kwargs.get("text", ""), user_id=user_id,

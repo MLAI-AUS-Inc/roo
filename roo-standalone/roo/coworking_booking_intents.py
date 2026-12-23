@@ -1601,10 +1601,13 @@ async def process_coworking_booking_intent(
     thread_ts = intent.get("thread_ts")
 
     try:
+        # Let the backend recover any previous receipt, but require today's
+        # authority for a fresh charge. Never retry an admin request as self.
         backend_result = await client.book_coworking(
             slack_user_id,
             booking_date,
             channel_id,
+            **({"admin_slack_user_id": requested_by_slack_id} if requested_by_slack_id != slack_user_id else {}),
             operation_id=build_coworking_operation_id(str(intent["idempotency_key"])),
         )
         from .clients.mlai_backend import validate_coworking_booking_result

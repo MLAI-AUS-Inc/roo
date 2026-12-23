@@ -4,6 +4,54 @@ A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
 
+## 2026-12-23
+
+- Read the current Users and teams role on each delegated coworking request.
+  Send the original requester on retries so the backend can block a new
+  charge after removal. Release the backend first. Verified 530 offline Roo
+  tests, 40 database-free backend tests and a synthetic exchange between
+  both services. The exchange allowed one booking after a grant and blocked
+  both a new request and a queued retry after removal.
+
+- Route explicit Slack `check in @member`, `check @member in` and tagged group
+  check-ins through the same Points Admin check as `book @member`. Explain
+  which roles qualify if Roo cannot verify the sender. Signed Slack replays
+  covered channel and thread bookings, prior refusals, duplicate deliveries,
+  role denials and one batch for distinct attendees. All 500 targeted offline
+  tests passed and public skill lint found no errors. No live bookings or messages.
+
+## 2026-12-22
+
+- Route verified MLAI Chat posts through Public Roo's Slack handlers.
+  Use original Chat images for meme scores and share receipts across
+  deliveries. The [trigger audit](docs/chat-post-triggers.md) covers
+  permissions, exceptions and rollout. Verified 1,537 offline Roo tests,
+  143 backend tests and a synthetic cross-service replay with one score,
+  one threaded reply and one points request. No live posts or awards.
+
+- Add project-scoped Linear meeting briefs with dated updates, verified
+  context excerpts, optional approved sources and a review-first preview.
+  Verified 346 offline Linear and deployment tests, public skill lint,
+  workflow YAML and shell syntax. Live model quality remains unmeasured.
+
+- Run the full Points request suite in CI and replay signed self-bookings,
+  cancellations, private balance requests and thread awards against fake
+  Slack and backend services. Removing the booking route in a local test
+  failed on the missing booking POST. Reproduced and fixed exact shortfalls
+  in shared award and reward rejection messages. Added a tagged booking to
+  the opt-in model checks. No live inference or transactions were used.
+
+- Route explicit Slack `book @member` and `book in @member` commands to the
+  existing Points Admin check-in. Use the current speaker and tagged member
+  even after a refusal in the thread. Verified signed channel and thread
+  replays, repeated deliveries, role checks, booking dates and private
+  balances with a mock backend and Slack delivery doubles.
+
+- Use GPT-6.3 Astra across Linear inference and meeting image reading. Remove
+  the project pilot setting and verify the model in deployment checks. Document
+  the proposed meeting context improvements. All 306 local Linear and deployment
+  tests passed with dummy credentials. Live provider calls remain unverified.
+
 ## 2026-12-21
 
 - Preserve the saved action and delegate through a signed confirmation and

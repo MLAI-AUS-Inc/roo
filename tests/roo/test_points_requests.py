@@ -2763,13 +2763,14 @@ class FakeAdminCheckinCoworkingClient:
         self.book_args = None
         self.balance_args = None
 
-    async def get_admin_details(self, slack_user_id):
+    async def get_admin_details(self, slack_user_id, *, coworking_checkin):
+        assert coworking_checkin
         self.admin_checks.append(slack_user_id)
         if not self.role:
             return None
         return {"slack_user_id": slack_user_id, "role": self.role}
 
-    async def book_coworking(self, slack_user_id, booking_date, slack_channel_id=None, *, operation_id=None):
+    async def book_coworking(self, slack_user_id, booking_date, slack_channel_id=None, *, operation_id=None, admin_slack_user_id=None):
         self.book_args = (slack_user_id, booking_date, slack_channel_id)
         if self.book_exception:
             raise self.book_exception
@@ -2781,6 +2782,36 @@ class FakeAdminCheckinCoworkingClient:
     async def get_balance(self, slack_user_id):
         self.balance_args = slack_user_id
         return {"balance": self.balance}
+
+
+@pytest.mark.asyncio
+async def test_coworking_follows_role_changes_without_restarting_roo(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    client = backend_module.MLAIBackendClient(base_url="https://backend.test", api_key="test")
+    executor = SkillExecutor()
+    booking = AsyncMock(return_value="Booked")
+    monkeypatch.setattr(executor.owner_of("_book_coworking_with_intent"), "_book_coworking_with_intent", booking)
+    monkeypatch.setattr(slack_client_module, "get_bot_user_id", lambda: "UROO")
+    lookup = AsyncMock()
+    monkeypatch.setattr(client, "_request", lookup)
+    for index, role in enumerate((None, "committee", None, "admin", "partner", "committee"), 1):
+        allowed = role in {"committee", "admin"}
+        client._admin_cache["UACTOR"] = not allowed  # Deliberately stale for every transition.
+        lookup.return_value = httpx.Response(200 if role else 404, json={
+            "slack_user_id": "UACTOR", "role": role, "is_active": True,
+        })
+        booking.reset_mock()
+        result = await executor._handle_points_action(
+            client=client, action="admin_checkin_coworking", params={},
+            text="check in <@UTARGET>", user_id="UACTOR",
+            channel_id="CROOM", thread_ts="1.2", skill=None,
+        )
+        assert lookup.await_count == index
+        assert lookup.await_args.args == ("GET", "/api/v1/points/admins/UACTOR/")
+        assert lookup.await_args.kwargs["params"] == {"purpose": "coworking_checkin"}
+        assert (result == "Booked") is allowed
+        assert booking.await_count == int(allowed)
 
 
 @pytest.mark.asyncio
@@ -2816,7 +2847,7 @@ async def test_admin_checkin_books_target_for_today(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_admin_checkin_book_mention_phrase_books_target_for_today(tmp_path, monkeypatch):
+async def test_coworking_admin_checkin_book_mention_phrase_books_target_for_today(tmp_path, monkeypatch):
     store = coworking_intent_store(tmp_path / "intents.db")
     client = FakeAdminCheckinCoworkingClient(balance=13)
     executor = SkillExecutor()
@@ -2843,14 +2874,14 @@ async def test_admin_checkin_book_mention_phrase_books_target_for_today(tmp_path
     intent = store.get_by_key("coworking:UTARGET:2026-05-04")
     assert action == "admin_checkin_coworking"
     assert "Checked <@UTARGET> in for **2026-05-04**" in result["message"]
-    assert "their balance:" in result["message"].lower()
+    assert "balance" not in result["message"].lower()
     assert client.book_args == ("UTARGET", "2026-05-04", "C123")
     assert client.balance_args == "UTARGET"
     assert intent["requested_by_slack_id"] == "UADMIN"
 
 
 @pytest.mark.asyncio
-async def test_admin_checkin_honors_explicit_date(tmp_path, monkeypatch):
+async def test_coworking_admin_checkin_honors_explicit_date(tmp_path, monkeypatch):
     store = coworking_intent_store(tmp_path / "intents.db")
     client = FakeAdminCheckinCoworkingClient()
     executor = SkillExecutor()
@@ -2870,7 +2901,7 @@ async def test_admin_checkin_honors_explicit_date(tmp_path, monkeypatch):
     )
 
     assert "Checked <@UTARGET> in for **2026-06-01**" in result["message"]
-    assert "their balance:" in result["message"].lower()
+    assert "balance" not in result["message"].lower()
     assert client.book_args == ("UTARGET", "2026-06-01", "C123")
 
 
@@ -2947,7 +2978,7 @@ async def test_book_coworking_with_target_mention_uses_admin_checkin(tmp_path, m
 
 
 @pytest.mark.asyncio
-async def test_admin_checkin_insufficient_balance_message_names_target(tmp_path, monkeypatch):
+async def test_coworking_admin_checkin_insufficient_balance_message_names_target(tmp_path, monkeypatch):
     request = httpx.Request("POST", "https://backend.test/api/v1/points/coworking/book/")
     response = httpx.Response(
         400,
@@ -2977,7 +3008,8 @@ async def test_admin_checkin_insufficient_balance_message_names_target(tmp_path,
 
     intent = store.get_by_key("coworking:UTARGET:2026-05-04")
     assert "I couldn't check <@UTARGET> in" in result
-    assert "Insufficient balance: need 1 point" in result
+    assert "Not enough Roo Points" in result
+    assert "need 1 point" not in result
     assert "UADMIN" not in result
     assert client.balance_args is None
     assert intent["status"] == "blocked"

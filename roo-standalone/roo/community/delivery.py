@@ -262,7 +262,7 @@ def _separate_post(row, scene):
     return topics.isdisjoint(re.findall(r"\w{5,}", text.casefold()))
 
 
-def _slack_recheck(settings, room, scene, reply):
+def _slack_recheck(settings, room, scene, reply, post=None):
     from ..slack_client import get_slack_client
 
     if not history.confirm_rows(settings, room, _used_rows(scene)):
@@ -278,7 +278,10 @@ def _slack_recheck(settings, room, scene, reply):
         return False
     rows = response.get("messages") or []
     current = next((m for m in rows if m.get("ts") == scene.ts), None)
-    if (
+    if post:
+        if not current or not post.matches(current):
+            return False
+    elif (
         not current
         or current.get("edited")
         or current.get("text") != scene.text
@@ -387,7 +390,10 @@ async def slack_event(settings, room, event, *, tools=None, clock=time.time, sle
         return ok
 
     async def refresh(reply):
-        ok = await checked(_slack_recheck, scene, reply)
+        post = event.get("_chat_post")
+        ok = await checked(_slack_recheck, scene, reply, post)
+        if ok and post:
+            ok = await post.current(settings)
         if not ok:
             diagnostics.record("refresh_denied")
         return ok

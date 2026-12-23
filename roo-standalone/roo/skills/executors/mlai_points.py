@@ -33,7 +33,7 @@ import calendar
 from ...llm import chat
 from datetime import date, datetime, timedelta, timezone
 from ...backend_identity import get_backend_actor_context
-from ...points_shortfall import COWORKING_SHORTFALL_NOTICE, public_points_error
+from ...points_shortfall import SHORTFALL_NOTICE, private_points_error
 from ...slack_client import get_bot_user_id, post_ephemeral, post_message, send_dm, upload_file
 from ...config import get_settings
 import httpx
@@ -259,7 +259,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
                                 channel_id=channel_id,
                                 thread_ts=thread_ts,
                                 private_message=(
-                                    f"🛑 Computer says no: {safe_detail}\n\n"
+                                    f"🛑 Computer says no: {private_points_error(error_detail)}\n\n"
                                     f"Your current balance is **{current_balance} points**."
                                 ),
                                 public_message=f"🛑 Computer says no: {safe_detail}",
@@ -1468,10 +1468,11 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
         )
 
 
-    @staticmethod
-    def _redact_points_balance_error(error_detail: str) -> str:
-        """Public wording for a backend error; shortfalls keep their numbers."""
-        return public_points_error(error_detail)
+    def _redact_points_balance_error(self, error_detail: str) -> str:
+        """Keep amounts out of shared replies even if the private lookup fails."""
+        if re.search(r"\d", error_detail) and self._is_points_balance_error(error_detail):
+            return SHORTFALL_NOTICE
+        return error_detail
 
 
     def _public_coworking_error(self, detail: str) -> str:
@@ -1480,7 +1481,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
             self._is_points_balance_error(detail)
             or re.search(r"\b(?:points?|pts|microroo)\b", detail, re.IGNORECASE)
         ):
-            return COWORKING_SHORTFALL_NOTICE
+            return SHORTFALL_NOTICE
         return detail
 
     def _points_award_error(self, exc: Exception) -> tuple[str, bool]:
@@ -1509,6 +1510,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
                     self._extract_http_error_detail(exc)
                 )
                 public_details = {
+                    SHORTFALL_NOTICE,
                     "Award exceeds the administrator's remaining weekly allowance",
                     "Admins cannot award points to themselves",
                     "Only Points Admins can award points manually",
@@ -1522,7 +1524,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
                 }
                 return (
                     detail
-                    if detail in public_details or detail.startswith("Not enough Roo Points:")
+                    if detail in public_details
                     else "The points backend rejected this award.",
                     False,
                 )
@@ -2697,9 +2699,21 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
         thread_ts: Optional[str],
     ) -> Any:
         """Check tagged members in as a full Points Admin."""
-        admin_details = await client.get_admin_details(user_id)
-        if not self._is_full_points_admin_details(admin_details):
-            return self._full_points_admin_denial(admin_details, "check people in for coworking")
+        # Never use the cached is_admin() result for a check-in.
+        admin_details = await client.get_admin_details(user_id, coworking_checkin=True)
+        # The actor-scoped endpoint returns active rows only. Reject contradictory
+        # identity or status fields before recording an intent for another member.
+        if (
+            not self._is_full_points_admin_details(admin_details)
+            or admin_details.get("is_active", True) is not True
+            or admin_details.get("slack_user_id", user_id) != user_id
+        ):
+            if self._points_admin_role(admin_details) == "partner":
+                return self._full_points_admin_denial(admin_details, "check people in for coworking")
+            return (
+                "I couldn't verify a full Points Admin role for your Slack account. "
+                "Active admins, committee members and portfolio leads can check in other members."
+            )
 
         if len(profile_targets) + len(target_slack_ids) > 1:
             return await self._book_coworking_many_for_admin(
@@ -2998,7 +3012,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
         if safe_detail == error_detail and not self._is_points_balance_error(error_detail):
             return public_message
 
-        private_detail = public_points_error(error_detail)
+        private_detail = private_points_error(error_detail)
         private_message = (
             f"🛑 I couldn't book you in for *{booking_date}*: {private_detail}"
         )
@@ -3294,6 +3308,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
                 target_user_id,
                 booking_date,
                 channel_id,
+                **({"admin_slack_user_id": requested_by_user_id} if admin_checkin else {}),
                 operation_id=build_coworking_operation_id(
                     str(leased_intent["idempotency_key"])
                 ),
@@ -4319,6 +4334,8 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
                 bot_id = get_bot_user_id()
             except Exception:
                 bot_id = None
+            if not bot_id and verified_bridge_context is None:
+                return "I couldn't verify Roo's Slack identity, so I didn't check anyone in."
 
             target_slack_ids, profile_targets = self._coworking_checkin_targets(
                 text,

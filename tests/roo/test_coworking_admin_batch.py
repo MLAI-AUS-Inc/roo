@@ -78,7 +78,8 @@ class FakeCoworkingClient:
         self.batch_calls = []
         self.single_calls = []
 
-    async def get_admin_details(self, slack_user_id):
+    async def get_admin_details(self, slack_user_id, *, coworking_checkin):
+        assert coworking_checkin
         self.admin_lookup_calls.append(slack_user_id)
         return self.admin_details
 

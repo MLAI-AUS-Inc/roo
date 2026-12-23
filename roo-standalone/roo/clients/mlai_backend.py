@@ -2620,6 +2620,7 @@ class MLAIBackendClient:
         slack_channel_id: Optional[str] = None,
         *,
         operation_id: Optional[str] = None,
+        admin_slack_user_id: Optional[str] = None,
     ) -> dict:
         """Book a coworking day."""
         try:
@@ -2632,6 +2633,8 @@ class MLAIBackendClient:
             "date": booking_date,
             "current_time": current_time,
         }
+        if admin_slack_user_id is not None:
+            payload["admin_slack_user_id"] = admin_slack_user_id
         if operation_id:
             payload["operation_id"] = str(operation_id).strip()
         if slack_channel_id:
@@ -3392,12 +3395,21 @@ class MLAIBackendClient:
         except Exception:
             return False
 
-    async def get_admin_details(self, slack_user_id: str, *, raise_on_error: bool = False) -> Optional[dict]:
-        """Get details for a Points Admin."""
+    async def get_admin_details(
+        self, slack_user_id: str, *, raise_on_error: bool = False, coworking_checkin: bool = False,
+    ) -> Optional[dict]:
+        """Read the current roster directly. A coworking role applies only to check-ins."""
+        params = None
+        if coworking_checkin:
+            params = {"purpose": "coworking_checkin"}
+            actor = self.actor_context
+            if actor and actor.event_id and actor.acting_slack_user_id == slack_user_id and actor.slack_team_id:
+                params["slack_team_id"] = actor.slack_team_id
         try:
             response = await self._request(
                 "GET",
                 f"{self._points_base}/admins/{slack_user_id}/",
+                params=params,
                 timeout=10.0,
                 transport_retries=1,
                 retry_backoff_seconds=0.25,
