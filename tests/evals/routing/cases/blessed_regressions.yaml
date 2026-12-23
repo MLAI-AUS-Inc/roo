@@ -15,6 +15,10 @@
   text: "points"
   expect: {skill: mlai-points, action: balance}
   tags: [blessed, fast-path]
+- id: fast-mentoring-points
+  text: "mentoring points"
+  expect: {skill: mlai-points, action: mentoring_points}
+  tags: [blessed, fast-path]
 - id: fast-balance
   text: "balance"
   expect: {skill: mlai-points, action: balance}

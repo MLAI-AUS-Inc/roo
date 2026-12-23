@@ -116,3 +116,31 @@ async def test_invoice_chat_returns_help_without_creating_invoice():
     from roo.invoice_commands import HELP
     result = await SkillExecutor().execute(skill('studio-invoices'), 'create an invoice', 'UUSER')
     assert result.success and result.message == HELP
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("channel", ["DPRIVATE", "CPUBLIC"])
+async def test_mentoring_points_guidance_has_no_wallet_or_claim_side_effects(monkeypatch, channel):
+    from roo.agent import RooAgent
+    from unittest.mock import Mock
+
+    backend = Mock(side_effect=AssertionError("No backend access for guidance"))
+    monkeypatch.setattr("roo.clients.mlai_backend.MLAIBackendClient", backend)
+    agent = object.__new__(RooAgent)
+    agent.skills = [skill("mlai-points")]
+    agent.skill_executor = SkillExecutor()
+    result = await agent._try_fast_path("mentoring points", "UMEMBER", channel)
+    assert result["data"] == {}
+    assert agent._match_fast_path("give a mentor points") is None
+    assert agent._match_fast_path("book a mentoring session") is None
+    answer = await agent.skill_executor.execute(
+        agent.skills[0], "Why hasn't my mentoring payment arrived?", "UMEMBER",
+        channel_id=channel, param_overrides={"action": "mentoring_points", "target_user": "UOTHER"},
+    )
+    assert answer.success and answer.message == result["message"]
+    assert answer.data == {}
+    for expected in ("main Roo Points balance", "lifetime earned", "Mark done", "24 hours",
+                     "calendar sync", "privately", "can’t verify"):
+        assert expected in answer.message
+    assert "UOTHER" not in answer.message and "UMEMBER" not in answer.message
+    backend.assert_not_called()

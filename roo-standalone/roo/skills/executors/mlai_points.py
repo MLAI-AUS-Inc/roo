@@ -163,6 +163,23 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
         """Execute the MLAI Points skill."""
         import httpx
 
+        if params.get("action") == "mentoring_points":
+            # Public-safe guidance only. Do not perform account registration,
+            # fetch a wallet or turn an automatic payout into a manual claim.
+            return {
+                "message": (
+                    "Vibe Mentoring pays the booked price into the mentor’s main Roo Points balance "
+                    "and lifetime earned total when a paid session is marked done. Purchased points stay unchanged. "
+                    "A booking or rating alone doesn’t pay out. Cancelled and zero-price sessions earn nothing.\n\n"
+                    "After the session ends, the mentor can select *Mark done* in "
+                    "<https://chat.mlai.au/mentoring/sessions|My sessions>. Automatic completion normally "
+                    "starts 24 hours after the end and may wait for calendar sync.\n\n"
+                    "I can’t verify a specific payout here. If it’s marked done and you still can’t see the "
+                    "credit, check the same Chat account and contact MLAI privately with the session date."
+                ),
+                "data": {},
+            }
+
         # Get client from skill's implementation module
         # ClientClass = skill.get_client_class("MLAIBackendClient")
         from roo.clients.mlai_backend import (
