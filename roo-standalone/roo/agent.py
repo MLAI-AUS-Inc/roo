@@ -506,7 +506,7 @@ class RooAgent:
             execution_kwargs = dict(kwargs)
             execution_kwargs.pop("callback_context", None)
             execution_kwargs.pop("content_factory_identity", None)
-            prerequisite_card_id = uuid4().hex if skill.name == "content-factory" else None
+            prerequisite_card_id = uuid4().hex if skill.name in {"content-factory", "github-integration"} else None
             card_delivery_event = None
             if skill.name in {"content-factory", "github-integration"}:
                 # A prerequisite button must name the generation that will be
@@ -594,6 +594,12 @@ class RooAgent:
                     ),
                     **execution_kwargs
                 )
+            except BaseException:
+                if card_delivery_event is not None:
+                    self._pending_content_factory_card_deliveries.pop(prerequisite_card_id, None)
+                    card_delivery_event.set()
+                raise
+            try:
                 content_factory_workflow_generation = None
                 if (
                     skill.name == "content-factory"
@@ -606,16 +612,24 @@ class RooAgent:
                         "effective_slack_user_id": effective_slack_user_id,
                         "identity_revision": identity_revision,
                     }
-                # A verified continuation may issue a new prerequisite or price
-                # card only for the same owner. Publication callbacks cannot bind.
-                may_bind = callback_context is None or (
-                    verified_confirmation and content_factory_workflow_generation is not None
-                )
+                identity_binding = None
+                content_factory_workflow_generation = None
+                if (
+                    skill.name == "content-factory"
+                    and thread_context
+                    and thread_context.get("requested_by_slack_user_id") == requested_by_slack_user_id
+                    and thread_context.get("effective_slack_user_id") == effective_slack_user_id
+                ):
+                    content_factory_workflow_generation = {
+                        "requested_by_slack_user_id": requested_by_slack_user_id,
+                        "effective_slack_user_id": effective_slack_user_id,
+                        "identity_revision": identity_revision,
+                    }
                 workflow_identity_bound = False
                 if (
                     skill.name == "content-factory"
                     and v2_decision.action in {"scan", "scaffold", "research", "write"}
-                    and may_bind
+                    and (kwargs.get("callback_context") is None or verified_confirmation)
                     and channel_id and thread_ts
                     and (
                         getattr(result, "workflow_established", False) is True
@@ -641,12 +655,10 @@ class RooAgent:
                         }
                 confirmation_binding = None
                 if (
-                    (
-                        skill.name == "content-factory"
-                        and v2_decision.action in {"scan", "scaffold", "research", "write"}
-                        or skill.name == "github-integration" and v2_decision.action == "scan"
-                    )
-                    and may_bind
+                    skill.name in {"content-factory", "github-integration"}
+                    and (skill.name != "github-integration" or v2_decision.action == "scan")
+                    and v2_decision.action in {"scan", "scaffold", "research", "write"}
+                    and (kwargs.get("callback_context") is None or verified_confirmation)
                     and getattr(result, "workflow_confirmation_pending", False) is True
                     and kwargs.get("confirmation_delivery_mode") != "none"
                     and not workflow_identity_bound
@@ -824,6 +836,33 @@ class RooAgent:
     ) -> bool:
         """Commit a local button's owner after Slack confirms its delivery."""
         return self.bind_content_factory_workflow(binding)
+
+    @staticmethod
+    def _price_confirmation_tokens(blocks) -> tuple[str, ...]:
+        from .content_factory_pricing import confirmation_tokens
+        return tuple(confirmation_tokens(blocks or []))
+
+    def consume_content_factory_card(
+        self, binding: ContentFactoryConfirmationBinding,
+    ) -> bool:
+        """Retire a bound card before a repeat operation can reach the backend."""
+        if not isinstance(binding, ContentFactoryConfirmationBinding) or not binding.prerequisite_card_id:
+            return False
+        with self._thread_context_guard():
+            current = self._get_thread_context(binding.channel_id, binding.thread_ts)
+            if not current or any((
+                current.get("requested_by_slack_user_id") != binding.requested_by_slack_user_id,
+                current.get("effective_slack_user_id") != binding.effective_slack_user_id,
+                current.get("identity_revision") != binding.expected_identity_revision,
+                current.get("prerequisite_card_id") != binding.prerequisite_card_id,
+            )):
+                return False
+            self.remember_thread_context(
+                "content-factory", binding.channel_id, binding.thread_ts,
+                requested_by_slack_user_id=binding.requested_by_slack_user_id,
+                effective_slack_user_id=binding.effective_slack_user_id,
+            )
+            return True
 
     @staticmethod
     def _price_confirmation_tokens(blocks) -> tuple[str, ...]:

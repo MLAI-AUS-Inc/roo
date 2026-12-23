@@ -33,7 +33,7 @@ def load_callback_code(namespace):
         "_ContentFactoryActionContext", "_content_factory_thread_context",
         "_resolve_content_factory_action_context", "_enforce_content_factory_action_owner",
         "_content_factory_action_denied_response", "_handle_mention",
-        "slack_actions", "_run_publish_content_pr_action",
+        "slack_actions", "_run_background_content_factory_action",
     }
     nodes = [node for node in tree.body if getattr(node, "name", None) in names]
     for node in nodes:
@@ -247,7 +247,7 @@ async def test_async_publish_denial_uses_verified_original_thread(callback):
         return_value=JSONResponse(content={"response_type": "ephemeral", "text": "This action is stale."})
     )
     callback.payload["user"] = {"id": "UOWNER"}
-    await callback.code._run_publish_content_pr_action(object(), callback.payload)
+    await callback.code._run_background_content_factory_action(object(), callback.payload)
     callback.ns["post_ephemeral"].assert_called_once_with(
         channel="C123", user="UOWNER", text="This action is stale.",
         thread_ts="111.222",
@@ -267,6 +267,21 @@ async def test_publish_verification_cannot_replace_a_newer_workflow(callback):
     callback.receipt_store.claim_lease.assert_not_called()
     callback.remember.assert_not_called()
     callback.resume.assert_not_awaited()
+
+@pytest.mark.asyncio
+async def test_background_content_factory_failure_reports_safe_ephemeral(callback):
+    callback.code.slack_actions.__globals__["_handle_slack_action_payload"] = AsyncMock(
+        side_effect=RuntimeError("backend token should never be exposed")
+    )
+    callback.payload["user"] = {"id": "UOWNER"}
+
+    await callback.code._run_background_content_factory_action(object(), callback.payload)
+
+    callback.ns["post_ephemeral"].assert_called_once_with(
+        channel="C123", user="UOWNER",
+        text="I couldn't complete that action. Please try again.",
+        thread_ts="111.222",
+    )
 
 
 @pytest.mark.asyncio
@@ -452,9 +467,36 @@ async def test_definitive_publish_rejection_releases_claim_and_keeps_retry_butto
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("publish_failure", [
-    "accepted", "ambiguous_timeout", "connection_interrupted", "auth_required", "connection_refused",
-])
+async def test_connection_rejection_keeps_retry_button_without_github_auth_guidance(callback):
+    callback.payload["message"]["blocks"] = [{
+        "type": "actions", "elements": [{"action_id": "publish_content_pr", "value": "source-job"}],
+    }]
+
+    async def unavailable_handoff(*args, **kwargs):
+        state = kwargs["callback_context"].publish_submission
+        state.mark_request_started()
+        state.mark_rejected("connection_unavailable")
+
+    callback.resume.side_effect = unavailable_handoff
+    response = await callback.code.dispatch(callback.payload, "UOWNER")
+
+    assert response.status_code == 200
+    callback.receipt_store.release.assert_called_once()
+    callback.update.assert_called_once()
+    blocks = callback.update.call_args.kwargs["blocks"]
+    assert any(
+        element.get("action_id") == "publish_content_pr"
+        for block in blocks if block.get("type") == "actions"
+        for element in block.get("elements", [])
+    )
+    status = blocks[-1]["elements"][0]["text"].lower()
+    assert "backend connection" in status
+    assert "github authorization" not in status
+    assert "publishing" not in status
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("publish_failure", ["accepted", "ambiguous_timeout", "connection_interrupted", "auth_required", "connection_refused"])
 async def test_real_publish_handoff_retries_after_second_verification_failure(
     callback, publish_executor, monkeypatch, publish_failure,
 ):
@@ -1097,9 +1139,11 @@ async def test_executor_stops_before_reconnect_when_verification_is_unavailable(
     ("outcome", "expected", "release_claim"),
     [
         ("pre_send", "not_started", True),
-        ("connect_refused", "rejected", True),
-        ("connect_timeout", "rejected", True),
         ("auth_required", "rejected", True),
+        ("connect_error", "rejected", True),
+        ("connect_timeout", "rejected", True),
+        ("pool_timeout", "rejected", True),
+        ("read_timeout", "ambiguous", False),
         ("timeout", "ambiguous", False),
         ("accepted_without_id", "accepted", False),
     ],
@@ -1117,10 +1161,15 @@ async def test_publish_outcome_fences_retry_claim_by_backend_evidence(
         if outcome == "pre_send":
             raise ValueError("configuration rejected before request")
         kwargs["on_request_started"]()
-        if outcome in {"connect_refused", "connect_timeout"}:
-            cause = (httpx.ConnectError("refused") if outcome == "connect_refused"
-                     else httpx.ConnectTimeout("connection timed out"))
-            raise mlai_backend.MLAIBackendUnavailableError("backend unavailable") from cause
+        if outcome in {"connect_refused", "connect_error", "connect_timeout", "pool_timeout", "read_timeout"}:
+            failure_type = {
+                "connect_refused": httpx.ConnectError,
+                "connect_error": httpx.ConnectError,
+                "connect_timeout": httpx.ConnectTimeout,
+                "pool_timeout": httpx.PoolTimeout,
+                "read_timeout": httpx.ReadTimeout,
+            }[outcome]
+            raise mlai_backend.MLAIBackendUnavailableError("transport failure") from failure_type("offline")
         if outcome == "auth_required":
             response = httpx.Response(
                 412, json={"error_code": "AUTH_REQUIRED", "message": "Reconnect"},
@@ -1143,6 +1192,8 @@ async def test_publish_outcome_fences_retry_claim_by_backend_evidence(
     assert submission.outcome == expected
     assert submission.release_claim is release_claim
     assert submission.submitted is (not release_claim)
+    if outcome in {"connect_error", "connect_timeout", "pool_timeout"}:
+        assert submission.rejection_reason == "connection_unavailable"
 
 
 @pytest.mark.asyncio

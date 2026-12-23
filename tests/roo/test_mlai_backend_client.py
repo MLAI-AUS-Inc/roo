@@ -231,6 +231,28 @@ async def test_transport_errors_log_endpoint_and_exception_type(monkeypatch, cap
 
 
 @pytest.mark.asyncio
+async def test_publish_connection_failure_preserves_no_send_transport_cause(monkeypatch):
+    async def handler(method, url, **kwargs):
+        request = httpx.Request(method, url)
+        raise httpx.ConnectError("connection refused", request=request)
+
+    monkeypatch.setattr(
+        backend_module.httpx, "AsyncClient",
+        lambda *args, **kwargs: FakeAsyncClient(handler),
+    )
+    client = MLAIBackendClient(
+        base_url="http://backend.test", api_key="test", internal_api_key="test",
+    )
+    started = []
+    with pytest.raises(MLAIBackendUnavailableError) as error:
+        await client.publish_article_as_pr(
+            "source-job", "UOWNER", on_request_started=lambda: started.append(True),
+        )
+    assert started == [True]
+    assert isinstance(error.value.__cause__, httpx.ConnectError)
+
+
+@pytest.mark.asyncio
 async def test_circuit_breaker_probes_readiness_before_main_request(monkeypatch):
     calls = []
 

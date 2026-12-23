@@ -636,11 +636,9 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                 publish_submission.mark_accepted(child_job_id or None)
         except MLAIBackendUnavailableError as exc:
             if publish_submission is not None and publish_submission.outcome == "in_flight":
-                # The client marks the attempt before calling httpx. A failure
-                # while establishing a connection proves the request was never
-                # sent; a failure after that point may have reached the backend.
                 if isinstance(exc.__cause__, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)):
-                    publish_submission.mark_rejected()
+                    # The transport never acquired a connection for this POST.
+                    publish_submission.mark_rejected("connection_unavailable")
                 else:
                     publish_submission.mark_ambiguous()
             return self._content_factory_backend_unavailable_message()
@@ -1241,7 +1239,7 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
             ]
             
             if channel_id:
-                await post_confirmation_message("Please re-connect GitHub", blocks)
+                posted = await post_confirmation_message("Please re-connect GitHub", blocks)
                 response = self._already_posted_response(
                     "Please re-connect your GitHub account using the button above. 🔌",
                     blocks=blocks,
@@ -1329,7 +1327,7 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                 )
 
                 if channel_id:
-                    await post_confirmation_message("Please connect GitHub", blocks)
+                    posted = await post_confirmation_message("Please connect GitHub", blocks)
                     response = self._already_posted_response(
                         "I've sent a button to connect your GitHub account. 🔌",
                         blocks=blocks,
@@ -1651,6 +1649,8 @@ class ContentFactoryExecutor(PublishingSupport, SkillExecutorInterface):
                 thread_ts=thread_ts,
                 requested_by_slack_user_id=requested_by_slack_user_id,
                 effective_slack_user_id=effective_slack_user_id,
+                workflow_identity_revision=workflow_identity_revision,
+                prerequisite_card_id=prerequisite_card_id,
             )
 
         # Compile Status Report

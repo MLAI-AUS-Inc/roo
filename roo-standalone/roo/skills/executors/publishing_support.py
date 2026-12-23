@@ -29,6 +29,8 @@ class PublishingSupport:
         thread_ts: Optional[str],
         requested_by_slack_user_id: Optional[str] = None,
         effective_slack_user_id: Optional[str] = None,
+        workflow_identity_revision: Optional[int] = None,
+        prerequisite_card_id: Optional[str] = None,
     ) -> dict:
         """Prompt the user before triggering a fresh scan when one already exists."""
         target = f"*{domain}*" if domain else f"`{repo_name or 'this repository'}`"
@@ -74,6 +76,10 @@ class PublishingSupport:
                                     channel_id=channel_id,
                                     thread_ts=thread_ts,
                                     rescan=True,
+                                    **({"identity_revision": workflow_identity_revision + 1}
+                                       if workflow_identity_revision is not None else {}),
+                                    **({"prerequisite_card_id": prerequisite_card_id}
+                                       if prerequisite_card_id else {}),
                                 )
                             ),
                             "action_id": "prerequisite_scan",
@@ -109,6 +115,7 @@ class PublishingSupport:
         include_resume: bool = False,
         resume_action: str = "resume_scan",
         resume_value: Optional[dict] = None,
+        confirmation_delivery_mode: str = "executor",
     ) -> list[dict]:
         elements = [
             {

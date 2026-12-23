@@ -17,6 +17,24 @@ from roo.skills.contracts import ContentFactoryCallbackContext
 from roo.skills.executors.content_factory import ContentFactoryExecutor
 
 
+def test_repeat_scan_card_carries_bound_generation_without_model_parameters():
+    import json
+    from roo.skills.executors.publishing_support import PublishingSupport
+
+    card = PublishingSupport()._build_existing_scan_confirmation(
+        domain="example.com", repo_name="org/repo", last_scanned="yesterday",
+        user_id="UOWNER", channel_id="C123", thread_ts="1.2",
+        workflow_identity_revision=7, prerequisite_card_id="trusted-card-id",
+    )
+    value = json.loads(card["blocks"][1]["elements"][0]["value"])
+    assert card["workflow_confirmation_pending"] is True
+    assert value["rescan"] is True
+    assert value["identity_revision"] == 8
+    assert value["prerequisite_card_id"] == "trusted-card-id"
+    assert value["requested_by_slack_user_id"] == "UOWNER"
+    assert value["effective_slack_user_id"] == "UOWNER"
+
+
 def request(name='test', **overrides):
     return SkillRequest(skill=Skill(name, 'Description', 'Style rules', Path('.')),
                         text='Original text', user_id='UHUMAN', **overrides)

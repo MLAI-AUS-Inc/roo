@@ -14,6 +14,38 @@ are labelled as such.
   Offline Linux checks with Python 3.11.18 passed across eight focused suites
   (678 on the contributor snapshot and 681 with upstream caae3a20). Both runs
   excluded 23 cases whose setup invokes a database migration.
+## 2026-12-21 (local F04 audit)
+
+- Bound newly issued repeat-scan cards to the saved owner revision and a unique
+  card ID, including the GitHub Integration producer. A repeat-scan click retires
+  that exact card under the thread lock before requesting another scan; old
+  revisionless buttons now fail closed. Scaffold action buttons carry the same
+  generation fields, and scaffold clicks now retire the exact card before the
+  backend mutation. Direct Slack and resumed-intent card posts track delivery
+  until the ownership binding finishes. The repeat-scan callback, scaffold
+  callback and delivery races still require Linux verification because Windows
+  cannot import the application entry point's Unix-only `fcntl` dependency.
+- Classify backend connection establishment and pool timeouts as known
+  non-submissions for publish retry, while preserving the claim after read
+  timeouts or other ambiguous outcomes. Show backend connection guidance for
+  this rejection instead of GitHub authorization guidance. Offline Windows
+  checks passed: skill executor 39, backend client 108, callback security 71
+  with 4 Unix-only cases deselected, and router v2 45. The fork's standard
+  deploy workflow still lacks the isolated callback-security invocation;
+  automatic approval review blocked that workflow edit pending approval.
+- Route publish, prerequisite scan and prerequisite scaffold clicks through the
+  tracked Slack action lifecycle so `/slack/actions` acknowledges before slow
+  verification or backend work. Ephemeral denials and unexpected failures are
+  posted after acknowledgement without exposing exception details. Added a
+  separate read-only `F04 callback security` pull-request check; branch
+  protection still needs a maintainer to mark that check required. The new
+  scan/scaffold slow-backend regressions require Linux because Windows cannot
+  import the application entry point's Unix-only `fcntl` dependency. Card
+  delivery waiters and the tracked action set remain process-local; a worker
+  restart or callback routed to another worker therefore fails closed rather
+  than recovering the in-flight action. Durable cross-worker action state is
+  not introduced by this localized fix and needs an explicit deployment
+  decision.
 
 ## 2026-12-17
 

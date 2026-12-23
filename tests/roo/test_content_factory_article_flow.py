@@ -23,6 +23,18 @@ SkillExecutor = executor_module.SkillExecutor
 from roo.skills.contracts import ContentFactoryCallbackContext
 
 
+def _run_slack_action_and_drain(request):
+    """Exercise the endpoint and await its tracked background handoff."""
+    from roo import slack_action_tasks
+
+    async def invoke():
+        response = await main_module.slack_actions(request)
+        await slack_action_tasks.drain(timeout_seconds=5)
+        return response
+
+    return asyncio.run(invoke())
+
+
 def _content_factory_agent_with_identity(requester, effective=None, *, channel="C123", thread="111.222", card_id=None):
     from threading import RLock
     from roo.agent import RooAgent
@@ -1728,12 +1740,17 @@ async def test_explicit_github_scan_with_existing_scan_prompts_for_confirmation(
         user_id="U05QPB483K9",
         channel_id="C123",
         thread_ts="111.222",
+        workflow_identity_revision=4,
+        prerequisite_card_id="github-repeat-card",
     )
 
     assert isinstance(result, dict)
     assert "run another scan anyway" in result["message"].lower()
     assert posted_messages == []
     assert result["blocks"][1]["elements"][0]["action_id"] == "prerequisite_scan"
+    value = json.loads(result["blocks"][1]["elements"][0]["value"])
+    assert value["identity_revision"] == 5
+    assert value["prerequisite_card_id"] == "github-repeat-card"
     assert FakeContentFactoryClient.last_instance.repo_scan_calls == []
 
 
@@ -2307,6 +2324,7 @@ async def test_monitor_generation_returns_on_awaiting_confirmation(monkeypatch):
 def test_article_provide_topic_action_updates_message(monkeypatch):
     executor = SkillExecutor()
     updated_messages = []
+    ephemeral_messages = []
     remembered_context = []
 
     monkeypatch.setattr(
@@ -3070,7 +3088,7 @@ def test_scaffold_confirm_action_approves_scan_run_and_requeues_pending_write(mo
         async def form(self):
             return {"payload": json.dumps(payload)}
 
-    response = asyncio.run(main_module.slack_actions(FakeRequest()))
+    response = _run_slack_action_and_drain(FakeRequest())
 
     assert response.status_code == 200
     assert len(updated_messages) == 1
@@ -3160,7 +3178,7 @@ def test_scaffold_skip_action_denies_scan_run_and_clears_pending(monkeypatch):
         async def form(self):
             return {"payload": json.dumps(payload)}
 
-    response = asyncio.run(main_module.slack_actions(FakeRequest()))
+    response = _run_slack_action_and_drain(FakeRequest())
 
     assert response.status_code == 200
     assert len(updated_messages) == 1
@@ -3191,7 +3209,6 @@ def test_scaffold_confirm_action_requires_scan_run_id(monkeypatch):
         "post_message",
         lambda *args, **kwargs: posted_messages.append((args, kwargs)),
     )
-
     payload = {
         "user": {"id": "U05QPB483K9"},
         "channel": {"id": "C123"},
@@ -3220,7 +3237,7 @@ def test_scaffold_confirm_action_requires_scan_run_id(monkeypatch):
         async def form(self):
             return {"payload": json.dumps(payload)}
 
-    response = asyncio.run(main_module.slack_actions(FakeRequest()))
+    response = _run_slack_action_and_drain(FakeRequest())
 
     assert response.status_code == 200
     assert len(updated_messages) == 1
@@ -3229,10 +3246,93 @@ def test_scaffold_confirm_action_requires_scan_run_id(monkeypatch):
     assert "fresh scan result" in posted_messages[0][1]["text"]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action_id", ["prerequisite_scan", "prerequisite_scaffold"])
+async def test_prerequisite_action_acknowledges_before_slow_backend_and_drains(
+    monkeypatch, action_id,
+):
+    """Scan/scaffold clicks must use the tracked post-ack handoff."""
+    from roo import slack_action_tasks
+    from roo.skills.contracts import ContentFactoryConfirmationBinding
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+    calls = []
+    agent = _content_factory_agent_with_identity("U05QPB483K9")
+    pre_binding_revision = agent.get_thread_context("C123", "111.222")["identity_revision"]
+    card_id = f"slow-{action_id}"
+    assert agent.establish_delivered_confirmation(ContentFactoryConfirmationBinding(
+        channel_id="C123", thread_ts="111.222",
+        requested_by_slack_user_id="U05QPB483K9",
+        effective_slack_user_id="U05QPB483K9",
+        expected_identity_revision=pre_binding_revision,
+        prerequisite_card_id=card_id,
+    ))
+    # The delivered-card binding advances the trusted workflow generation.
+    # The callback must carry that post-binding revision, not the revision
+    # captured while the card was being constructed.
+    revision = agent.get_thread_context("C123", "111.222")["identity_revision"]
+
+    class SlowClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def trigger_repo_scan(self, **kwargs):
+            calls.append(("scan", kwargs))
+            started.set()
+            await release.wait()
+            return {"status": "accepted"}
+
+        async def scaffold_articles(self, **kwargs):
+            calls.append(("scaffold", kwargs))
+            started.set()
+            await release.wait()
+            return {"status_code": 200, "data": {}}
+
+    monkeypatch.setattr(main_module, "get_agent", lambda: agent)
+    monkeypatch.setattr(main_module, "get_settings", lambda: SimpleNamespace(
+        MLAI_BACKEND_URL="http://127.0.0.1:8001", ROO_API_KEY="test", MLAI_API_KEY="test",
+    ))
+    monkeypatch.setattr(backend_module, "MLAIBackendClient", SlowClient)
+    monkeypatch.setattr(slack_client_module, "get_slack_client", lambda: SimpleNamespace(
+        chat_update=lambda **kwargs: {"ok": True},
+    ))
+    monkeypatch.setattr(main_module, "post_message", lambda *args, **kwargs: {"ok": True})
+    monkeypatch.setattr(main_module, "post_ephemeral", lambda *args, **kwargs: {"ok": True})
+
+    value = {
+        "domain": "mlai.au", "channel_id": "C123", "thread_ts": "111.222",
+        "requested_by_slack_user_id": "U05QPB483K9",
+        "effective_slack_user_id": "U05QPB483K9",
+        "identity_revision": revision, "prerequisite_card_id": card_id,
+        "rescan": action_id == "prerequisite_scan",
+    }
+    payload = {
+        "user": {"id": "U05QPB483K9"}, "channel": {"id": "C123"},
+        "message": {"ts": "111.222", "thread_ts": "111.222", "text": "Prerequisite"},
+        "actions": [{"action_id": action_id, "value": json.dumps(value)}],
+    }
+
+    class FakeRequest:
+        async def form(self):
+            return {"payload": json.dumps(payload)}
+
+    response = await main_module.slack_actions(FakeRequest())
+    assert response.status_code == 200
+    assert calls == []
+    await asyncio.wait_for(started.wait(), timeout=1)
+    assert len(calls) == 1
+    release.set()
+    await slack_action_tasks.drain(timeout_seconds=1)
+
+
 def test_prerequisite_scan_action_triggers_backend_from_repeat_scan_prompt(monkeypatch):
+    from roo.skills.contracts import ContentFactoryConfirmationBinding
+
     trigger_calls = []
     updated_messages = []
     posted_messages = []
+    ephemeral_messages = []
 
     class FakeScanTriggerClient:
         def __init__(self, *args, **kwargs):
@@ -3278,6 +3378,29 @@ def test_prerequisite_scan_action_triggers_backend_from_repeat_scan_prompt(monke
         "post_message",
         lambda *args, **kwargs: posted_messages.append((args, kwargs)),
     )
+    monkeypatch.setattr(
+        main_module,
+        "post_ephemeral",
+        lambda *args, **kwargs: ephemeral_messages.append((args, kwargs)) or {"ok": True},
+    )
+
+    agent = _content_factory_agent_with_identity("U05QPB483K9")
+    revision = agent.get_thread_context("C123", "111.222")["identity_revision"]
+    card_id = "repeat-scan-card-one"
+    card = SkillExecutor()._build_existing_scan_confirmation(
+        domain="mlai.au", repo_name="MLAI-AUS-Inc/mlai-au",
+        last_scanned="2026-04-11T05:36:53.612376Z",
+        user_id="U05QPB483K9", channel_id="C123", thread_ts="111.222",
+        # The producer serializes the generation established by delivery.
+        workflow_identity_revision=revision, prerequisite_card_id=card_id,
+    )
+    assert agent.establish_delivered_confirmation(ContentFactoryConfirmationBinding(
+        channel_id="C123", thread_ts="111.222",
+        requested_by_slack_user_id="U05QPB483K9",
+        effective_slack_user_id="U05QPB483K9",
+        expected_identity_revision=revision, prerequisite_card_id=card_id,
+    ))
+    monkeypatch.setattr(main_module, "get_agent", lambda: agent)
 
     payload = {
         "user": {"id": "U05QPB483K9"},
@@ -3294,15 +3417,7 @@ def test_prerequisite_scan_action_triggers_backend_from_repeat_scan_prompt(monke
         "actions": [
             {
                 "action_id": "prerequisite_scan",
-                "value": json.dumps(
-                    {
-                        "domain": "mlai.au",
-                        "slack_user_id": "U05QPB483K9",
-                        "channel_id": "C123",
-                        "thread_ts": "111.222",
-                        "rescan": True,
-                    }
-                ),
+                "value": card["blocks"][1]["elements"][0]["value"],
             }
         ],
     }
@@ -3311,7 +3426,7 @@ def test_prerequisite_scan_action_triggers_backend_from_repeat_scan_prompt(monke
         async def form(self):
             return {"payload": json.dumps(payload)}
 
-    response = asyncio.run(main_module.slack_actions(FakeRequest()))
+    response = _run_slack_action_and_drain(FakeRequest())
 
     assert response.status_code == 200
     assert trigger_calls == [
@@ -3325,12 +3440,93 @@ def test_prerequisite_scan_action_triggers_backend_from_repeat_scan_prompt(monke
     assert posted_messages == []
     assert len(updated_messages) == 1
     assert updated_messages[0]["blocks"][-1]["elements"][0]["text"] == "✅ Scanning codebase..."
+    assert agent.get_thread_context("C123", "111.222")["prerequisite_card_id"] == card_id
+    assert agent.get_thread_context("C123", "111.222")["prerequisite_claimed"] is True
+
+    replay = _run_slack_action_and_drain(FakeRequest())
+    assert replay.status_code == 200
+    assert "can't be resumed safely" in ephemeral_messages[-1][1]["text"]
+    assert len(trigger_calls) == 1
+    assert len(updated_messages) == 1
+
+    # Returning to the same requester cannot revive the earlier delivered card.
+    agent.remember_thread_context(
+        "content-factory", "C123", "111.222",
+        requested_by_slack_user_id="UOTHER", effective_slack_user_id="UOTHER",
+    )
+    agent.remember_thread_context(
+        "content-factory", "C123", "111.222",
+        requested_by_slack_user_id="U05QPB483K9", effective_slack_user_id="U05QPB483K9",
+    )
+    stale = _run_slack_action_and_drain(FakeRequest())
+    assert stale.status_code == 200
+    assert "can't be resumed safely" in ephemeral_messages[-1][1]["text"]
+    assert len(trigger_calls) == 1
+
+    next_revision = agent.get_thread_context("C123", "111.222")["identity_revision"]
+    next_card_id = "repeat-scan-card-two"
+    next_card = SkillExecutor()._build_existing_scan_confirmation(
+        domain="mlai.au", repo_name="MLAI-AUS-Inc/mlai-au",
+        last_scanned="2026-04-11T05:36:53.612376Z",
+        user_id="U05QPB483K9", channel_id="C123", thread_ts="111.222",
+        workflow_identity_revision=next_revision,
+        prerequisite_card_id=next_card_id,
+    )
+    assert agent.establish_delivered_confirmation(ContentFactoryConfirmationBinding(
+        channel_id="C123", thread_ts="111.222",
+        requested_by_slack_user_id="U05QPB483K9",
+        effective_slack_user_id="U05QPB483K9",
+        expected_identity_revision=next_revision,
+        prerequisite_card_id=next_card_id,
+    ))
+    payload["actions"][0]["value"] = next_card["blocks"][1]["elements"][0]["value"]
+    current = _run_slack_action_and_drain(FakeRequest())
+    assert current.status_code == 200
+    assert len(trigger_calls) == 2
+
+    # A process-local context expiry may reuse the numeric revision. The
+    # previous card's unique identifier still cannot authorize this workflow.
+    agent._thread_skill_context.clear()
+    agent.remember_thread_context(
+        "content-factory", "C123", "111.222",
+        requested_by_slack_user_id="U05QPB483K9",
+        effective_slack_user_id="U05QPB483K9",
+    )
+    fresh_revision = agent.get_thread_context("C123", "111.222")["identity_revision"]
+    assert fresh_revision == revision
+    fresh_id = "repeat-scan-card-after-expiry"
+    fresh_card = SkillExecutor()._build_existing_scan_confirmation(
+        domain="mlai.au", repo_name="MLAI-AUS-Inc/mlai-au",
+        last_scanned="2026-04-11T05:36:53.612376Z",
+        user_id="U05QPB483K9", channel_id="C123", thread_ts="111.222",
+        workflow_identity_revision=fresh_revision, prerequisite_card_id=fresh_id,
+    )
+    payload["actions"][0]["value"] = fresh_card["blocks"][1]["elements"][0]["value"]
+    stale_after_expiry = _run_slack_action_and_drain(FakeRequest())
+    assert stale_after_expiry.status_code == 200
+    assert "can't be resumed safely" in ephemeral_messages[-1][1]["text"]
+    assert len(trigger_calls) == 2
+    assert agent.establish_delivered_confirmation(ContentFactoryConfirmationBinding(
+        channel_id="C123", thread_ts="111.222",
+        requested_by_slack_user_id="U05QPB483K9",
+        effective_slack_user_id="U05QPB483K9",
+        expected_identity_revision=fresh_revision, prerequisite_card_id=fresh_id,
+    ))
+    payload["actions"][0]["value"] = card["blocks"][1]["elements"][0]["value"]
+    stale_old_card = _run_slack_action_and_drain(FakeRequest())
+    assert stale_old_card.status_code == 200
+    assert "can't be resumed safely" in ephemeral_messages[-1][1]["text"]
+    assert len(trigger_calls) == 2
+    payload["actions"][0]["value"] = fresh_card["blocks"][1]["elements"][0]["value"]
+    assert _run_slack_action_and_drain(FakeRequest()).status_code == 200
+    assert len(trigger_calls) == 3
 
 
 def test_prerequisite_scan_action_rejects_conflicting_saved_identity(monkeypatch):
     trigger_calls = []
     updated_messages = []
     posted_messages = []
+    ephemeral_messages = []
     executor = SkillExecutor()
 
     class FakeScanTriggerClient:
@@ -3379,6 +3575,11 @@ def test_prerequisite_scan_action_rejects_conflicting_saved_identity(monkeypatch
     )
     monkeypatch.setattr(
         main_module,
+        "post_ephemeral",
+        lambda *args, **kwargs: ephemeral_messages.append((args, kwargs)) or {"ok": True},
+    )
+    monkeypatch.setattr(
+        main_module,
         "get_agent",
         lambda: SimpleNamespace(
             get_thread_context=lambda channel_id, thread_ts: {
@@ -3421,17 +3622,18 @@ def test_prerequisite_scan_action_rejects_conflicting_saved_identity(monkeypatch
         async def form(self):
             return {"payload": json.dumps(payload)}
 
-    response = asyncio.run(main_module.slack_actions(FakeRequest()))
+    response = _run_slack_action_and_drain(FakeRequest())
 
     assert response.status_code == 200
     assert trigger_calls == []
     assert updated_messages == []
     assert posted_messages == []
-    assert "can't be resumed safely" in json.loads(response.body)["text"]
+    assert "can't be resumed safely" in ephemeral_messages[-1][1]["text"]
 
 
 def test_prerequisite_scan_action_denies_click_from_non_requester_for_delegated_payload(monkeypatch):
     trigger_calls = []
+    ephemeral_messages = []
 
     class FakeScanTriggerClient:
         def __init__(self, *args, **kwargs):
@@ -3451,6 +3653,23 @@ def test_prerequisite_scan_action_denies_click_from_non_requester_for_delegated_
         ),
     )
     monkeypatch.setattr(backend_module, "MLAIBackendClient", FakeScanTriggerClient)
+    monkeypatch.setattr(
+        main_module,
+        "post_ephemeral",
+        lambda *args, **kwargs: ephemeral_messages.append((args, kwargs)) or {"ok": True},
+    )
+
+    from roo.skills.contracts import ContentFactoryConfirmationBinding
+    agent = _content_factory_agent_with_identity("U05QPB483K9", "U0AQV5X9G0J")
+    revision = agent.get_thread_context("C123", "111.222")["identity_revision"]
+    card_id = "delegated-ownership-card"
+    assert agent.establish_delivered_confirmation(ContentFactoryConfirmationBinding(
+        channel_id="C123", thread_ts="111.222",
+        requested_by_slack_user_id="U05QPB483K9",
+        effective_slack_user_id="U0AQV5X9G0J",
+        expected_identity_revision=revision, prerequisite_card_id=card_id,
+    ))
+    monkeypatch.setattr(main_module, "get_agent", lambda: agent)
 
     payload = {
         "user": {"id": "U0OTHER999"},
@@ -3480,12 +3699,11 @@ def test_prerequisite_scan_action_denies_click_from_non_requester_for_delegated_
         async def form(self):
             return {"payload": json.dumps(payload)}
 
-    response = asyncio.run(main_module.slack_actions(FakeRequest()))
+    response = _run_slack_action_and_drain(FakeRequest())
 
     assert response.status_code == 200
     assert trigger_calls == []
-    body = json.loads(response.body.decode())
-    assert "Only the user who requested this run" in body["text"]
+    assert "Only the user who requested this run" in ephemeral_messages[-1][1]["text"]
 
 
 @pytest.mark.parametrize(
@@ -3511,10 +3729,16 @@ def test_prerequisite_scan_action_denies_click_from_non_requester_for_delegated_
     ],
 )
 def test_prerequisite_scan_action_invalid_or_missing_identity_fails_safe(monkeypatch, value_payload):
+    ephemeral_messages = []
     monkeypatch.setattr(
         main_module,
         "get_agent",
         lambda: SimpleNamespace(get_thread_context=lambda channel_id, thread_ts: None),
+    )
+    monkeypatch.setattr(
+        main_module,
+        "post_ephemeral",
+        lambda *args, **kwargs: ephemeral_messages.append((args, kwargs)) or {"ok": True},
     )
 
     payload = {
@@ -3537,11 +3761,10 @@ def test_prerequisite_scan_action_invalid_or_missing_identity_fails_safe(monkeyp
         async def form(self):
             return {"payload": json.dumps(payload)}
 
-    response = asyncio.run(main_module.slack_actions(FakeRequest()))
+    response = _run_slack_action_and_drain(FakeRequest())
 
     assert response.status_code == 200
-    body = json.loads(response.body.decode())
-    assert "can't be resumed safely" in body["text"]
+    assert "can't be resumed safely" in ephemeral_messages[-1][1]["text"]
 
 
 def test_prerequisite_scan_action_stores_pending_intent_after_accepted(monkeypatch):
@@ -3624,7 +3847,7 @@ def test_prerequisite_scan_action_stores_pending_intent_after_accepted(monkeypat
         async def form(self):
             return {"payload": json.dumps(payload)}
 
-    response = asyncio.run(main_module.slack_actions(FakeRequest()))
+    response = _run_slack_action_and_drain(FakeRequest())
 
     assert response.status_code == 200
     pending = main_module._pending_intents["U05QPB483K9:U05QPB483K9:mlai.au"]
@@ -5199,6 +5422,7 @@ def test_scaffold_prerequisite_card_cannot_run_after_same_thread_generation_is_r
     )
     before_click = agent.get_thread_context("C123", "111.222")
     updated_messages = []
+    ephemeral_messages = []
     monkeypatch.setattr(
         slack_client_module, "get_slack_client",
         lambda: SimpleNamespace(chat_update=lambda **kwargs: updated_messages.append(kwargs)),
@@ -5206,6 +5430,12 @@ def test_scaffold_prerequisite_card_cannot_run_after_same_thread_generation_is_r
     monkeypatch.setattr(main_module, "get_settings", lambda: SimpleNamespace(
         MLAI_BACKEND_URL="http://backend.test", ROO_API_KEY="test", MLAI_API_KEY="test",
     ))
+    old_value = original_card["blocks"][1]["elements"][0]["value"]
+    monkeypatch.setattr(
+        main_module,
+        "post_ephemeral",
+        lambda *args, **kwargs: ephemeral_messages.append((args, kwargs)) or {"ok": True},
+    )
 
     old_value = original_card["blocks"][1]["elements"][0]["value"]
     def invoke_prerequisite(value, action="prerequisite_scan"):
@@ -5221,7 +5451,7 @@ def test_scaffold_prerequisite_card_cannot_run_after_same_thread_generation_is_r
         class FakeRequest:
             async def form(self):
                 return {"payload": json.dumps(payload)}
-        return asyncio.run(main_module.slack_actions(FakeRequest(), _verified=True))
+        return _run_slack_action_and_drain(FakeRequest())
 
     current_pending = main_module._remember_pending_intent(
         "UA", "example.com", intent_data={"action": "write"}, channel_id="C123",
@@ -5238,12 +5468,12 @@ def test_scaffold_prerequisite_card_cannot_run_after_same_thread_generation_is_r
     assert updated_messages == []
     assert agent.get_thread_context("C123", "111.222") == before_click
     assert original_value["identity_revision"] == original_owner["identity_revision"]
-    assert "can't be resumed safely" in json.loads(response.body)["text"]
+    assert ephemeral_messages and "can't be resumed safely" in ephemeral_messages[-1][1]["text"]
     missing_revision = dict(original_value)
     missing_revision.pop("identity_revision")
     missing_revision_response = invoke_prerequisite(json.dumps(missing_revision))
     assert missing_revision_response.status_code == 200
-    assert "can't be resumed safely" in json.loads(missing_revision_response.body)["text"]
+    assert ephemeral_messages and "can't be resumed safely" in ephemeral_messages[-1][1]["text"]
     assert scan_calls == []
     assert updated_messages == []
     assert agent.get_thread_context("C123", "111.222") == before_click
@@ -5262,6 +5492,7 @@ async def test_scaffold_card_requires_its_own_successful_generation_binding(
     from roo.skills.loader import Skill
     from roo.skills.executors import content_factory
     from roo.skills.executors.publishing_support import PublishingSupport
+    from roo import slack_action_tasks
 
     integration = {
         "connection_state": "connected", "domain_github_repo": "org/repo",
@@ -5312,7 +5543,13 @@ async def test_scaffold_card_requires_its_own_successful_generation_binding(
         MLAI_BACKEND_URL="http://127.0.0.1:8001", ROO_API_KEY="test", MLAI_API_KEY="test"))
     monkeypatch.setattr(main_module, "get_agent", lambda: agent)
     posted_errors = []
+    ephemeral_messages = []
     monkeypatch.setattr(main_module, "post_message", lambda *args, **kwargs: posted_errors.append((args, kwargs)))
+    monkeypatch.setattr(
+        main_module,
+        "post_ephemeral",
+        lambda *args, **kwargs: ephemeral_messages.append((args, kwargs)) or {"ok": True},
+    )
     monkeypatch.setattr("roo.agent.get_settings", lambda: SimpleNamespace(ROUTER_V2="on", ROUTER_MODEL="test"))
     monkeypatch.setattr("roo.agent.get_thread_messages", lambda *args: [])
     monkeypatch.setattr("roo.slack_client.get_bot_user_id", lambda: "UROO")
@@ -5358,6 +5595,10 @@ async def test_scaffold_card_requires_its_own_successful_generation_binding(
             async def form(self):
                 return {"payload": json.dumps(payload)}
         return await main_module.slack_actions(FakeRequest(), _verified=True)
+    async def click_and_drain(card):
+        response = await click(card)
+        await slack_action_tasks.drain(timeout_seconds=5)
+        return response
     first = asyncio.create_task(request())
     if scenario == "concurrent":
         second = asyncio.create_task(request())
@@ -5371,17 +5612,23 @@ async def test_scaffold_card_requires_its_own_successful_generation_binding(
     elif scenario in {"delivery_timeout", "delivery_failed"}:
         await asyncio.wait_for(first_ready.wait(), 5)
         if scenario == "delivery_timeout":
-            loop = asyncio.get_running_loop()
-            started = loop.time()
-            denied = await asyncio.wait_for(click(cards[0]), timeout=3)
-            assert loop.time() - started >= 0.9
-            assert "still being delivered" in json.loads(denied.body)["text"]
+            original_wait_for = asyncio.wait_for
+            async def force_timeout(awaitable, timeout):
+                if timeout == 1:
+                    awaitable.close()
+                    raise asyncio.TimeoutError
+                return await original_wait_for(awaitable, timeout)
+            with monkeypatch.context() as local_patch:
+                local_patch.setattr(asyncio, "wait_for", force_timeout)
+                denied = await click_and_drain(cards[0])
+            assert denied.status_code == 200
+            assert "still being delivered" in ephemeral_messages[-1][1]["text"]
             assert not first.done() and scan_calls == [] and updates == []
         release[0].set()
         await first
-        result = await click(cards[0])
+        result = await click_and_drain(cards[0])
         if scenario == "delivery_failed":
-            assert "can't be resumed safely" in json.loads(result.body)["text"]
+            assert "can't be resumed safely" in ephemeral_messages[-1][1]["text"]
             assert scan_calls == [] and updates == []
         else:
             assert result.status_code == 200 and len(scan_calls) == 1 and len(updates) == 1
@@ -5390,18 +5637,16 @@ async def test_scaffold_card_requires_its_own_successful_generation_binding(
         release[0].set()
         await first
         if scenario == "duplicate_click":
-            in_flight = asyncio.create_task(click(cards[0]))
+            assert (await click(cards[0])).status_code == 200
             await asyncio.wait_for(scan_started.wait(), 5)
-            try:
-                denied = await asyncio.wait_for(click(cards[0]), 1)
-                assert b"ephemeral" in denied.body
-            finally:
-                scan_release.set()
-                await in_flight
-            assert b"ephemeral" in (await click(cards[0])).body
+            assert (await click(cards[0])).status_code == 200
+            scan_release.set()
+            await slack_action_tasks.drain(timeout_seconds=5)
+            assert ephemeral_messages and "can't be resumed safely" in ephemeral_messages[-1][1]["text"]
+            assert (await click_and_drain(cards[0])).status_code == 200
             assert len(scan_calls) == len(updates) == 1
         else:
-            await click(cards[0])
+            assert (await click_and_drain(cards[0])).status_code == 200
             release[1].set()
             await request()
             before = dict(agent.get_thread_context("C123", "111.222"))
@@ -5421,12 +5666,14 @@ async def test_scaffold_card_requires_its_own_successful_generation_binding(
     elif scenario == "immediate_click":
         await asyncio.wait_for(first_ready.wait(), 5)
         card = cards[0]
-        click_task = asyncio.create_task(click(card))
+        click_response = await click(card)
+        assert click_response.status_code == 200
         await asyncio.sleep(0)
-        assert not click_task.done() and scan_calls == []
+        assert scan_calls == []
         release[0].set()
         await first
-        accepted = await click_task
+        await slack_action_tasks.drain(timeout_seconds=5)
+        accepted = click_response
         assert accepted.status_code == 200 and len(scan_calls) == 1
         assert len(updates) == 1
         return
@@ -5434,7 +5681,8 @@ async def test_scaffold_card_requires_its_own_successful_generation_binding(
         await asyncio.wait_for(first_ready.wait(), 5)
         release[0].set()
         await first
-        click_task = asyncio.create_task(click(cards[0]))
+        click_response = await click(cards[0])
+        assert click_response.status_code == 200
         await asyncio.wait_for(scan_started.wait(), 5)
         second = asyncio.create_task(request())
         await asyncio.wait_for(both_ready.wait(), 5)
@@ -5447,11 +5695,13 @@ async def test_scaffold_card_requires_its_own_successful_generation_binding(
         )
         before = dict(main_module._get_pending_intent("UA", "example.com", effective_slack_user_id="UA"))
         scan_release.set()
-        denied = await click_task
+        await slack_action_tasks.drain(timeout_seconds=5)
+        denied = click_response
         assert denied.status_code == 200
         assert main_module._get_pending_intent("UA", "example.com", effective_slack_user_id="UA") == before
         assert len(scan_calls) == 1
         assert posted_errors == []
+        assert ephemeral_messages and "can't be resumed safely" in ephemeral_messages[-1][1]["text"]
         return
     else:
         release[0].set()
@@ -5471,12 +5721,12 @@ async def test_scaffold_card_requires_its_own_successful_generation_binding(
     assert agent.remember_thread_context_if_generation(
         "C123", "111.222", expected_generation=generation, active_job_id="newer-job")
     before = dict(agent.get_thread_context("C123", "111.222"))
-    denied = await click(stale)
+    denied = await click_and_drain(stale)
     assert denied.status_code == 200
-    assert "can't be resumed safely" in json.loads(denied.body)["text"]
+    assert "can't be resumed safely" in ephemeral_messages[-1][1]["text"]
     assert scan_calls == [] and updates == []
     assert agent.get_thread_context("C123", "111.222") == before
-    accepted = await click(current)
+    accepted = await click_and_drain(current)
     assert accepted.status_code == 200
     assert len(scan_calls) == 1 and len(updates) == 1
 
@@ -5545,6 +5795,7 @@ def test_pending_job_cannot_cross_owners_domains_or_stages():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("action", ["scaffold_confirm", "scaffold_skip"])
 async def test_scaffold_decision_preserves_intent_replaced_during_await(monkeypatch, action):
+    from roo import slack_action_tasks
     agent = _content_factory_agent_with_identity("UA")
     monkeypatch.setattr(main_module, "get_agent", lambda: agent)
     monkeypatch.setattr(main_module, "get_settings", lambda: SimpleNamespace(
@@ -5585,6 +5836,7 @@ async def test_scaffold_decision_preserves_intent_replaced_during_await(monkeypa
             return {"payload": json.dumps(payload)}
 
     response = await main_module.slack_actions(Request(), _verified=True)
+    await slack_action_tasks.drain(timeout_seconds=5)
     assert response.status_code == 200
     assert calls == ["approve" if action == "scaffold_confirm" else "deny"]
     assert set(main_module._pending_intents_by_job) == {"new-job"}

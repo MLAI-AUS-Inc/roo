@@ -12,6 +12,7 @@ class PublishSubmissionState:
 
     outcome: str = "not_started"
     job_id: str | None = None
+    rejection_reason: str | None = None
 
     @property
     def submitted(self) -> bool:
@@ -31,8 +32,9 @@ class PublishSubmissionState:
         self.outcome = "accepted"
         self.job_id = job_id
 
-    def mark_rejected(self) -> None:
+    def mark_rejected(self, reason: str = "backend_rejected") -> None:
         self.outcome = "rejected"
+        self.rejection_reason = reason
 
     def mark_ambiguous(self) -> None:
         self.outcome = "ambiguous"

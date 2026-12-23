@@ -7504,17 +7504,24 @@ async def slack_actions(
 
     actions = payload.get("actions")
     first_action = actions[0] if isinstance(actions, list) and actions else {}
-    if isinstance(first_action, dict) and first_action.get("action_id") == "publish_content_pr":
+    first_action_id = first_action.get("action_id") if isinstance(first_action, dict) else None
+    if first_action_id in {
+        "publish_content_pr",
+        "prerequisite_scan",
+        "prerequisite_scaffold",
+        "scaffold_confirm",
+        "scaffold_skip",
+    }:
         if _is_duplicate_slack_request(request):
             return JSONResponse(status_code=200, content={})
-        start_slack_action(_run_publish_content_pr_action(request, payload))
+        start_slack_action(_run_background_content_factory_action(request, payload))
         return JSONResponse(status_code=200, content={})
 
     return await _handle_slack_action_payload(request, payload)
 
 
-async def _run_publish_content_pr_action(request: Request, payload: dict) -> None:
-    """Process signed publish clicks after the HTTP acknowledgement is sent."""
+async def _run_background_content_factory_action(request: Request, payload: dict) -> None:
+    """Process slow Content Factory clicks after HTTP acknowledgement."""
     try:
         response = await _handle_slack_action_payload(request, payload)
         if not isinstance(response, JSONResponse):
@@ -7538,7 +7545,30 @@ async def _run_publish_content_pr_action(request: Request, payload: dict) -> Non
             )
     except Exception as exc:
         # Background failures must not leak payloads, credentials, or exception text.
-        print(f"⚠️ Background Content Factory publish action failed ({exc.__class__.__name__})")
+        print(f"⚠️ Background Content Factory action failed ({exc.__class__.__name__})")
+        channel_id = (payload.get("channel") or {}).get("id")
+        user_id = (payload.get("user") or {}).get("id")
+        if channel_id and user_id:
+            try:
+                thread_ts = (payload.get("message") or {}).get("thread_ts") or (
+                    payload.get("message") or {}
+                ).get("ts")
+                await asyncio.to_thread(
+                    post_ephemeral,
+                    channel=channel_id,
+                    user=user_id,
+                    text="I couldn't complete that action. Please try again.",
+                    **({"thread_ts": thread_ts} if thread_ts else {}),
+                )
+            except Exception as notify_exc:
+                print(
+                    "⚠️ Background Content Factory failure notification failed "
+                    f"({notify_exc.__class__.__name__})"
+                )
+
+
+# Preserve the existing private helper name for integrations that imported it.
+_run_publish_content_pr_action = _run_background_content_factory_action
 
 
 async def _handle_slack_action_payload(request: Request, payload: dict):
@@ -8527,7 +8557,11 @@ async def _handle_slack_action_payload(request: Request, payload: dict):
                         "type": "context",
                         "elements": [{
                             "type": "mrkdwn",
-                            "text": "⚠️ GitHub authorization is required. Reconnect, then retry this publish action.",
+                            "text": (
+                                "⚠️ Backend connection is unavailable. Retry this publish action once the connection returns."
+                                if publish_submission.rejection_reason == "connection_unavailable"
+                                else "⚠️ GitHub authorization is required. Reconnect, then retry this publish action."
+                            ),
                         }],
                     })
                     get_slack_client().chat_update(
