@@ -6,6 +6,13 @@ are labelled as such.
 
 ## 2026-12-23
 
+- Read the current Users and teams role on each delegated coworking request.
+  Send the original requester on retries so the backend can block a new
+  charge after removal. Release the backend first. Verified 530 offline Roo
+  tests, 40 database-free backend tests and a synthetic exchange between
+  both services. The exchange allowed one booking after a grant and blocked
+  both a new request and a queued retry after removal.
+
 - Route explicit Slack `check in @member`, `check @member in` and tagged group
   check-ins through the same Points Admin check as `book @member`. Explain
   which roles qualify if Roo cannot verify the sender. Signed Slack replays

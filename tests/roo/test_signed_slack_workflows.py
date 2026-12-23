@@ -296,6 +296,7 @@ def test_channel_booking_uses_the_signed_member_and_tomorrows_date(replay, monke
         channel_id="CROOM", thread_ts=COMMAND,
     )
     payload, = replay.mutations
+    assert "admin_slack_user_id" not in payload
     assert payload["slack_user_id"] == "UACTOR" and payload["date"] == "2026-12-23"
     assert payload["operation_id"] == build_coworking_operation_id("op")
     assert dict(replay.requests[1][0].url.params) == {"slack_user_id": "UACTOR", "booking_id": BOOKING_ID}

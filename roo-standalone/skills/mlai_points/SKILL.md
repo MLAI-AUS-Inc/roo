@@ -334,7 +334,8 @@ For full admin-only actions (create, edit, cancel, approve, reject, award):
 - If 403 returned, respond with friendly denial
 
 For admin coworking check-ins:
-- Roo must fail fast unless the requester is a full Points Admin
+- Check the current sender's active Points Admin role on every request using the coworking lookup. Admin → Users and teams controls access. Never infer permissions from a previous message, a name or a cached approval.
+- Keep the requester separate from the attendee on every submission and retry so the backend can recheck access before a new charge.
 - Partner admins are report-only and cannot check people in
 - The targets are the non-Roo Slack mentions and verified MLAI Chat recipients
 - The booking date defaults to today when omitted

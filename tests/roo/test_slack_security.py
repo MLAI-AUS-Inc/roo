@@ -1031,6 +1031,7 @@ def test_signed_tagged_coworking_booking(tmp_path, monkeypatch, command, threade
     assert not scheduled
     model.assert_not_awaited()
     assert requests[0][:2] == ("GET", f"/api/v1/points/admins/{actor}/")
+    assert requests[0][2]["params"] == {"purpose": "coworking_checkin", "slack_team_id": "TMLAI"}
     assert all(ctx.acting_slack_user_id == actor and ctx.event_id == "EvBooking"
                for _, _, _, ctx in requests)
     post.assert_called_once()
@@ -1053,6 +1054,7 @@ def test_signed_tagged_coworking_booking(tmp_path, monkeypatch, command, threade
     )
     assert [path for method, path, *_ in requests if method == "POST"] == ["/api/v1/points/coworking/book/"]
     payload = requests[1][2]["json"]
+    assert payload["admin_slack_user_id"] == actor
     assert payload["slack_user_id"] == "UTHIAGO" and payload["date"] == day
     assert payload["operation_id"] == build_coworking_operation_id("op")
     if outcome == "shortfall":
