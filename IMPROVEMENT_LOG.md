@@ -4,6 +4,13 @@ A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
 
+## 2026-12-23
+
+- Explain Vibe Mentoring credit timing in the points skill and through the
+  exact command `mentoring points`. The answer uses no account or session
+  data. Passed 114 offline executor, routing, catalog and agent tests.
+  Live natural-language routing remains unverified.
+
 ## 2026-12-22
 
 - Route verified MLAI Chat posts through Public Roo's Slack handlers.

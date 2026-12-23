@@ -455,3 +455,8 @@
   thread: {last_skill: mlai-points}
   expect: {skill: mlai-points}
   tags: [paraphrase, thread, hard]
+
+- id: para-mentor-payment
+  text: "My Vibe Mentoring session ended yesterday. Where will I see the Roo credit?"
+  expect: {skill: mlai-points, action: mentoring_points}
+  tags: [paraphrase]

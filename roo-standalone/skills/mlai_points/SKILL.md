@@ -3,13 +3,14 @@ name: mlai-points
 description: Roo points, tasks, rewards and coworking
 routing:
   use_when: >
-    Points, rewards, tasks, coworking, and event discounts.
+    Points, Vibe Mentoring payouts, rewards, tasks, coworking, and event discounts.
   avoid_when: >
     Event reports, meeting rooms, GitHub, introductions.
   examples:
     - {text: "Spend points for an AI Meetup discount", action: quote_event_discount}
     - {text: "how do I earn points?", action: list_tasks}
     - {text: "what's my balance", action: balance}
+    - {text: "Do mentoring points go into my main balance?", action: mentoring_points}
     - {text: "flex my points", action: flex_points}
     - {text: "book me in for coworking tomorrow", action: book_coworking}
     - {text: "pls book me in sept 18th", action: book_coworking}
@@ -43,6 +44,8 @@ actions:
     description: List own coupons.
   - name: link_founder_account
     description: Link the user's Slack and Founder Tools accounts.
+  - name: mentoring_points
+    description: Explain mentor payment timing and missing credits without looking up a member or filing a claim.
   - name: balance
     description: Privately show the user's points balance.
   - name: flex_points

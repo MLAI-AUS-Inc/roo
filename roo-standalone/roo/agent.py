@@ -1049,6 +1049,9 @@ class RooAgent:
         if re.match(r'^(?:points|balance|my points)$', text_lower):
             return "balance"
 
+        if text_lower in {"mentoring points", "vibe mentoring points"}:
+            return "mentoring_points"
+
         # 4. Earn/Tasks shortcuts
         if re.match(
             r'^(?:points\s+earn|earn\s+points|ways\s+to\s+earn|'
@@ -1151,6 +1154,16 @@ class RooAgent:
         action = self._match_fast_path(text)
         if action is None:
             return None
+
+        if action == "mentoring_points":
+            skill = self._get_skill_by_name("mlai-points")
+            if not skill:
+                return None
+            result = await self.skill_executor.execute(
+                skill=skill, text=text, user_id=user_id, channel_id=channel_id,
+                thread_ts=thread_ts, param_overrides={"action": action}, **context_kwargs,
+            )
+            return {"message": result.message, "skill_used": "mlai-points (fast)", "data": result.data}
 
         if action in {
             "quote_event_discount", "redeem_event_discount", "list_event_redemptions",
