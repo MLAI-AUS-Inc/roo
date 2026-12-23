@@ -157,7 +157,7 @@ async def test_live_tagged_booking_after_a_refusal(live_router, sandbox):
         param_overrides={**decision.params, "action": decision.action}, event_id="EVTAGGED",
     )
     assert result.success, result.message
-    sandbox.backend.get_admin_details.assert_awaited_once_with(ACTOR)
+    sandbox.backend.get_admin_details.assert_awaited_once_with(ACTOR, coworking_checkin=True)
     sandbox.booking.assert_awaited_once()
     args = sandbox.booking.call_args.kwargs
     assert args["admin_checkin"] is True and args["target_user_id"] == "USMOKEGUEST"

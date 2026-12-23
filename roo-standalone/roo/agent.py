@@ -1062,13 +1062,17 @@ class RooAgent:
         if re.match(r'^(?:points\s+rewards|rewards)$', text_lower):
             return "list_rewards"
 
-        # A single explicit Slack mention selects the existing Points Admin
-        # check-in. Do not let a previous conversational refusal decide access.
-        member = r"<@[UW][A-Z0-9]+>"
+        # Let the Points Admin check decide access, even after a refusal in
+        # the thread. Bare "book" takes one mention. Groups and "check" need
+        # an explicit "in" so a lookup like "check @member" cannot book a desk.
+        member = r"(?-i:<@[UW][A-Z0-9]+>)"  # Slack IDs remain case-sensitive.
+        attendees = rf"{member}(?:(?:, ?| (?:and )?){member})*"
+        check_in = rf"(?:book|check) (?:in {attendees}|{attendees} in)"
         if re.fullmatch(
-            rf"(?i:book) (?:{member}(?: (?i:in))?|(?i:in) {member})"
-            r"(?i: (?:for |on )?(?:today|tomorrow|\d{4}-\d{2}-\d{2}))?[.!]?",
+            rf"(?:please )?(?:book {member}|{check_in})(?: for coworking)?"
+            r"(?: (?:for |on )?(?:today|tomorrow|\d{4}-\d{2}-\d{2}))?(?: please)?[.!]?",
             text.strip(),
+            re.IGNORECASE | re.ASCII,
         ):
             return "admin_checkin_coworking"
 

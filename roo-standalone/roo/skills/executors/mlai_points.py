@@ -2699,7 +2699,8 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
         thread_ts: Optional[str],
     ) -> Any:
         """Check tagged members in as a full Points Admin."""
-        admin_details = await client.get_admin_details(user_id)
+        # Never use the cached is_admin() result for a check-in.
+        admin_details = await client.get_admin_details(user_id, coworking_checkin=True)
         # The actor-scoped endpoint returns active rows only. Reject contradictory
         # identity or status fields before recording an intent for another member.
         if (
@@ -2707,7 +2708,12 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
             or admin_details.get("is_active", True) is not True
             or admin_details.get("slack_user_id", user_id) != user_id
         ):
-            return self._full_points_admin_denial(admin_details, "check people in for coworking")
+            if self._points_admin_role(admin_details) == "partner":
+                return self._full_points_admin_denial(admin_details, "check people in for coworking")
+            return (
+                "I couldn't verify a full Points Admin role for your Slack account. "
+                "Active admins, committee members and portfolio leads can check in other members."
+            )
 
         if len(profile_targets) + len(target_slack_ids) > 1:
             return await self._book_coworking_many_for_admin(
@@ -3302,6 +3308,7 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
                 target_user_id,
                 booking_date,
                 channel_id,
+                **({"admin_slack_user_id": requested_by_user_id} if admin_checkin else {}),
                 operation_id=build_coworking_operation_id(
                     str(leased_intent["idempotency_key"])
                 ),

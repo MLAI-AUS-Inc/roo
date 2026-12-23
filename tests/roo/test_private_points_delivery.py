@@ -730,7 +730,7 @@ class CoworkingClient:
     def __init__(self, *, balance=9):
         self.balance = balance
 
-    async def book_coworking(self, slack_user_id, booking_date, slack_channel_id=None, *, operation_id=None):
+    async def book_coworking(self, slack_user_id, booking_date, slack_channel_id=None, *, operation_id=None, admin_slack_user_id=None):
         return {
             "id": "00000000-0000-4000-8000-000000000003",
             "date": booking_date,
