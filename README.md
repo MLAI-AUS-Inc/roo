@@ -428,13 +428,22 @@ default). Roo announces awards in the thread after the points service confirms
 them.
 
 Roo classifies a member’s top-level post using GPT-6 Luna, their Slack caption,
-and event titles and dates from [MLAI’s public Luma calendar](https://luma.com/mlai_au).
-It reads up to 40 events that ended in the past 60 days and caches the calendar for
-10 minutes. Every top-level post takes exactly one of two paths:
+and public listings from [Australian AI](https://luma.com/australian-ai) and
+[MLAI](https://luma.com/mlai_au). The public iCalendar feeds use no API keys.
+Roo verifies each calendar name, caches each successful read for 10 minutes
+and retries a failed source independently. For shared event UIDs, Australian AI
+takes priority. Of events that ended in the last 60 days, Roo prioritises those
+with MLAI host or title evidence when picking up to 40 for the classifier.
 
-- **Reward path.** A recap the model matches to an MLAI-hosted event (Luma host MLAI,
-  or MLAI in the event title) that ended in the last 60 days on MLAI's Luma calendar
-  opens one Points Admin review. Naming MLAI without a calendar match is not enough.
+Keep `LUMA_LEGACY_SYNC_ENABLED=true` (the default) until the final older
+MLAI event has cleared its 60-day reward window. Set this repository variable
+to `false` and redeploy Public Roo to stop reading the older feed. Attendee
+reports and ticket discounts use mlai-backend's calendar settings separately.
+
+Each top-level post follows one of two paths.
+
+- **Reward path.** A recap matching an MLAI-hosted event (Luma host MLAI or MLAI
+  in the event title) opens one Points Admin review. Naming MLAI without a calendar match is not enough.
   A Slack link preview counts only if it also names MLAI or the event. It is never charged.
 - **Paid path.** Everything else is charged as a boost (8 Roo points, 4 with an
   approved monthly update; thread replies are free). That includes posts asking for

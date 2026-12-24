@@ -33,7 +33,7 @@ actions:
 
 # Luma Events Skill
 
-This skill lets Roo report on approved Luma guests for recent MLAI calendar events. CSV files are uploaded only when the user explicitly asks for CSVs, exports, guest lists, or attendee lists.
+The backend checks which events the connected Australian AI and MLAI calendars can manage. Roo reports approved guests for those events. A public listing alone grants no access to guests. CSV files are uploaded only when the user explicitly asks for CSVs, exports, guest lists, or attendee lists.
 
 ## Capabilities
 

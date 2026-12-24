@@ -80,7 +80,7 @@ class LumaEventsExecutor(BackendErrors, SkillExecutorInterface):
                     "`committee`, or `partner` role to access Luma attendee data. 🔒"
                 )
             if status_code == 503:
-                return detail or "Luma isn't configured in mlai-backend yet. Ask the team to set `LUMA_API_KEY` there."
+                return detail or "Ask the team to check the Luma calendar connections in mlai-backend."
             if status_code == 429:
                 return detail or "Luma rate-limited the report. Try again in a minute."
             return detail or f"mlai-backend returned HTTP {status_code} for the Luma report."
@@ -89,7 +89,7 @@ class LumaEventsExecutor(BackendErrors, SkillExecutorInterface):
         if not events:
             if event_date:
                 return f"I couldn't find an ended Luma event on {event_date}."
-            return "I couldn't find any ended Luma events on the configured MLAI calendar."
+            return "I couldn't find any ended Luma events on the connected calendars."
 
         uploaded = []
         if include_csv:
