@@ -8,6 +8,8 @@ import asyncio
 import json
 import re
 import time
+from threading import RLock
+from uuid import uuid4
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Dict, Any, List
@@ -26,6 +28,7 @@ from .community import intake
 from .community.tone import requires_plain_reply
 from .community.snapshot import Snapshot as ConversationSnapshot
 from .config import get_settings
+from .content_factory_identity import resolve_content_factory_identity_context
 from .content_intent import (
     extract_content_factory_delegation,
     extract_domain,
@@ -47,6 +50,10 @@ from .logging_safety import (
 )
 from .skills.loader import Skill, load_skills, load_skill_report
 from .skills.executor import SkillExecutor
+from .skills.contracts import (
+    ContentFactoryCallbackContext,
+    ContentFactoryConfirmationBinding,
+)
 from .thread_awards import is_thread_award_request
 from .slack_client import get_thread_messages
 from .request_context import (
@@ -112,6 +119,7 @@ class RooAgent:
             raise ValueError("Enabled skills have no execution binding: " + ", ".join(sorted(unbound)))
         self.skill_executor = SkillExecutor()
         self._thread_skill_context: Dict[str, Dict[str, Any]] = {}
+        self._thread_context_lock = RLock()
         self._admin_routing_skill: Optional[Skill] = None
 
         print(f"🦘 RooAgent initialized with {len(self.skills)} skills:")
@@ -145,6 +153,23 @@ class RooAgent:
         validate_identity(requester_id=user_id, workspace_id=kwargs.get("slack_team_id"),
                           channel_id=channel_id, thread_ts=thread_ts,
                           context=request_context, actor_context=actor)
+        callback_context = kwargs.get("callback_context")
+        verified_confirmation = (
+            isinstance(callback_context, ContentFactoryCallbackContext)
+            and callback_context.confirmed is True
+            and isinstance(callback_context.confirmed_action, str)
+            and bool(callback_context.confirmed_action)
+            and isinstance(callback_context.confirmed_params, dict)
+            and callback_context.requester_id == user_id
+            and callback_context.channel_id == channel_id
+            and callback_context.thread_ts == thread_ts
+        )
+        if isinstance(callback_context, ContentFactoryCallbackContext) and callback_context.confirmed and not verified_confirmation:
+            return {
+                "message": "The confirmed action is invalid or stale. Please start again from the original Content Factory message.",
+                "skill_used": "content-factory",
+                "data": {"error": "invalid_confirmed_action"},
+            }
         if request_context is not None:
             if (kwargs.get("current_message_ts") and request_context.current_message_ts
                     and kwargs["current_message_ts"] != request_context.current_message_ts):
@@ -161,7 +186,7 @@ class RooAgent:
         # Validate before mention-cleaning can resolve the bot identity.
         routing_started_at = time.monotonic()
         implicit_addressing = bool(kwargs.get("implicit_addressing"))
-        if is_thread_award_request(text):
+        if is_thread_award_request(text) and not verified_confirmation:
             if implicit_addressing:
                 return self._implicit_action_blocked("mlai-points", "award_thread_points")
             if self._surface != "public" or not self._get_skill_by_name("mlai-points"):
@@ -173,6 +198,7 @@ class RooAgent:
             )
         clean_text = self._clean_mention(text)
         thread_context = self._get_thread_context(channel_id, thread_ts)
+        identity_revision = int((thread_context or {}).get("identity_revision", 0))
         stripped_text, delegation = extract_content_factory_delegation(clean_text)
         requested_by_slack_user_id = user_id
         effective_slack_user_id = user_id
@@ -203,6 +229,18 @@ class RooAgent:
                 requested_by_slack_user_id = sticky_requested_by_slack_user_id
             if sticky_effective_slack_user_id:
                 effective_slack_user_id = sticky_effective_slack_user_id
+
+        if verified_confirmation:
+            # An intervening routing hint must not change the verified delegate.
+            effective_slack_user_id = callback_context.effective_slack_user_id or user_id
+            if callback_context.confirmation_card_id and (
+                not thread_context
+                or thread_context.get("prerequisite_card_id") != callback_context.confirmation_card_id
+                or thread_context.get("requested_by_slack_user_id") != user_id
+                or thread_context.get("effective_slack_user_id") != effective_slack_user_id
+            ):
+                return {"message": "This confirmation is stale. Please start again.",
+                        "skill_used": "content-factory", "data": {"error": "invalid_confirmed_action"}}
 
         is_delegated_content_factory_request = (
             requested_by_slack_user_id != effective_slack_user_id
@@ -260,7 +298,7 @@ class RooAgent:
                 )
 
         # 1. Try Fast Path (Direct Command Execution)
-        fast_action = self._match_fast_path(clean_text)
+        fast_action = None if verified_confirmation else self._match_fast_path(clean_text)
         if request_context is None:
             metadata = ChannelMetadata()
             # Only the established Slack actor boundary authorizes new enrichment.
@@ -295,10 +333,10 @@ class RooAgent:
         # A native Slack check-in must retain the signed actor and current mention.
         # Leave bridged requests on the path that carries verified profile targets.
         fast_result = None
-        if fast_action != "admin_checkin_coworking" or (
+        if not verified_confirmation and (fast_action != "admin_checkin_coworking" or (
             actor and actor.slack_team_id and actor.event_id and actor.acting_slack_user_id
             and self._surface == "public" and kwargs.get("verified_bridge_context") is None
-        ):
+        )):
             fast_result = await self._try_fast_path(
                 clean_text, user_id, channel_id, thread_ts, request_context=request_context,
             )
@@ -322,10 +360,20 @@ class RooAgent:
         # Contain failures at the routing boundary, before any skill dispatch.
         # Cancellation still propagates: asyncio.CancelledError is BaseException.
         try:
-            v2_decision = await self._route_v2(
-                clean_text, thread_history, channel_id, thread_ts, kwargs.get("event_files"),
-                request_context=request_context,
-            )
+            if verified_confirmation:
+                # The signed, owner-checked Slack boundary captured this action
+                # and its declared arguments when it issued the button. A new
+                # model route is descriptive input and cannot rewrite that intent.
+                v2_decision = RouteDecision(
+                    skill="content-factory",
+                    action=callback_context.confirmed_action,
+                    params=dict(callback_context.confirmed_params),
+                )
+            else:
+                v2_decision = await self._route_v2(
+                    clean_text, thread_history, channel_id, thread_ts, kwargs.get("event_files"),
+                    request_context=request_context,
+                )
         except Exception as exc:
             v2_decision = router_error_decision(classify_router_error(exc))
         if not isinstance(v2_decision, RouteDecision) or v2_decision.source not in ("router", "error"):
@@ -449,34 +497,51 @@ class RooAgent:
                 workflow=(
                     v2_decision.action if skill.name == "content-factory" else None
                 ),
-                requested_by_slack_user_id=(
-                    requested_by_slack_user_id
-                    if skill.name == "content-factory" and is_delegated_content_factory_request
-                    else None
-                ),
-                effective_slack_user_id=(
-                    effective_slack_user_id
-                    if skill.name == "content-factory" and is_delegated_content_factory_request
-                    else None
-                ),
             )
             effective_param_overrides = dict(param_overrides or {})
-            if v2_decision.skill == skill.name:
+            if verified_confirmation:
+                effective_param_overrides = {
+                    "action": callback_context.confirmed_action,
+                    **dict(callback_context.confirmed_params),
+                }
+            elif v2_decision.skill == skill.name:
                 effective_param_overrides = {
                     **self._v2_param_overrides(v2_decision, thread_context),
                     **effective_param_overrides,
                 }
-            if skill.name == "content-factory":
-                effective_param_overrides = {
-                    **effective_param_overrides,
-                }
-                if is_delegated_content_factory_request:
-                    effective_param_overrides = {
-                        "requested_by_slack_user_id": requested_by_slack_user_id,
-                        "effective_slack_user_id": effective_slack_user_id,
-                        **effective_param_overrides,
-                    }
             execution_kwargs = dict(kwargs)
+            execution_kwargs.pop("callback_context", None)
+            execution_kwargs.pop("content_factory_identity", None)
+            prerequisite_card_id = uuid4().hex if skill.name in {"content-factory", "github-integration"} else None
+            card_delivery_event = None
+            if skill.name in {"content-factory", "github-integration"}:
+                # A prerequisite button must name the generation that will be
+                # bound if this request's confirmation is delivered. This is
+                # runtime state from the saved thread context, never an action
+                # parameter or caller-provided metadata value.
+                execution_kwargs["content_factory_workflow_identity_revision"] = identity_revision
+                execution_kwargs["content_factory_prerequisite_card_id"] = prerequisite_card_id
+            callback_context = kwargs.get("callback_context")
+            if "confirmation_delivery_mode" in kwargs:
+                execution_kwargs["confirmation_delivery_mode"] = kwargs["confirmation_delivery_mode"]
+            if (
+                skill.name == "content-factory"
+                and isinstance(callback_context, ContentFactoryCallbackContext)
+            ):
+                # The Slack action boundary has already resolved this callback
+                # against the saved workflow owner. Its verified identity must
+                # survive unrelated routing-hint changes in the thread.
+                execution_kwargs["content_factory_identity"] = resolve_content_factory_identity_context(
+                    requester_slack_user_id=user_id,
+                    requested_by_slack_user_id=callback_context.requester_id,
+                    effective_slack_user_id=callback_context.effective_slack_user_id,
+                )
+            elif skill.name == "content-factory" and is_delegated_content_factory_request:
+                execution_kwargs["content_factory_identity"] = resolve_content_factory_identity_context(
+                    requester_slack_user_id=user_id,
+                    requested_by_slack_user_id=requested_by_slack_user_id,
+                    effective_slack_user_id=effective_slack_user_id,
+                )
             execution_thread_history = thread_history
             if skill.name in {"mlai-data-query", "linear-channel-issues"}:
                 # Only the Linear channel reader needs paginated history to
@@ -513,23 +578,123 @@ class RooAgent:
                 )
                 execution_thread_history = slack_context.get("messages") or thread_history
                 execution_kwargs["slack_context"] = slack_context
-            result = await self.skill_executor.execute(
-                skill=skill,
-                text=clean_text,
-                user_id=user_id,
-                channel_id=channel_id,
-                thread_ts=thread_ts,
-                thread_history=execution_thread_history,
-                param_overrides=effective_param_overrides or None,
-                request_context=request_context,
-                **execution_kwargs
-            )
+            if prerequisite_card_id and channel_id and thread_ts:
+                card_delivery_event = asyncio.Event()
+                if not hasattr(self, "_pending_content_factory_card_deliveries"):
+                    self._pending_content_factory_card_deliveries = {}
+                self._pending_content_factory_card_deliveries[prerequisite_card_id] = card_delivery_event
+            try:
+                result = await self.skill_executor.execute(
+                    skill=skill,
+                    text=clean_text,
+                    user_id=user_id,
+                    channel_id=channel_id,
+                    thread_ts=thread_ts,
+                    thread_history=execution_thread_history,
+                    param_overrides=effective_param_overrides or None,
+                    request_context=request_context,
+                    callback_context=(
+                        kwargs.get("callback_context")
+                        if skill.name == "content-factory"
+                        else None
+                    ),
+                    **execution_kwargs
+                )
+            except BaseException:
+                if card_delivery_event is not None:
+                    self._pending_content_factory_card_deliveries.pop(prerequisite_card_id, None)
+                    card_delivery_event.set()
+                raise
+            try:
+                content_factory_workflow_generation = None
+                if (
+                    skill.name == "content-factory"
+                    and thread_context
+                    and thread_context.get("requested_by_slack_user_id") == requested_by_slack_user_id
+                    and thread_context.get("effective_slack_user_id") == effective_slack_user_id
+                ):
+                    content_factory_workflow_generation = {
+                        "requested_by_slack_user_id": requested_by_slack_user_id,
+                        "effective_slack_user_id": effective_slack_user_id,
+                        "identity_revision": identity_revision,
+                    }
+                identity_binding = None
+                content_factory_workflow_generation = None
+                if (
+                    skill.name == "content-factory"
+                    and thread_context
+                    and thread_context.get("requested_by_slack_user_id") == requested_by_slack_user_id
+                    and thread_context.get("effective_slack_user_id") == effective_slack_user_id
+                ):
+                    content_factory_workflow_generation = {
+                        "requested_by_slack_user_id": requested_by_slack_user_id,
+                        "effective_slack_user_id": effective_slack_user_id,
+                        "identity_revision": identity_revision,
+                    }
+                workflow_identity_bound = False
+                if (
+                    skill.name == "content-factory"
+                    and v2_decision.action in {"scan", "scaffold", "research", "write"}
+                    and (kwargs.get("callback_context") is None or verified_confirmation)
+                    and channel_id and thread_ts
+                    and (
+                        getattr(result, "workflow_established", False) is True
+                        or getattr(result, "workflow_confirmation_delivered", False) is True
+                    )
+                ):
+                    identity_binding = ContentFactoryConfirmationBinding(
+                        channel_id=channel_id, thread_ts=thread_ts,
+                        requested_by_slack_user_id=requested_by_slack_user_id,
+                        effective_slack_user_id=effective_slack_user_id,
+                        expected_identity_revision=identity_revision,
+                        price_confirmation_tokens=self._price_confirmation_tokens(result.blocks),
+                        prerequisite_card_id=prerequisite_card_id,
+                    )
+                    # Backend-established work is independent of notification
+                    # delivery. A direct card, however, must have been delivered.
+                    if self.bind_content_factory_workflow(identity_binding):
+                        workflow_identity_bound = True
+                        content_factory_workflow_generation = {
+                            "requested_by_slack_user_id": requested_by_slack_user_id,
+                            "effective_slack_user_id": effective_slack_user_id,
+                            "identity_revision": identity_revision + 1,
+                        }
+                confirmation_binding = None
+                if (
+                    skill.name in {"content-factory", "github-integration"}
+                    and (skill.name != "github-integration" or v2_decision.action == "scan")
+                    and v2_decision.action in {"scan", "scaffold", "research", "write"}
+                    and (kwargs.get("callback_context") is None or verified_confirmation)
+                    and getattr(result, "workflow_confirmation_pending", False) is True
+                    and kwargs.get("confirmation_delivery_mode") != "none"
+                    and not workflow_identity_bound
+                    and result.blocks and channel_id and thread_ts
+                ):
+                    confirmation_binding = ContentFactoryConfirmationBinding(
+                        channel_id=channel_id, thread_ts=thread_ts,
+                        requested_by_slack_user_id=requested_by_slack_user_id,
+                        effective_slack_user_id=effective_slack_user_id,
+                        expected_identity_revision=identity_revision,
+                        price_confirmation_tokens=self._price_confirmation_tokens(result.blocks),
+                        prerequisite_card_id=prerequisite_card_id,
+                    )
+                    content_factory_workflow_generation = {
+                        "requested_by_slack_user_id": requested_by_slack_user_id,
+                        "effective_slack_user_id": effective_slack_user_id,
+                        "identity_revision": identity_revision + 1,
+                    }
+            finally:
+                if card_delivery_event is not None:
+                    self._pending_content_factory_card_deliveries.pop(prerequisite_card_id, None)
+                    card_delivery_event.set()
             return {
                 "message": result.message,
                 "skill_used": skill.name,
                 "data": result.data,
                 "blocks": result.blocks,
                 "suppress_post": result.suppress_post,
+                "confirmation_binding": confirmation_binding,
+                "content_factory_workflow_generation": content_factory_workflow_generation,
             }
         else:
             if getattr(self, "_surface", "public") == "admin":
@@ -580,32 +745,164 @@ class RooAgent:
         active_job_id: Optional[str] = None,
         requested_by_slack_user_id: Optional[str] = None,
         effective_slack_user_id: Optional[str] = None,
+        prerequisite_card_id: Optional[str] = None,
     ) -> None:
         """Persist recent thread routing context so follow-ups stay on the right skill."""
         thread_key = self._thread_key(channel_id, thread_ts)
         if not thread_key or not skill_name:
             return
 
-        existing = self._thread_skill_context.get(thread_key, {})
-        self._thread_skill_context[thread_key] = {
-            "skill_name": skill_name or existing.get("skill_name"),
-            "domain": domain if domain is not None else existing.get("domain"),
-            "workflow": workflow if workflow is not None else existing.get("workflow"),
-            "active_job_id": (
-                active_job_id if active_job_id is not None else existing.get("active_job_id")
-            ),
-            "requested_by_slack_user_id": (
-                requested_by_slack_user_id
-                if requested_by_slack_user_id is not None
-                else existing.get("requested_by_slack_user_id")
-            ),
-            "effective_slack_user_id": (
-                effective_slack_user_id
-                if effective_slack_user_id is not None
-                else existing.get("effective_slack_user_id")
-            ),
-            "updated_at": datetime.now(timezone.utc),
-        }
+        with self._thread_context_guard():
+            existing = self._thread_skill_context.get(thread_key, {})
+            self._thread_skill_context[thread_key] = {
+                "skill_name": skill_name or existing.get("skill_name"),
+                "domain": domain if domain is not None else existing.get("domain"),
+                "workflow": workflow if workflow is not None else existing.get("workflow"),
+                "active_job_id": (
+                    active_job_id if active_job_id is not None else existing.get("active_job_id")
+                ),
+                "requested_by_slack_user_id": (
+                    requested_by_slack_user_id
+                    if requested_by_slack_user_id is not None
+                    else existing.get("requested_by_slack_user_id")
+                ),
+                "effective_slack_user_id": (
+                    effective_slack_user_id
+                    if effective_slack_user_id is not None
+                    else existing.get("effective_slack_user_id")
+                ),
+                "identity_revision": int(existing.get("identity_revision", 0)) + (
+                    1 if requested_by_slack_user_id is not None or effective_slack_user_id is not None else 0
+                ),
+                "prerequisite_claimed": (
+                    False if requested_by_slack_user_id is not None or effective_slack_user_id is not None
+                    else existing.get("prerequisite_claimed", False)
+                ),
+                "prerequisite_card_id": (
+                    prerequisite_card_id
+                    if requested_by_slack_user_id is not None or effective_slack_user_id is not None
+                    else existing.get("prerequisite_card_id")
+                ),
+                "updated_at": datetime.now(timezone.utc),
+            }
+
+    def claim_content_factory_prerequisite(
+        self, channel_id: str, thread_ts: str, card_id: str,
+    ) -> bool:
+        """Only one click may act on a delivered prerequisite, including Cancel."""
+        with self._thread_context_guard():
+            current = self._get_thread_context(channel_id, thread_ts)
+            if (not current or not card_id or current.get("prerequisite_card_id") != card_id
+                    or current.get("prerequisite_claimed")):
+                return False
+            current["prerequisite_claimed"] = True
+            return True
+
+    def remember_thread_context_if_generation(
+        self,
+        channel_id: Optional[str],
+        thread_ts: Optional[str],
+        *,
+        expected_generation: Dict[str, Any],
+        domain: Optional[str] = None,
+        workflow: Optional[str] = None,
+        active_job_id: Optional[str] = None,
+    ) -> bool:
+        """Update workflow details only while their captured owner generation is current."""
+        thread_key = self._thread_key(channel_id, thread_ts)
+        if not thread_key or not isinstance(expected_generation, dict):
+            return False
+
+        with self._thread_context_guard():
+            current = self._get_thread_context(channel_id, thread_ts)
+            if not current or any(
+                current.get(key) != expected_generation.get(key)
+                for key in (
+                    "requested_by_slack_user_id", "effective_slack_user_id", "identity_revision",
+                )
+            ):
+                return False
+
+            updated = dict(current)
+            updated["skill_name"] = "content-factory"
+            if domain is not None:
+                updated["domain"] = domain
+            if workflow is not None:
+                updated["workflow"] = workflow
+            if active_job_id is not None:
+                updated["active_job_id"] = active_job_id
+            # This records progress inside the same workflow generation. Only a
+            # new identity establishment advances identity_revision.
+            updated["updated_at"] = datetime.now(timezone.utc)
+            self._thread_skill_context[thread_key] = updated
+            return True
+
+    def establish_delivered_confirmation(
+        self, binding: ContentFactoryConfirmationBinding,
+    ) -> bool:
+        """Commit a local button's owner after Slack confirms its delivery."""
+        return self.bind_content_factory_workflow(binding)
+
+    @staticmethod
+    def _price_confirmation_tokens(blocks) -> tuple[str, ...]:
+        from .content_factory_pricing import confirmation_tokens
+        return tuple(confirmation_tokens(blocks or []))
+
+    def consume_content_factory_card(
+        self, binding: ContentFactoryConfirmationBinding,
+    ) -> bool:
+        """Retire a bound card before a repeat operation can reach the backend."""
+        if not isinstance(binding, ContentFactoryConfirmationBinding) or not binding.prerequisite_card_id:
+            return False
+        with self._thread_context_guard():
+            current = self._get_thread_context(binding.channel_id, binding.thread_ts)
+            if not current or any((
+                current.get("requested_by_slack_user_id") != binding.requested_by_slack_user_id,
+                current.get("effective_slack_user_id") != binding.effective_slack_user_id,
+                current.get("identity_revision") != binding.expected_identity_revision,
+                current.get("prerequisite_card_id") != binding.prerequisite_card_id,
+            )):
+                return False
+            self.remember_thread_context(
+                "content-factory", binding.channel_id, binding.thread_ts,
+                requested_by_slack_user_id=binding.requested_by_slack_user_id,
+                effective_slack_user_id=binding.effective_slack_user_id,
+            )
+            return True
+
+    @staticmethod
+    def _price_confirmation_tokens(blocks) -> tuple[str, ...]:
+        from .content_factory_pricing import confirmation_tokens
+        return tuple(confirmation_tokens(blocks or []))
+
+    def bind_content_factory_workflow(
+        self, binding: ContentFactoryConfirmationBinding,
+    ) -> bool:
+        """Apply a verified identity transition only at its captured revision."""
+        if not isinstance(binding, ContentFactoryConfirmationBinding):
+            return False
+        with self._thread_context_guard():
+            current = self._get_thread_context(binding.channel_id, binding.thread_ts)
+            if int((current or {}).get("identity_revision", 0)) != binding.expected_identity_revision:
+                return False
+            if binding.price_confirmation_tokens:
+                from .content_factory_pricing import bind_confirmation_workflow_generation
+                try:
+                    bind_confirmation_workflow_generation(
+                        binding.price_confirmation_tokens,
+                        requested_by_slack_user_id=binding.requested_by_slack_user_id,
+                        effective_slack_user_id=binding.effective_slack_user_id,
+                        identity_revision=binding.expected_identity_revision + 1,
+                    )
+                except ValueError:
+                    return False
+            self.remember_thread_context(
+                "content-factory", binding.channel_id, binding.thread_ts,
+                requested_by_slack_user_id=binding.requested_by_slack_user_id,
+                effective_slack_user_id=binding.effective_slack_user_id,
+                prerequisite_card_id=binding.prerequisite_card_id,
+            )
+            return True
 
     def _remember_selected_skill(
         self,
@@ -647,16 +944,17 @@ class RooAgent:
         if not thread_key:
             return None
 
-        context = self._thread_skill_context.get(thread_key)
-        if not context:
-            return None
+        with self._thread_context_guard():
+            context = self._thread_skill_context.get(thread_key)
+            if not context:
+                return None
 
-        updated_at = context.get("updated_at")
-        if not updated_at or datetime.now(timezone.utc) - updated_at > THREAD_CONTEXT_TTL:
-            self._thread_skill_context.pop(thread_key, None)
-            return None
+            updated_at = context.get("updated_at")
+            if not updated_at or datetime.now(timezone.utc) - updated_at > THREAD_CONTEXT_TTL:
+                self._thread_skill_context.pop(thread_key, None)
+                return None
 
-        return context
+            return context
 
     def get_thread_context(
         self,
@@ -665,6 +963,13 @@ class RooAgent:
     ) -> Optional[Dict[str, Any]]:
         """Return remembered thread context for callers outside the agent."""
         return self._get_thread_context(channel_id, thread_ts)
+
+    def _thread_context_guard(self):
+        lock = getattr(self, "_thread_context_lock", None)
+        if lock is None:
+            lock = RLock()
+            self._thread_context_lock = lock
+        return lock
 
     def _get_skill_by_name(self, skill_name: str) -> Optional[Skill]:
         return next((skill for skill in self.skills if skill.name == skill_name), None)
@@ -1001,8 +1306,8 @@ class RooAgent:
         ):
             if thread_context.get("domain") and not params.get("domain"):
                 params["domain"] = thread_context["domain"]
-            if decision.action == "publish_pr" and thread_context.get("active_job_id"):
-                params.setdefault("job_id", thread_context["active_job_id"])
+            # Resolve the source bundle in the backend. active_job_id can be a
+            # child publishing run and is not an authoritative source job.
         return params
 
 

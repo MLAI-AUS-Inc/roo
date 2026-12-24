@@ -1,0 +1,46 @@
+name: F04 callback security
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  callback-security:
+    name: callback-security
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DEBUG: "False"
+      PYTHONUTF8: "1"
+      SLACK_BOT_TOKEN: test
+      SLACK_SIGNING_SECRET: test
+      OPENAI_API_KEY: test
+      MLAI_BACKEND_URL: http://127.0.0.1:8001
+      ROO_API_KEY: test
+      MLAI_API_KEY: test
+      INTERNAL_API_KEY: test
+      FOUNDER_TOOLS_LINK_ORIGINS: https://mlai.au
+    steps:
+      - name: Check out the pull request
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: roo-standalone/requirements.txt
+
+      - name: Install Roo requirements
+        run: python -m pip install -r roo-standalone/requirements.txt
+
+      - name: Run callback security regressions
+        working-directory: roo-standalone
+        run: python -m pytest ../tests/roo/test_content_factory_callback_security.py -q
+
+      - name: Run Content Factory article-flow regressions
+        working-directory: roo-standalone
+        run: python -m pytest ../tests/roo/test_content_factory_article_flow.py -q

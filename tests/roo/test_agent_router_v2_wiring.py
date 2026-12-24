@@ -10,10 +10,6 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str((Path(__file__).resolve().parents[2] / "roo-standalone")))
 sys.modules.setdefault("frontmatter", SimpleNamespace(load=lambda *args, **kwargs: None))
-fake_executor_module = types.ModuleType("roo.skills.executor")
-fake_executor_module.SkillExecutor = type("SkillExecutor", (), {})
-fake_executor_module.SkillResult = type("SkillResult", (), {})
-sys.modules.setdefault("roo.skills.executor", fake_executor_module)
 
 from roo.agent import RooAgent
 from roo.router import RouteDecision
@@ -388,8 +384,718 @@ def test_v2_on_content_factory_thread_post_fill(monkeypatch):
     assert captured["param_overrides"] == {
         "action": "publish_pr",
         "domain": "birdpsychology.com.au",
-        "job_id": "job-42",
     }
+
+
+@pytest.mark.parametrize("execution_succeeds", [True, False])
+@pytest.mark.parametrize("callback_driven", [False, True])
+def test_new_content_factory_workflow_rebinds_only_after_success(
+    monkeypatch, execution_succeeds, callback_driven,
+):
+    from roo.skills.contracts import ContentFactoryCallbackContext
+    agent = _make_agent()
+    agent.remember_thread_context(
+        "content-factory", "C123", "1.2", workflow="write",
+        requested_by_slack_user_id="UOLD", effective_slack_user_id="UOLD",
+    )
+
+    async def route(self, text, thread_history, channel_id, thread_ts,
+                    event_files=None, *, request_context=None):
+        return RouteDecision(skill="content-factory", action="write",
+                             params={"domain": "new.example"})
+
+    class Executor:
+        async def execute(self, **kwargs):
+            assert kwargs["user_id"] == "UNEW"
+            assert (kwargs["callback_context"] is not None) == callback_driven
+            return SimpleNamespace(success=execution_succeeds,
+                                   workflow_established=execution_succeeds, message="ok",
+                                   data=None, blocks=None, suppress_post=False)
+
+    agent.skill_executor = Executor()
+    monkeypatch.setattr(RooAgent, "_route_v2", route)
+    monkeypatch.setattr("roo.agent.get_settings", _on_settings)
+    monkeypatch.setattr("roo.agent.get_thread_messages", lambda *args: [])
+    callback_context = (
+        ContentFactoryCallbackContext(requester_id="UNEW", channel_id="C123", thread_ts="1.2")
+        if callback_driven else None
+    )
+    asyncio.run(agent.handle_mention(
+        text="start a new article for new.example", user_id="UNEW",
+        channel_id="C123", thread_ts="1.2", callback_context=callback_context,
+    ))
+
+    saved = agent._get_thread_context("C123", "1.2")
+    expected_owner = "UNEW" if execution_succeeds and not callback_driven else "UOLD"
+    assert saved["requested_by_slack_user_id"] == expected_owner
+    assert saved["effective_slack_user_id"] == expected_owner
+
+
+@pytest.mark.parametrize("delegated", [False, True])
+def test_backend_unavailable_string_does_not_rebind_saved_identity(monkeypatch, delegated):
+    from roo.clients import mlai_backend
+    from roo.skills.executor import SkillExecutor
+    from roo.skills.executors import content_factory
+
+    agent = _make_agent()
+    agent.remember_thread_context(
+        "content-factory", "C123", "1.2", workflow="write",
+        requested_by_slack_user_id="UOLD", effective_slack_user_id="UOLD",
+    )
+    agent.skill_executor = SkillExecutor(executors={
+        "content-factory": content_factory.ContentFactoryExecutor(),
+    })
+
+    class UnavailableBackend:
+        async def get_integration(self, *args, **kwargs):
+            raise mlai_backend.MLAIBackendUnavailableError("offline")
+
+    async def route(self, text, thread_history, channel_id, thread_ts,
+                    event_files=None, *, request_context=None):
+        return RouteDecision(skill="content-factory", action="write",
+                             params={"domain": "new.example"})
+
+    monkeypatch.setattr(mlai_backend, "MLAIBackendClient", lambda **kwargs: UnavailableBackend())
+    monkeypatch.setattr(content_factory, "get_settings", lambda: SimpleNamespace(
+        MLAI_BACKEND_URL="http://backend.test", ROO_API_KEY="test",
+        MLAI_API_KEY="test", INTERNAL_API_KEY="test",
+    ))
+    monkeypatch.setattr(RooAgent, "_route_v2", route)
+    monkeypatch.setattr("roo.agent.get_settings", _on_settings)
+    monkeypatch.setattr("roo.agent.get_thread_messages", lambda *args: [])
+
+    requester = "U05QPB483K9" if delegated else "UNEW"
+    text = "write an article for new.example as <@UTARGET>" if delegated else "start a new article for new.example"
+    result = asyncio.run(agent.handle_mention(
+        text=text, user_id=requester,
+        channel_id="C123", thread_ts="1.2",
+    ))
+    assert "try again" in result["message"].lower()
+    saved = agent._get_thread_context("C123", "1.2")
+    assert saved["requested_by_slack_user_id"] == "UOLD"
+    assert saved["effective_slack_user_id"] == "UOLD"
+
+
+@pytest.mark.parametrize("delegated", [False, True])
+@pytest.mark.parametrize("delivered", [False, True])
+def test_real_first_time_confirmation_rebinds_for_new_requester(monkeypatch, delegated, delivered):
+    from unittest.mock import AsyncMock, Mock
+    from roo.clients import mlai_backend
+    from roo.skills.executor import SkillExecutor
+    from roo.skills.executors import content_factory
+
+    agent = _make_agent()
+    agent.remember_thread_context(
+        "content-factory", "C123", "1.2", workflow="write",
+        requested_by_slack_user_id="UOLD", effective_slack_user_id="UOLD",
+    )
+    handler = content_factory.ContentFactoryExecutor()
+    handler._save_content_factory_pending_intent = AsyncMock()
+    agent.skill_executor = SkillExecutor(executors={"content-factory": handler})
+    posted = Mock(return_value={"ok": delivered, "ts": "2.3"})
+
+    class Backend:
+        async def get_integration(self, *args, **kwargs):
+            return None
+
+    async def route(self, text, thread_history, channel_id, thread_ts,
+                    event_files=None, *, request_context=None):
+        return RouteDecision(skill="content-factory", action="write",
+                             params={"domain": "new.example"})
+
+    monkeypatch.setattr(mlai_backend, "MLAIBackendClient", lambda **kwargs: Backend())
+    monkeypatch.setattr(content_factory, "get_settings", lambda: SimpleNamespace(
+        MLAI_BACKEND_URL="http://backend.test", ROO_API_KEY="test",
+        MLAI_API_KEY="test", INTERNAL_API_KEY="test",
+    ))
+    monkeypatch.setattr(content_factory, "post_message", posted)
+    monkeypatch.setattr(RooAgent, "_route_v2", route)
+    monkeypatch.setattr("roo.agent.get_settings", _on_settings)
+    monkeypatch.setattr("roo.agent.get_thread_messages", lambda *args: [])
+
+    requester = "U05QPB483K9" if delegated else "UNEW"
+    target = "UTARGET" if delegated else requester
+    text = "write an article for new.example as <@UTARGET>" if delegated else "start a new article for new.example"
+    result = asyncio.run(agent.handle_mention(
+        text=text, user_id=requester,
+        channel_id="C123", thread_ts="1.2",
+    ))
+    assert result["skill_used"] == "content-factory"
+    button = posted.call_args.kwargs["blocks"][2]["elements"][0]
+    assert button["action_id"] == "confirm_content_factory"
+    saved = agent._get_thread_context("C123", "1.2")
+    assert saved["requested_by_slack_user_id"] == (requester if delivered else "UOLD")
+    assert saved["effective_slack_user_id"] == (target if delivered else "UOLD")
+
+
+@pytest.mark.parametrize("delivered", [False, True])
+def test_github_scan_confirmation_rebinds_only_after_delivery(monkeypatch, delivered):
+    import json
+    from roo.clients import mlai_backend
+    from roo.skills.executor import SkillExecutor
+    from roo.skills.executors.github_integration import GithubIntegrationExecutor
+
+    agent = _make_agent()
+    agent.skills.append(Skill(name="github-integration", description="github", content="", path=Path(".")))
+    agent.remember_thread_context(
+        "content-factory", "C123", "1.2", workflow="write",
+        requested_by_slack_user_id="UOLD", effective_slack_user_id="UOLD",
+    )
+    agent.skill_executor = SkillExecutor(executors={"github-integration": GithubIntegrationExecutor()})
+
+    class Backend:
+        async def get_integration(self, *args, **kwargs):
+            return {"domain_github_repo": "owner/repo", "scan_completed": True,
+                    "last_scanned_at": "2026-12-01"}
+
+        async def reconnect_content_factory_github(self, **kwargs):
+            return {"status": "already_connected"}
+
+    async def route(self, text, thread_history, channel_id, thread_ts,
+                    event_files=None, *, request_context=None):
+        return RouteDecision(skill="github-integration", action="scan",
+                             params={"domain": "new.example"})
+
+    monkeypatch.setattr(mlai_backend, "MLAIBackendClient", lambda **kwargs: Backend())
+    monkeypatch.setattr("roo.skills.executors.github_integration.get_settings", lambda: SimpleNamespace(
+        MLAI_BACKEND_URL="http://backend.test", ROO_API_KEY="test",
+        MLAI_API_KEY="test", INTERNAL_API_KEY="test",
+    ))
+    monkeypatch.setattr(RooAgent, "_route_v2", route)
+    monkeypatch.setattr("roo.agent.get_settings", _on_settings)
+    monkeypatch.setattr("roo.agent.get_thread_messages", lambda *args: [])
+
+    result = asyncio.run(agent.handle_mention(
+        text="scan new.example again", user_id="UNEW", channel_id="C123", thread_ts="1.2",
+    ))
+    assert result["skill_used"] == "github-integration"
+    button = result["blocks"][1]["elements"][0]
+    assert button["action_id"] == "prerequisite_scan"
+    assert json.loads(button["value"])["requested_by_slack_user_id"] == "UNEW"
+    assert agent._get_thread_context("C123", "1.2")["requested_by_slack_user_id"] == "UOLD"
+    binding = result["confirmation_binding"]
+    assert binding is not None
+    if delivered:
+        assert agent.establish_delivered_confirmation(binding)
+    saved = agent._get_thread_context("C123", "1.2")
+    assert saved["requested_by_slack_user_id"] == ("UNEW" if delivered else "UOLD")
+
+
+@pytest.mark.parametrize("delivery_succeeds", [False, True])
+@pytest.mark.parametrize("delegated", [False, True])
+@pytest.mark.parametrize("action", ["write", "scan", "scaffold"])
+def test_article_direction_owner_changes_only_after_delivery(monkeypatch, delivery_succeeds, delegated, action):
+    import ast
+    from pathlib import Path
+    from unittest.mock import AsyncMock, Mock
+    from roo.clients import mlai_backend
+    from roo.skills.executor import SkillExecutor
+    from roo.skills.executors import content_factory
+
+    agent = _make_agent()
+    agent.remember_thread_context(
+        "content-factory", "C123", "1.2", workflow="write",
+        requested_by_slack_user_id="UOLD", effective_slack_user_id="UOLD",
+    )
+    handler = content_factory.ContentFactoryExecutor()
+    agent.skill_executor = SkillExecutor(executors={"content-factory": handler})
+
+    scaffold_calls = []
+
+    class Backend:
+        async def get_integration(self, *args, **kwargs):
+            return {"project_scanned": True, "scan_completed": True,
+                    "domain_github_repo": "owner/repo"}
+
+        async def reconnect_content_factory_github(self, **kwargs):
+            return {"status": "already_connected"}
+
+        async def scaffold_articles(self, **kwargs):
+            scaffold_calls.append(kwargs)
+            return {"status_code": 202, "data": {"job_id": "new-scaffold-job"}}
+
+    async def route(self, text, thread_history, channel_id, thread_ts,
+                    event_files=None, *, request_context=None):
+        return RouteDecision(skill="content-factory", action=action,
+                             params={"domain": "new.example"})
+
+    seen_during_post = []
+
+    def post_message(**kwargs):
+        seen_during_post.append(agent._get_thread_context("C123", "1.2")["requested_by_slack_user_id"])
+        if not delivery_succeeds:
+            raise RuntimeError("Slack delivery failed")
+        return {"ok": True, "ts": "2.3"}
+
+    monkeypatch.setattr(mlai_backend, "MLAIBackendClient", lambda **kwargs: Backend())
+    monkeypatch.setattr(content_factory, "get_settings", lambda: SimpleNamespace(
+        MLAI_BACKEND_URL="http://backend.test", ROO_API_KEY="test",
+        MLAI_API_KEY="test", INTERNAL_API_KEY="test",
+    ))
+    monkeypatch.setattr(content_factory, "post_message", Mock(return_value={"ok": True}))
+    monkeypatch.setattr(RooAgent, "_route_v2", route)
+    monkeypatch.setattr("roo.agent.get_settings", _on_settings)
+    monkeypatch.setattr("roo.agent.get_thread_messages", lambda *args: [])
+
+    source = Path(__file__).resolve().parents[2] / "roo-standalone/roo/main.py"
+    function = next(node for node in ast.parse(source.read_text(encoding="utf-8")).body
+                    if getattr(node, "name", None) == "_handle_mention_with_context")
+    namespace = {
+        "__name__": "roo._mention_delivery_test", "__package__": "roo",
+        # These synthetic Slack events have no verified Community-room context.
+        "_community_room": lambda settings, event: None,
+        "asyncio": asyncio,
+        "get_agent": lambda: agent,
+        "get_settings": lambda: SimpleNamespace(ROO_SURFACE="public"),
+        "_maybe_handle_manual_jobs_trigger": AsyncMock(return_value=False),
+        "get_backend_actor_context": lambda: SimpleNamespace(slack_team_id="", event_id=""),
+        "post_message": post_message,
+        "_maybe_attach_content_factory_progress": AsyncMock(),
+        "slack_destination_type": lambda channel: "channel",
+        "redact_log_text": lambda text, **kwargs: text,
+    }
+    exec(compile(ast.fix_missing_locations(ast.Module(body=[function], type_ignores=[])),
+                 str(source), "exec"), namespace)
+
+    requester = "U05QPB483K9" if delegated else "UNEW"
+    target = "UTARGET" if delegated else requester
+    text = f"{action} {'the codebase' if action == 'scan' else 'the articles directory' if action == 'scaffold' else 'an article'} for new.example"
+    if delegated:
+        text += " as <@UTARGET>"
+    asyncio.run(namespace["_handle_mention_with_context"]({
+        "user": requester, "text": text, "channel": "C123", "thread_ts": "1.2",
+    }))
+    saved = agent._get_thread_context("C123", "1.2")
+    established = delivery_succeeds or action == "scaffold"
+    assert seen_during_post[0] == (requester if action == "scaffold" else "UOLD")
+    assert saved["requested_by_slack_user_id"] == (requester if established else "UOLD")
+    assert saved["effective_slack_user_id"] == (target if established else "UOLD")
+    assert bool(scaffold_calls) is (action == "scaffold")
+
+
+def test_late_confirmation_cannot_replace_newer_workflow_owner(monkeypatch):
+    from unittest.mock import Mock
+    from roo.clients import mlai_backend
+    from roo.skills.executor import SkillExecutor
+    from roo.skills.executors import content_factory
+
+    agent = _make_agent()
+    agent.skill_executor = SkillExecutor(executors={
+        "content-factory": content_factory.ContentFactoryExecutor(),
+    })
+    agent.remember_thread_context(
+        "content-factory", "C123", "1.2", workflow="write",
+        requested_by_slack_user_id="UOLD", effective_slack_user_id="UOLD",
+    )
+
+    class Backend:
+        async def get_integration(self, *args, **kwargs):
+            return {"project_scanned": True}
+
+    async def route(self, text, thread_history, channel_id, thread_ts,
+                    event_files=None, *, request_context=None):
+        return RouteDecision(skill="content-factory", action="write",
+                             params={"domain": "new.example"})
+
+    monkeypatch.setattr(mlai_backend, "MLAIBackendClient", lambda **kwargs: Backend())
+    monkeypatch.setattr(content_factory, "get_settings", lambda: SimpleNamespace(
+        MLAI_BACKEND_URL="http://backend.test", ROO_API_KEY="test",
+        MLAI_API_KEY="test", INTERNAL_API_KEY="test",
+    ))
+    monkeypatch.setattr(content_factory, "post_message", Mock(return_value={"ok": True}))
+    monkeypatch.setattr(RooAgent, "_route_v2", route)
+    monkeypatch.setattr("roo.agent.get_settings", _on_settings)
+    monkeypatch.setattr("roo.agent.get_thread_messages", lambda *args: [])
+
+    async def requests():
+        return [await agent.handle_mention(
+            "write an article for new.example", requester,
+            channel_id="C123", thread_ts="1.2",
+        ) for requester in ("UFIRST", "USECOND")]
+
+    first, second = asyncio.run(requests())
+    assert first["confirmation_binding"] is not None
+    assert second["confirmation_binding"] is not None
+    assert agent.establish_delivered_confirmation(second["confirmation_binding"])
+    assert not agent.establish_delivered_confirmation(first["confirmation_binding"])
+    saved = agent._get_thread_context("C123", "1.2")
+    assert saved["requested_by_slack_user_id"] == "USECOND"
+    assert saved["effective_slack_user_id"] == "USECOND"
+
+
+def test_real_schema_rejection_preserves_old_workflow_identity(monkeypatch):
+    from roo.skills.executor import SkillExecutor
+    from roo.skills.executors.content_factory import ContentFactoryExecutor
+
+    agent = _make_agent()
+    agent.skills[1].actions = [{"name": "write", "params": {"domain": {"type": "string"}}}]
+    agent.remember_thread_context(
+        "content-factory", "C123", "1.2", workflow="write",
+        requested_by_slack_user_id="UOLD", effective_slack_user_id="UOLD",
+    )
+    agent.skill_executor = SkillExecutor(executors={"content-factory": ContentFactoryExecutor()})
+
+    async def route(self, text, thread_history, channel_id, thread_ts,
+                    event_files=None, *, request_context=None):
+        return RouteDecision(skill="content-factory", action="write", params={"domain": 42})
+
+    monkeypatch.setattr(RooAgent, "_route_v2", route)
+    monkeypatch.setattr("roo.agent.get_settings", _on_settings)
+    monkeypatch.setattr("roo.agent.get_thread_messages", lambda *args: [])
+    result = asyncio.run(agent.handle_mention(
+        text="start an article", user_id="UNEW", channel_id="C123", thread_ts="1.2",
+    ))
+    assert result["message"] == "The requested action has invalid parameters."
+    assert agent._get_thread_context("C123", "1.2")["requested_by_slack_user_id"] == "UOLD"
+
+
+def test_delegated_callback_identity_survives_intervening_skill_routing_hint(monkeypatch):
+    from roo.skills.contracts import ContentFactoryCallbackContext
+    from roo.skills.executor import SkillExecutor
+    from roo.skills.executors.content_factory import ContentFactoryExecutor
+    content_skill = Skill(
+        name="content-factory", description="content", content="", path=Path("."),
+        actions=[{"name": "write", "params": {"domain": {"type": "string"}}}],
+    )
+    points_skill = Skill(name="mlai-points", description="points", content="", path=Path("."))
+    agent = _make_agent()
+    agent.skills = [content_skill, points_skill]
+    agent.remember_thread_context(
+        "content-factory", "C123", "1.2", workflow="write",
+        requested_by_slack_user_id="U05QPB483K9",
+        effective_slack_user_id="UTARGET",
+    )
+
+    resumed = []
+
+    async def resume_content_factory(self, skill, text, params, user_id, channel_id,
+                                     thread_ts, *args, **kwargs):
+        resumed.append((params, kwargs.get("publish_submission")))
+        return "delegated workflow resumed"
+
+    monkeypatch.setattr(
+        ContentFactoryExecutor, "_execute_content_factory", resume_content_factory
+    )
+
+    class PointsExecutor:
+        async def execute(self, request):
+            return "unrelated points request handled"
+
+    agent.skill_executor = SkillExecutor(executors={
+        "content-factory": ContentFactoryExecutor(),
+        "mlai-points": PointsExecutor(),
+    })
+    decisions = []
+
+    async def route(self, text, thread_history, channel_id, thread_ts,
+                    event_files=None, *, request_context=None):
+        if "points" in text:
+            decisions.append("mlai-points")
+            return RouteDecision(skill="mlai-points", action="award", params={})
+        decisions.append("content-factory")
+        return RouteDecision(
+            skill="content-factory", action="scan", params={"domain": "woofya.com.au"}
+        )
+
+    monkeypatch.setattr(RooAgent, "_route_v2", route)
+    monkeypatch.setattr("roo.agent.get_settings", _on_settings)
+    monkeypatch.setattr("roo.agent.get_thread_messages", lambda *args: [])
+
+    async def run_flow():
+        await agent.handle_mention(
+            "give me points", "U05QPB483K9", channel_id="C123", thread_ts="1.2"
+        )
+        assert agent._get_thread_context("C123", "1.2")["skill_name"] == "mlai-points"
+        callback = ContentFactoryCallbackContext(
+            requester_id="U05QPB483K9", channel_id="C123", thread_ts="1.2",
+            confirmed=True, effective_slack_user_id="UTARGET",
+            confirmed_action="write", confirmed_params={"domain": "woofya.com.au"},
+        )
+        return await agent.handle_mention(
+            text="write an article for woofya.com.au", user_id="U05QPB483K9",
+            channel_id="C123", thread_ts="1.2",
+            param_overrides={"action": "write", "domain": "woofya.com.au"},
+            callback_context=callback,
+        )
+
+    result = asyncio.run(run_flow())
+
+    assert decisions == ["mlai-points"]
+    assert result["skill_used"] == "content-factory"
+    assert result["message"] == "delegated workflow resumed"
+    assert resumed[0][0]["requested_by_slack_user_id"] == "U05QPB483K9"
+    assert resumed[0][0]["effective_slack_user_id"] == "UTARGET"
+
+
+@pytest.mark.parametrize(
+    ("confirmed_action", "confirmed_params", "routed_action", "routed_params"),
+    [
+        ("scan", {"domain": "example.com"}, "research",
+         {"domain": "example.com", "topic": "invented by the later route"}),
+        ("write", {"domain": "example.com", "topic": "approved"}, "scan",
+         {"domain": "other.example"}),
+        ("research", {"domain": "example.com", "topic": "approved"}, "research",
+         {"domain": "example.com", "topic": "conflicting"}),
+    ],
+)
+def test_verified_confirmation_executes_only_saved_validated_action(
+    monkeypatch, confirmed_action, confirmed_params, routed_action, routed_params
+):
+    """The real router boundary may disagree, but cannot rewrite a verified click."""
+    from roo.llm import ToolCall
+    from roo.skills.contracts import ContentFactoryCallbackContext
+    from roo.skills.executor import SkillExecutor
+    from roo.skills.executors.content_factory import ContentFactoryExecutor
+    from roo import router
+
+    skill = Skill(
+        name="content-factory", description="content", content="", path=Path("."),
+        actions=[
+            {"name": "scan", "params": {"domain": {"type": "string", "required": True}}},
+            {"name": "research", "params": {
+                "domain": {"type": "string", "required": True},
+                "topic": {"type": "string", "required": True},
+            }},
+            {"name": "write", "params": {
+                "domain": {"type": "string", "required": True},
+                "topic": {"type": "string", "required": True},
+            }},
+        ],
+    )
+    agent = _make_agent()
+    agent.skills = [skill]
+    agent._surface = "public"
+    executor = ContentFactoryExecutor()
+    seen = []
+
+    async def execute_content_factory(self, skill, text, params, user_id,
+                                      channel_id, thread_ts, *args, **kwargs):
+        seen.append((dict(params), kwargs.get("publish_submission")))
+        return "confirmed action completed"
+
+    monkeypatch.setattr(
+        ContentFactoryExecutor, "_execute_content_factory", execute_content_factory,
+    )
+    agent.skill_executor = SkillExecutor(executors={"content-factory": executor})
+    provider_calls = []
+
+    async def disagreeing_provider(messages, tools, **kwargs):
+        provider_calls.append((messages, tools))
+        return ToolCall(routed_action and "content-factory", {
+            "action": routed_action, **routed_params,
+        })
+
+    monkeypatch.setattr(router, "chat_tools", disagreeing_provider)
+    monkeypatch.setattr("roo.agent.get_settings", _on_settings)
+    monkeypatch.setattr("roo.agent.get_thread_messages", lambda *args: [])
+    agent._safe_channel_name = lambda _: None
+
+    # Demonstrate the real router's validated answer for the later text. The
+    # callback path must not run a second route and merge these parameters.
+    conflicting = asyncio.run(router.route(
+        "Continue", skills=[skill], channel_name=None, thread_history=[],
+    ))
+    assert conflicting.skill == "content-factory"
+    assert conflicting.action == routed_action
+    assert conflicting.params == routed_params
+    provider_calls.clear()
+
+    callback = ContentFactoryCallbackContext(
+        requester_id="UOWNER", channel_id="C123", thread_ts="1.2", confirmed=True,
+        confirmed_action=confirmed_action, confirmed_params=confirmed_params,
+    )
+    result = asyncio.run(agent.handle_mention(
+        "Continue", "UOWNER", channel_id="C123", thread_ts="1.2",
+        param_overrides={"action": confirmed_action, **confirmed_params},
+        callback_context=callback,
+    ))
+
+    assert result["message"] == "confirmed action completed"
+    assert not provider_calls  # Verified continuation bypasses a second route.
+    assert seen[0][0]["action"] == confirmed_action
+    for key, value in confirmed_params.items():
+        assert seen[0][0][key] == value
+    assert "topic" not in seen[0][0] or "topic" in confirmed_params
+    assert "requested_by_slack_user_id" not in {"action": confirmed_action, **confirmed_params}
+
+
+def test_confirmed_action_rejects_invalid_saved_arguments(monkeypatch):
+    from unittest.mock import AsyncMock
+    from roo.llm import ToolCall
+    from roo.skills.contracts import ContentFactoryCallbackContext
+    from roo.skills.executor import SkillExecutor
+    from roo.skills.executors.content_factory import ContentFactoryExecutor
+    from roo import router
+
+    skill = Skill(
+        name="content-factory", description="content", content="", path=Path("."),
+        actions=[{"name": "scan", "params": {"domain": {
+            "type": "string", "required": True,
+        }}}],
+    )
+    agent = _make_agent()
+    agent.skills = [skill]
+    agent._surface = "public"
+    executor = ContentFactoryExecutor()
+    executor._execute_content_factory = AsyncMock(return_value="should not run")
+    agent.skill_executor = SkillExecutor(executors={"content-factory": executor})
+    monkeypatch.setattr(router, "chat_tools", AsyncMock(return_value=ToolCall(
+        "content-factory", {"action": "scan", "domain": "new.example"},
+    )))
+    monkeypatch.setattr("roo.agent.get_settings", _on_settings)
+    monkeypatch.setattr("roo.agent.get_thread_messages", lambda *args: [])
+    agent._safe_channel_name = lambda _: None
+
+    result = asyncio.run(agent.handle_mention(
+        "Continue", "UOWNER", channel_id="C123", thread_ts="1.2",
+        param_overrides={"action": "scan"},
+        callback_context=ContentFactoryCallbackContext(
+            requester_id="UOWNER", channel_id="C123", thread_ts="1.2", confirmed=True,
+            confirmed_action="scan", confirmed_params={},
+        ),
+    ))
+    assert result["message"] == "The requested action has invalid parameters."
+    executor._execute_content_factory.assert_not_awaited()
+
+
+def test_concurrent_first_time_requests_bind_only_the_last_established_owner(monkeypatch):
+    from unittest.mock import AsyncMock, Mock
+    from roo.clients import mlai_backend
+    from roo.skills.executor import SkillExecutor
+    from roo.skills.executors import content_factory
+
+    agent = _make_agent()
+    handler = content_factory.ContentFactoryExecutor()
+    handler._save_content_factory_pending_intent = AsyncMock()
+    agent.skill_executor = SkillExecutor(executors={"content-factory": handler})
+    first_waiting, release_first = asyncio.Event(), asyncio.Event()
+    posted = Mock(return_value={"ok": True, "ts": "2.3"})
+
+    class Backend:
+        async def get_integration(self, slack_user_id, **kwargs):
+            if slack_user_id == "UFIRST":
+                first_waiting.set()
+                await release_first.wait()
+            return None
+
+    async def route(self, text, thread_history, channel_id, thread_ts,
+                    event_files=None, *, request_context=None):
+        return RouteDecision(skill="content-factory", action="write",
+                             params={"domain": "new.example"})
+
+    monkeypatch.setattr(mlai_backend, "MLAIBackendClient", lambda **kwargs: Backend())
+    monkeypatch.setattr(content_factory, "get_settings", lambda: SimpleNamespace(
+        MLAI_BACKEND_URL="http://backend.test", ROO_API_KEY="test",
+        MLAI_API_KEY="test", INTERNAL_API_KEY="test",
+    ))
+    monkeypatch.setattr(content_factory, "post_message", posted)
+    monkeypatch.setattr(RooAgent, "_route_v2", route)
+    monkeypatch.setattr("roo.agent.get_settings", _on_settings)
+    monkeypatch.setattr("roo.agent.get_thread_messages", lambda *args: [])
+
+    async def run_both():
+        first = asyncio.create_task(agent.handle_mention(
+            "write an article for new.example", "UFIRST", channel_id="C123", thread_ts="1.2",
+        ))
+        await first_waiting.wait()
+        second = await agent.handle_mention(
+            "write an article for new.example", "USECOND", channel_id="C123", thread_ts="1.2",
+        )
+        assert agent._get_thread_context("C123", "1.2")["requested_by_slack_user_id"] == "USECOND"
+        release_first.set()
+        return await first, second
+
+    first, second = asyncio.run(run_both())
+    assert first["skill_used"] == second["skill_used"] == "content-factory"
+    assert posted.call_count == 2
+    saved = agent._get_thread_context("C123", "1.2")
+    assert saved["requested_by_slack_user_id"] == "USECOND"
+    assert saved["effective_slack_user_id"] == "USECOND"
+
+
+@pytest.mark.parametrize("delivery_ok", [False, True])
+def test_direct_requirements_card_binds_only_after_confirmed_delivery(monkeypatch, delivery_ok):
+    from unittest.mock import AsyncMock, Mock
+    from roo.clients import mlai_backend
+    from roo.skills.executor import SkillExecutor
+    from roo.skills.executors import content_factory
+
+    skill = Skill(
+        name="content-factory", description="content", content="", path=Path("."),
+        actions=[{"name": "write", "params": {"domain": {
+            "type": "string", "required": True,
+        }}}],
+    )
+    agent = _make_agent()
+    agent.skills = [skill]
+    agent._surface = "public"
+    agent.remember_thread_context(
+        "content-factory", "C123", "1.2", workflow="write",
+        requested_by_slack_user_id="UOLD", effective_slack_user_id="UOLD",
+    )
+    before = agent._get_thread_context("C123", "1.2")
+    executor = content_factory.ContentFactoryExecutor()
+    executor._save_content_factory_pending_intent = AsyncMock()
+    agent.skill_executor = SkillExecutor(executors={"content-factory": executor})
+
+    class Backend:
+        async def get_integration(self, *args, **kwargs):
+            return None
+
+    monkeypatch.setattr(mlai_backend, "MLAIBackendClient", lambda **kwargs: Backend())
+    monkeypatch.setattr(content_factory, "get_settings", lambda: SimpleNamespace(
+        MLAI_BACKEND_URL="http://backend.test", ROO_API_KEY="test",
+        MLAI_API_KEY="test", INTERNAL_API_KEY="test",
+    ))
+    post = Mock(return_value={"ok": delivery_ok})
+    monkeypatch.setattr(content_factory, "post_message", post)
+
+    async def route(self, *args, **kwargs):
+        return RouteDecision(
+            skill="content-factory", action="write", params={"domain": "example.com"},
+        )
+
+    monkeypatch.setattr(RooAgent, "_route_v2", route)
+    monkeypatch.setattr("roo.agent.get_settings", _on_settings)
+    monkeypatch.setattr("roo.agent.get_thread_messages", lambda *args: [])
+    monkeypatch.setattr("roo.slack_client.get_bot_user_id", lambda: "UROO")
+
+    asyncio.run(agent.handle_mention(
+        "write an article for example.com", "UNEW", channel_id="C123", thread_ts="1.2",
+    ))
+
+    assert post.call_count == 1
+    saved = agent._get_thread_context("C123", "1.2")
+    assert saved["requested_by_slack_user_id"] == ("UNEW" if delivery_ok else "UOLD")
+    assert saved["effective_slack_user_id"] == ("UNEW" if delivery_ok else "UOLD")
+    assert saved["identity_revision"] == before["identity_revision"] + int(delivery_ok)
+
+
+@pytest.mark.asyncio
+async def test_direct_card_binding_exception_wakes_delivery_waiters(monkeypatch):
+    agent = _make_agent()
+    agent._surface = "public"
+    captured = []
+    class Executor:
+        async def execute(self, **kwargs):
+            captured.extend(agent._pending_content_factory_card_deliveries.values())
+            return SimpleNamespace(
+                message="card sent", data=None, blocks=[], suppress_post=False,
+                workflow_confirmation_delivered=True, workflow_established=False,
+            )
+    agent.skill_executor = Executor()
+    async def route(self, *args, **kwargs):
+        return RouteDecision(skill="content-factory", action="scaffold", params={})
+    monkeypatch.setattr(RooAgent, "_route_v2", route)
+    monkeypatch.setattr("roo.agent.get_settings", _on_settings)
+    monkeypatch.setattr("roo.agent.get_thread_messages", lambda *args: [])
+    def fail_binding(binding):
+        raise RuntimeError("binding failed")
+    monkeypatch.setattr(agent, "bind_content_factory_workflow", fail_binding)
+    with pytest.raises(RuntimeError, match="binding failed"):
+        await agent.handle_mention("scaffold", "U1", channel_id="C123", thread_ts="1.2")
+    assert len(captured) == 1 and captured[0].is_set()
+    assert agent._pending_content_factory_card_deliveries == {}
 
 
 @pytest.mark.parametrize("invalid_action", ["fly", None], ids=["unknown", "missing"])
@@ -726,3 +1432,90 @@ def test_phase2_sdk_adapter_failure_reaches_agent(
     assert result["data"]["outcome"] == "unavailable"
     assert len(calls) == expected_calls
     assert PHASE2_SECRET not in repr(result) + capsys.readouterr().out
+
+
+def test_price_confirmation_tokens_follow_delivered_agent_identity_revision():
+    from roo.content_factory_pricing import (
+        bind_confirmation_card, create_confirmation, get_confirmation,
+    )
+    from roo.skills.contracts import ContentFactoryConfirmationBinding
+
+    agent = _make_agent()
+    agent.remember_thread_context(
+        "content-factory", "C123", "1.2",
+        requested_by_slack_user_id="UA", effective_slack_user_id="UA",
+    )
+
+    def card(owner, domain, message_ts):
+        result = create_confirmation("/api/v1/content/generate", {
+            "requested_by_slack_user_id": owner, "effective_slack_user_id": owner,
+            "slack_user_id": owner, "domain": domain, "topic": "AI",
+        }, 10)
+        bind_confirmation_card(
+            result["blocks"], text=result["message"], workspace_id="T_TEST",
+            channel_id="C123", thread_ts="1.2", message_ts=message_ts,
+        )
+        return result
+
+    card_a = card("UA", "a.example", "2.1")
+    revision_a = agent.get_thread_context("C123", "1.2")["identity_revision"]
+    binding_a = ContentFactoryConfirmationBinding(
+        channel_id="C123", thread_ts="1.2", requested_by_slack_user_id="UA",
+        effective_slack_user_id="UA", expected_identity_revision=revision_a,
+        price_confirmation_tokens=(card_a["blocks"][1]["elements"][0]["value"],),
+    )
+    assert agent.establish_delivered_confirmation(binding_a)
+    context_a = agent.get_thread_context("C123", "1.2")
+    assert get_confirmation(
+        binding_a.price_confirmation_tokens[0], "UA",
+        workflow_context={key: context_a[key] for key in (
+            "requested_by_slack_user_id", "effective_slack_user_id", "identity_revision",
+        )}, workspace_id="T_TEST", channel_id="C123", thread_ts="1.2", message_ts="2.1",
+    )
+
+    card_b = card("UB", "b.example", "2.2")
+    revision_b_pending = context_a["identity_revision"]
+    binding_b = ContentFactoryConfirmationBinding(
+        channel_id="C123", thread_ts="1.2", requested_by_slack_user_id="UB",
+        effective_slack_user_id="UB", expected_identity_revision=revision_b_pending,
+        price_confirmation_tokens=(card_b["blocks"][1]["elements"][0]["value"],),
+    )
+    # Construction alone does not transfer ownership or authorize B's token.
+    with pytest.raises(ValueError, match="stale workflow generation"):
+        get_confirmation(
+            binding_b.price_confirmation_tokens[0], "UB",
+            workflow_context={key: context_a[key] for key in (
+                "requested_by_slack_user_id", "effective_slack_user_id", "identity_revision",
+            )}, workspace_id="T_TEST", channel_id="C123", thread_ts="1.2", message_ts="2.2",
+        )
+    assert agent.get_thread_context("C123", "1.2")["requested_by_slack_user_id"] == "UA"
+
+    assert agent.establish_delivered_confirmation(binding_b)
+    context_b = agent.get_thread_context("C123", "1.2")
+    current_b = {key: context_b[key] for key in (
+        "requested_by_slack_user_id", "effective_slack_user_id", "identity_revision",
+    )}
+    with pytest.raises(ValueError, match="stale workflow generation"):
+        get_confirmation(
+            binding_a.price_confirmation_tokens[0], "UA", workflow_context=current_b,
+            workspace_id="T_TEST", channel_id="C123", thread_ts="1.2", message_ts="2.1",
+        )
+    assert get_confirmation(
+        binding_b.price_confirmation_tokens[0], "UB", workflow_context=current_b,
+        workspace_id="T_TEST", channel_id="C123", thread_ts="1.2", message_ts="2.2",
+    )["payload"]["requested_by_slack_user_id"] == "UB"
+
+    # A delayed delivery captured against A's earlier revision cannot take
+    # ownership after B has established the newer workflow.
+    card_late = card("UA", "a.example", "2.3")
+    late_binding = ContentFactoryConfirmationBinding(
+        channel_id="C123", thread_ts="1.2", requested_by_slack_user_id="UA",
+        effective_slack_user_id="UA", expected_identity_revision=revision_b_pending,
+        price_confirmation_tokens=(card_late["blocks"][1]["elements"][0]["value"],),
+    )
+    assert not agent.establish_delivered_confirmation(late_binding)
+    with pytest.raises(ValueError, match="stale workflow generation"):
+        get_confirmation(
+            late_binding.price_confirmation_tokens[0], "UA", workflow_context=current_b,
+            workspace_id="T_TEST", channel_id="C123", thread_ts="1.2", message_ts="2.3",
+        )

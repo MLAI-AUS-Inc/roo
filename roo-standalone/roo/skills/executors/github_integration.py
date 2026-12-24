@@ -16,7 +16,11 @@ class GithubIntegrationExecutor(PublishingSupport, SkillExecutorInterface):
         skill, text, params, user_id = request.skill, request.text, request.params, request.user_id
         channel_id, thread_ts = request.channel_id, request.thread_ts
         thread_history, kwargs = request.thread_history, request.metadata
-        result = await self._execute_github_integration(skill, text, params, user_id, channel_id, thread_ts)
+        result = await self._execute_github_integration(
+            skill, text, params, user_id, channel_id, thread_ts,
+            workflow_identity_revision=kwargs.get("content_factory_workflow_identity_revision"),
+            prerequisite_card_id=kwargs.get("content_factory_prerequisite_card_id"),
+        )
         return result
 
     async def _execute_github_integration(
@@ -26,7 +30,9 @@ class GithubIntegrationExecutor(PublishingSupport, SkillExecutorInterface):
         params: dict,
         user_id: str,
         channel_id: Optional[str],
-        thread_ts: Optional[str]
+        thread_ts: Optional[str],
+        *, workflow_identity_revision: Optional[int] = None,
+        prerequisite_card_id: Optional[str] = None,
     ) -> str:
         """Execute the GitHub Integration skill."""
         from roo.clients.mlai_backend import MLAIBackendUnavailableError
@@ -181,6 +187,8 @@ class GithubIntegrationExecutor(PublishingSupport, SkillExecutorInterface):
                 user_id=user_id,
                 channel_id=channel_id,
                 thread_ts=thread_ts,
+                workflow_identity_revision=workflow_identity_revision,
+                prerequisite_card_id=prerequisite_card_id,
             )
 
         # 3. Trigger Scan via Backend

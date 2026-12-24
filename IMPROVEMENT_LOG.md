@@ -62,7 +62,74 @@ are labelled as such.
   the proposed meeting context improvements. All 306 local Linear and deployment
   tests passed with dummy credentials. Live provider calls remain unverified.
 
+## 2026-12-21
+
+- Preserve the saved action and delegate through a signed confirmation and
+  check the resulting request at the mocked backend. Keep Chat in charge of
+  Slack delivery, including when replies are disabled. Reject repeated clicks
+  on the same prerequisite and late scan or scaffold callbacks. Retain retired
+  prerequisite job IDs in this worker for 30 minutes to ignore completion retries.
+  Offline Linux checks with Python 3.11.18 passed across eight focused suites
+  (678 on the contributor snapshot and 681 with upstream caae3a20). Both runs
+  excluded 23 cases whose setup invokes a database migration.
+## 2026-12-21 (local F04 audit)
+
+- Bound newly issued repeat-scan cards to the saved owner revision and a unique
+  card ID, including the GitHub Integration producer. A repeat-scan click retires
+  that exact card under the thread lock before requesting another scan; old
+  revisionless buttons now fail closed. Scaffold action buttons carry the same
+  generation fields, and scaffold clicks now retire the exact card before the
+  backend mutation. Direct Slack and resumed-intent card posts track delivery
+  until the ownership binding finishes. The repeat-scan callback, scaffold
+  callback and delivery races still require Linux verification because Windows
+  cannot import the application entry point's Unix-only `fcntl` dependency.
+- Classify backend connection establishment and pool timeouts as known
+  non-submissions for publish retry, while preserving the claim after read
+  timeouts or other ambiguous outcomes. Show backend connection guidance for
+  this rejection instead of GitHub authorization guidance. Offline Windows
+  checks passed: skill executor 39, backend client 108, callback security 71
+  with 4 Unix-only cases deselected, and router v2 45. The fork's standard
+  deploy workflow still lacks the isolated callback-security invocation;
+  automatic approval review blocked that workflow edit pending approval.
+- Route publish, prerequisite scan and prerequisite scaffold clicks through the
+  tracked Slack action lifecycle so `/slack/actions` acknowledges before slow
+  verification or backend work. Ephemeral denials and unexpected failures are
+  posted after acknowledgement without exposing exception details. Added a
+  separate read-only `F04 callback security` pull-request check; branch
+  protection still needs a maintainer to mark that check required. The new
+  scan/scaffold slow-backend regressions require Linux because Windows cannot
+  import the application entry point's Unix-only `fcntl` dependency. Card
+  delivery waiters and the tracked action set remain process-local; a worker
+  restart or callback routed to another worker therefore fails closed rather
+  than recovering the in-flight action. Durable cross-worker action state is
+  not introduced by this localized fix and needs an explicit deployment
+  decision.
+
 ## 2026-12-17
+
+- Wake prerequisite-card delivery waiters on ownership-binding errors, and
+  track Chat caller delivery until posting and binding finish or are cancelled.
+  Recheck ownership after scan and GitHub authorization awaits, and guard the
+  pending-intent write against concurrent owner changes. Limit the inline
+  delivery wait to one second and tell users to retry on timeout. Three offline Chat
+  tests cover successful, failed and cancelled delivery; the scaffold race,
+  timeout and backend integration cases require Linux because Windows lacks
+  `fcntl`.
+
+- Associate intent-bearing prerequisite scan cards with a unique per-request
+  identifier stored only on successful confirmation binding; require both the
+  identifier and saved revision at callback authorization. Added concurrent and
+  discarded-context regressions. Skill executor tests passed (38); the card
+  integration tests require Linux because Windows cannot import `fcntl`.
+
+- Bind scaffold/write prerequisite-scan buttons to the next saved Content
+  Factory identity revision using RooAgent runtime metadata, and reject
+  intent-bearing callbacks with missing or stale revisions before Slack or
+  backend side effects. Added preflight/HTTP 412 coverage for same-user
+  replacement and A→B→A ownership; the article-flow module remains blocked on
+  Windows by its `fcntl` import. Skill executor classes passed (38); Python
+  3.11 AST validation (17 changed Python files) and `git diff --check` passed.
+  Linux execution of the new callback regression remains required.
 
 - Keep remaining Roo Points and exact shortfall amounts out of shared
   coworking replies, including admin check-ins and queued retries. Keep the
@@ -96,6 +163,56 @@ are labelled as such.
   No live Slack posts or awards were used as tests.
 
 ## 2026-12-16
+
+- Reconciled the 43 Run #19 failures: repaired saved-generation pricing and
+  topic fixtures, restored actual RooAgent state in four callback fixtures,
+  fixed a progress-helper generation argument and stale-result expectations,
+  and fenced `write_first_article` before submission and after awaits so an
+  accepted job cannot be lost or replace a newer workflow. Windows/Python
+  3.11.9 checks passed for skill executor classes (38) and backend client
+  (107). Price-consent had 53 passing cases; its remaining 49 collection or
+  import failures, along with article-flow, callback integration, router
+  wiring and internal-mention integration cases, are blocked by Unix-only
+  `fcntl`. The Run #19 fixes still require Linux regression execution; no
+  Linux pass is claimed.
+
+- Preserve signed Content Factory confirmation action and declared arguments in
+  trusted callback context, bypassing a second model route only after callback
+  authentication, owner/location checks and strict schema validation. Make
+  local confirmation ownership delivery-gated with the existing identity
+  revision fence; offload direct Slack card delivery. Track publish outcomes as
+  not-started, rejected, accepted or ambiguous and release fenced claims only
+  for known non-submissions/rejections. Windows checks: callback regressions
+  10 passed, skill executor 38 passed, backend client 107 passed, selected
+  internal mention tests 11 passed, and skill behavior 7 passed. Full
+  Content Factory/article, router-wiring, Slack/surface and agent integration
+  coverage remains for Linux: Windows collection is blocked by Unix-only
+  `fcntl` imports; no fake module was installed.
+
+- Bind delivered article price confirmations to the captured Content Factory
+  identity revision so superseded tokens cannot authorize submission; cover
+  stale-owner rejection, scaffold prerequisite delivery and ambiguous publish
+  interruption. The initial system Python 3.14 lacked Roo dependencies; the
+  existing project Python 3.11.9 environment was then located and used for
+  targeted tests. Windows still blocks main/article integration collection on
+  Unix-only `fcntl`.
+
+- Carry the click's saved workflow revision across price-refresh backend waits.
+  Recheck before posting and at token binding, and invalidate a superseded or
+  undelivered refresh token without changing the newer workflow owner.
+  Five refresh-race cases, three pricing-generation cases, six publish outcome
+  cases and 38 executor tests passed on Windows/Python 3.11.9. Syntax parsing
+  and `git diff --check` passed; scaffold integration remains Linux-only due to
+  `fcntl`.
+
+- Fence delayed article-response state updates against the saved workflow
+  generation. A stale accepted response now reports historical status without
+  replacing the newer thread job or issuing delivery controls; delivery-mode
+  cards carry the saved revision and callbacks compare it with trusted thread
+  state. Late progress-message attachment uses the same atomic revision check
+  after its backend await. The focused generation, stale-response, normal
+  delivery, UI-retry and concurrent-update tests passed (18 passed) on
+  Windows/Python 3.11.9.
 
 - Calibrated the meme judge with eight reviewed contrasts from 343 community
   ratings, and added one disclosure below each reply and confirmed award.
@@ -193,11 +310,32 @@ are labelled as such.
   checks cover concurrent access, restarts, pagination, changed audiences and
   late replies. No background listener, inference trial or delivery enabled.
 
+- Delegated Content Factory callbacks now derive runtime identity from the
+  authenticated callback context after saved-workflow ownership checks, so an
+  intervening routing hint cannot drop it. Chat confirmation delivery now runs
+  in a worker thread and binds ownership only after Slack confirms delivery.
+  Windows regressions passed. Focused Linux run #14 passed (1 test); full Linux
+  run #15 passed (639 tests, 0 failed). Both ran against pre-merge validation
+  snapshot `b6ec7698b883e67fd956222fd516e8d9fb78e9fa` and do not validate this
+  upstream merge.
+
 ## 2026-12-11
 
 - Added an opt-in native boost route lookup for the shared Slack boost room.
   Offline tests cover paid mirrors, reviewed recaps and a pending bridge link.
-
+- Content Factory confirmation preserves its declared action through routing.
+  Publish clicks now keep verification and execution in one tracked task, release
+  fenced reservations after known pre-submission failures, and retain them after
+  ambiguous submissions. Content Factory now signals workflow establishment
+  through its structured executor result before Roo rebinds saved identity;
+  unavailable responses, failed validation and callbacks do not rebind it.
+  Locally built article-direction and repeat-scan buttons now bind the new
+  owner only after confirmed Slack delivery; backend-created jobs retain
+  ownership even when notification fails. Chat's optional Slack reply follows
+  the same delivery boundary. Offline callback, router and Chat tests cover
+  stale confirmations, delegated identities and a complete publish retry
+  through the agent and executor; Linux article-flow coverage remains to be
+  rerun.
 ## 2026-12-08
 
 - #boost-my-socials posts that were not a recognised MLAI event recap were left

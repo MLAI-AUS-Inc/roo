@@ -548,6 +548,7 @@ class MLAIBackendClient:
         use_admin_headers: bool = False,
         use_org_memory_identity: bool = False,
         redact_logs: bool = False,
+        on_request_started=None,
     ) -> httpx.Response:
         if not self.base_url:
             raise ValueError("MLAI_BACKEND_URL not configured")
@@ -583,6 +584,8 @@ class MLAIBackendClient:
             started_at = time.monotonic()
             try:
                 async with httpx.AsyncClient() as client:
+                    if on_request_started is not None:
+                        on_request_started()
                     response = await client.request(
                         method.upper(),
                         f"{self.base_url}{normalized_endpoint}",
@@ -3157,6 +3160,7 @@ class MLAIBackendClient:
         slack_user_id: str,
         *,
         requested_by_slack_user_id: Optional[str] = None,
+        on_request_started=None,
     ) -> dict:
         """Promote a completed content-only article into a draft-PR publish run."""
         if not self.base_url:
@@ -3167,12 +3171,13 @@ class MLAIBackendClient:
         if requested_by_slack_user_id:
             payload["requested_by_slack_user_id"] = self._clean_slack_id(requested_by_slack_user_id)
 
+        request_options = {
+            "json": payload, "timeout": 60.0, "circuit_breaker": True,
+        }
+        if on_request_started is not None:
+            request_options["on_request_started"] = on_request_started
         response = await self._request(
-            "POST",
-            f"/api/v1/content/jobs/{job_id}/publish-pr",
-            json=payload,
-            timeout=60.0,
-            circuit_breaker=True,
+            "POST", f"/api/v1/content/jobs/{job_id}/publish-pr", **request_options,
         )
         response.raise_for_status()
         return response.json()
