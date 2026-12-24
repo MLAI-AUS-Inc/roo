@@ -6,6 +6,11 @@ are labelled as such.
 
 ## 2026-12-24
 
+- Read captured ticket orders from the current Luma guest detail endpoint.
+  Check guest identity and pagination before producing a reconciliation pack.
+  Verified 36 offline tests and reopened the synthetic workbook to compare
+  both payouts with the brief. No live financial or guest records were read.
+
 - Use Australian AI first for public recap evidence and keep MLAI enabled
   during migration. Merge matching UIDs and preserve the MLAI host check.
   The standalone finance helper selects the managing calendar and leaves
