@@ -145,18 +145,19 @@ def _luma_paginate(path: str, params: dict, *, key: str) -> list[dict]:
     """Walk Luma cursor pagination, returning all `entries`."""
     out, cursor, seen = [], None, set()
     while True:
-        p = dict(params)
+        p = dict(params, pagination_limit=100)
         if cursor:
             p["pagination_cursor"] = cursor
         data = _luma_get(path, p, key=key)
-        entries = data.get("entries", data.get("data"))
-        if not isinstance(entries, list):
+        entries = data.get("entries") if isinstance(data, dict) else None
+        if (not isinstance(entries, list) or any(not isinstance(row, dict) for row in entries)
+                or not isinstance(data.get("has_more"), bool)):
             raise ValueError("Invalid Luma page")
         out.extend(entries)
-        if not data.get("has_more"):
+        if not data["has_more"]:
             break
-        cursor = data.get("next_cursor") or data.get("pagination_cursor")
-        if not cursor or cursor in seen:
+        cursor = data.get("next_cursor")
+        if not isinstance(cursor, str) or not cursor.strip() or cursor in seen:
             raise ValueError("Incomplete Luma pagination")
         seen.add(cursor)
     return out
@@ -200,24 +201,47 @@ def fetch_luma_sales(start_unix: int, end_unix: int) -> list[dict]:
     for key, event in _managed_events():
         event_id = event["id"]
         event_name = event.get("name", "")
-        guests = _luma_paginate("/event/get-guests", {"event_api_id": event_id}, key=key)
+        guests = _luma_paginate("/event/get-guests", {"event_id": event_id}, key=key)
+        seen_guests = set()
         for g in guests:
             guest = g.get("guest", g)
+            if not isinstance(guest, dict):
+                raise ValueError("Invalid Luma guest")
+            guest_id = guest.get("id") or guest.get("api_id")
+            if not isinstance(guest_id, str) or not guest_id.strip():
+                raise ValueError("Missing Luma guest ID")
+            if guest_id in seen_guests:
+                continue
+            seen_guests.add(guest_id)
             email = guest.get("email") or guest.get("user_email") or ""
             name = guest.get("name") or guest.get("user_name") or ""
-            detail = _luma_get(
-                "/event/get-guest",
-                {"event_api_id": event_id, "guest_api_id": guest.get("api_id") or guest.get("id")},
-                key=key,
-            ).get("guest", {})
-            for order in detail.get("event_ticket_orders", []) or []:
-                ts = order.get("created_at") or guest.get("registered_at")
-                when = _parse_iso(ts)
-                if when is None or not (start_unix <= when.timestamp() < end_unix):
+            detail = _luma_get("/events/guests/get", {"event_id": event_id, "id": guest_id}, key=key)
+            if not isinstance(detail, dict) or detail.get("id") != guest_id:
+                raise ValueError("Unexpected Luma guest detail")
+            orders = detail.get("event_ticket_orders")
+            if not isinstance(orders, list):
+                raise ValueError("Missing Luma guest orders")
+            for order in orders:
+                if not isinstance(order, dict) or not isinstance(order.get("is_captured"), bool):
+                    raise ValueError("Invalid Luma order capture status")
+                if not order["is_captured"]:
                     continue
-                amount = order.get("amount", order.get("amount_total"))
-                if not isinstance(amount, int) or not order.get("currency"):
-                    raise ValueError("Incomplete Luma order amount or currency")
+                amount = order.get("amount")
+                if type(amount) is not int or amount < 0:
+                    raise ValueError("Invalid Luma order amount")
+                if amount == 0:
+                    continue
+                # Current guest details date the registration, not the order.
+                when = _parse_iso(order.get("created_at") or guest.get("registered_at") or detail.get("registered_at"))
+                if when is None or when.tzinfo is None:
+                    raise ValueError("Missing Luma purchase time")
+                if not (start_unix <= when.timestamp() < end_unix):
+                    continue
+                if not isinstance(order.get("id"), str) or not order["id"].strip():
+                    raise ValueError("Missing Luma order ID")
+                currency = order.get("currency")
+                if not isinstance(currency, str) or not currency.strip():
+                    raise ValueError("Missing Luma order currency")
                 sales.append(
                     {
                         "registered_at": when.isoformat(),
@@ -228,9 +252,9 @@ def fetch_luma_sales(start_unix: int, end_unix: int) -> list[dict]:
                         "buyer_email": email,
                         # Luma and Stripe both supply ticket amounts in minor units.
                         "gross": _money(amount / 100),
-                        "currency": order["currency"].upper(),
+                        "currency": currency.strip().upper(),
                         "coupon": (order.get("coupon_info") or {}).get("code", ""),
-                        "luma_order_id": order.get("api_id") or order.get("id", ""),
+                        "luma_order_id": order["id"],
                     }
                 )
     return sales
@@ -262,17 +286,23 @@ def _stripe_get(path: str, params: dict | None = None) -> dict:
 
 
 def _stripe_list(path: str, params: dict) -> list[dict]:
-    out, starting_after = [], None
+    out, starting_after, seen = [], None, set()
     while True:
         p = dict(params, limit=100)
         if starting_after:
             p["starting_after"] = starting_after
         data = _stripe_get(path, p)
-        rows = data.get("data", [])
+        rows = data.get("data") if isinstance(data, dict) else None
+        if (not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows)
+                or not isinstance(data.get("has_more"), bool)):
+            raise ValueError("Invalid Stripe page")
         out.extend(rows)
-        if not data.get("has_more") or not rows:
+        if not data["has_more"]:
             break
-        starting_after = rows[-1]["id"]
+        starting_after = rows[-1].get("id") if rows else None
+        if not isinstance(starting_after, str) or not starting_after.strip() or starting_after in seen:
+            raise ValueError("Incomplete Stripe pagination")
+        seen.add(starting_after)
     return out
 
 
