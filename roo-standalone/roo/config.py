@@ -278,6 +278,7 @@ class Settings(BaseSettings):
     EVENT_PHOTO_SLACK_TEAM_ID: str = ""
     EVENT_PHOTO_SLACK_CHANNEL_ID: str = ""
     EVENT_PHOTO_NATIVE_ROUTE_ENABLED: bool = False
+    LUMA_LEGACY_SYNC_ENABLED: bool = True
     EVENT_PHOTO_DATA_DIR: str = "data/event_photo_rewards"
 
     BOOST_LINK_LOVE_ENABLED: bool = True

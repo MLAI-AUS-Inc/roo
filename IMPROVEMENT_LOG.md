@@ -4,6 +4,16 @@ A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
 
+## 2026-12-24
+
+- Use Australian AI first for public recap evidence and keep MLAI enabled
+  during migration. Merge matching UIDs and preserve the MLAI host check.
+  The standalone finance helper selects the managing calendar and leaves
+  ambiguous ticket matches for review. Verified 241 offline tests, public
+  skill lint, workflow and shell syntax, and a mock reconciliation pack.
+  A public read found 130 unique entries with 28 shared UIDs. No guest
+  records, live payments, messages or reward writes were used.
+
 ## 2026-12-23
 
 - Read the current Users and teams role on each delegated coworking request.

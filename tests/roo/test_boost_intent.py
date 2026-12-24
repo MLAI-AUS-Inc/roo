@@ -8,34 +8,129 @@ import pytest
 from roo import boost_intent as intent
 
 
-@pytest.mark.asyncio
-async def test_only_recent_ended_events_enter_model_context_and_feed_is_cached(monkeypatch):
-    def event(name, end, host="MLAI", status="CONFIRMED"):
-        return (
-            f"BEGIN:VEVENT\r\nSUMMARY:{name}\r\nDTEND:{end}\r\nSTATUS:{status}\r\n"
-            f'ORGANIZER;CN="{host}":mailto:invite@example.org\r\nEND:VEVENT\r\n'
-        )
-    body = ("BEGIN:VCALENDAR\r\nX-WR-CALNAME:MLAI\r\n" +
-            event("Hacks of Kindness", "20261205T080000Z") +
-            event("External event", "20261204T000000Z", "Other Org") +
-            event("Future", "20261210T000000Z") +
-            event("Old", "20260805T000000Z") +
-            event("Cancelled", "20261204T050000Z", status="CANCELLED") +
-            "END:VCALENDAR\r\n").encode()
-    request = AsyncMock(return_value=httpx.Response(
-        200, content=body, request=httpx.Request("GET", "https://api.luma.com/ics/get")
-    ))
+PRIMARY = "cal-6pbDQirawtBYeVZ"
+LEGACY = "cal-gl037DQRq7lOnFs"
+AT = datetime(2026, 12, 6, tzinfo=timezone.utc)
+
+
+def event(uid, name, end="20261205T080000Z", host="MLAI", status="CONFIRMED", visibility="PUBLIC"):
+    return (
+        f"BEGIN:VEVENT\r\nUID:{uid}@events.lu.ma\r\nSUMMARY:{name}\r\nDTEND:{end}\r\n"
+        f"STATUS:{status}\r\nCLASS:{visibility}\r\n"
+        f'ORGANIZER;CN="{host}":mailto:invite@example.org\r\nEND:VEVENT\r\n'
+    )
+
+
+def feed(name, *events):
+    return (f"BEGIN:VCALENDAR\r\nX-WR-CALNAME:{name}\r\n" + "".join(events) + "END:VCALENDAR\r\n").encode()
+
+
+def mock_feeds(monkeypatch, feeds):
+    async def get(url, *, params):
+        assert url == "https://api.luma.com/ics/get"
+        assert params["entity"] == "calendar"
+        body = feeds[params["id"]]
+        return httpx.Response(200 if body else 503, content=body, request=httpx.Request("GET", url))
+
+    request = AsyncMock(side_effect=get)
     monkeypatch.setattr(httpx.AsyncClient, "get", request)
-    monkeypatch.setattr(intent, "_cache_until", 0)
-    monkeypatch.setattr(intent, "_listings", ())
-    at = datetime(2026, 12, 6, tzinfo=timezone.utc)
-    events = await intent.recent_events(at)
+    monkeypatch.setattr(intent, "_cache", {})
+    monkeypatch.setattr(intent, "get_settings", lambda: SimpleNamespace(LUMA_LEGACY_SYNC_ENABLED=True))
+    return request
+
+
+@pytest.mark.asyncio
+async def test_merge_calendar_events_by_uid_before_filtering_and_caching(monkeypatch):
+    request = mock_feeds(monkeypatch, {
+        PRIMARY: feed(
+            "Australian AI Events Calendar",
+            event("evt-a", "Hacks of Kindness"),
+            event("evt-b", "External event", "20261204T000000Z", "Other Org"),
+            event("evt-c", "Future", "20261210T000000Z"),
+            event("evt-d", "Old", "20260805T000000Z"),
+            event("evt-e", "Cancelled", status="CANCELLED"),
+            event("evt-f", "Internal", visibility="PRIVATE"),
+        ),
+        LEGACY: feed(
+            "MLAI",
+            event("evt-a", "Previous title"),
+            event("evt-b", "Old MLAI title"),
+            event("evt-c", "Moved"),
+            event("evt-e", "Cancelled before refresh"),
+            event("evt-f", "Stale public listing"),
+            event("evt-g", "MLAI social", "20261204T000000Z", "Co-host"),
+        ),
+    })
+    events = await intent.recent_events(AT)
     assert events == [
         {"title": "Hacks of Kindness", "ended": "2026-12-05", "mlai_host": True},
+        {"title": "MLAI social", "ended": "2026-12-04", "mlai_host": True},
         {"title": "External event", "ended": "2026-12-04", "mlai_host": False},
     ]
-    assert await intent.recent_events(at) == events
-    request.assert_awaited_once()
+    assert await intent.recent_events(AT) == events
+    assert [call.kwargs["params"]["id"] for call in request.await_args_list] == [PRIMARY, LEGACY]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failed", [PRIMARY, LEGACY])
+@pytest.mark.parametrize("bad_feed", [b"", feed("Wrong calendar", event("evt-x", "Unverified"))])
+async def test_one_unavailable_feed_never_hides_the_other_and_is_retried(monkeypatch, failed, bad_feed):
+    feeds = {
+        PRIMARY: feed("Australian AI Events Calendar", event("evt-a", "New")),
+        LEGACY: feed("MLAI", event("evt-b", "Existing")),
+    }
+    healthy = feeds[failed]
+    feeds[failed] = bad_feed
+    request = mock_feeds(monkeypatch, feeds)
+    events = await intent.recent_events(AT)
+    assert [e["title"] for e in events] == ["Existing" if failed == PRIMARY else "New"]
+    feeds[failed] = healthy
+    assert len(await intent.recent_events(AT)) == 2
+    assert request.await_count == 3
+    assert request.await_args.kwargs["params"]["id"] == failed
+
+
+@pytest.mark.asyncio
+async def test_all_day_shared_event_only_eligible_after_its_last_day(monkeypatch):
+    all_day = event("evt-hack", "MLAI Hackathon").replace(
+        "DTEND:20261205T080000Z", "DTEND;VALUE=DATE:20261206"
+    )
+    mock_feeds(monkeypatch, {
+        PRIMARY: feed("Australian AI Events Calendar", all_day),
+        LEGACY: feed("MLAI", all_day),
+    })
+    assert await intent.recent_events(datetime(2026, 12, 5, 12, tzinfo=timezone.utc)) == []
+    assert await intent.recent_events(AT) == [
+        {"title": "MLAI Hackathon", "ended": "2026-12-05", "mlai_host": True},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_legacy_cutoff_excludes_cached_mlai_and_stops_refreshing_it(monkeypatch):
+    request = mock_feeds(monkeypatch, {
+        PRIMARY: feed("Australian AI Events Calendar", event("evt-a", "New")),
+        LEGACY: feed("MLAI", event("evt-b", "Existing")),
+    })
+    assert len(await intent.recent_events(AT)) == 2
+    monkeypatch.setattr(intent, "get_settings", lambda: SimpleNamespace(LUMA_LEGACY_SYNC_ENABLED=False))
+    assert [event["title"] for event in await intent.recent_events(AT)] == ["New"]
+    intent._cache.clear()
+    assert [event["title"] for event in await intent.recent_events(AT)] == ["New"]
+    assert request.await_count == 3
+    assert request.await_args.kwargs["params"]["id"] == PRIMARY
+
+
+@pytest.mark.asyncio
+async def test_directory_listings_cannot_displace_recent_mlai_events(monkeypatch):
+    mock_feeds(monkeypatch, {
+        PRIMARY: feed("Australian AI Events Calendar", *(
+            event(f"evt-{i}", "Partner", host="Australian AI Events Calendar") for i in range(45)
+        )),
+        LEGACY: feed("MLAI", event("evt-old", "Community", "20261201T080000Z")),
+    })
+    events = await intent.recent_events(AT)
+    assert len(events) == 40
+    assert [e["title"] for e in events if e["mlai_host"]] == ["Community"]
 
 
 @pytest.mark.asyncio

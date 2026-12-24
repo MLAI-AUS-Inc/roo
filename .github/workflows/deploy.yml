@@ -106,6 +106,7 @@ jobs:
           python -m pytest ../tests/roo/test_chat_dm_routing.py -q
           python -m pytest ../tests/roo/test_chat_post_triggers.py -q
           python -m pytest ../tests/roo/test_chat_link_love.py ../tests/roo/test_link_love.py ../tests/roo/test_event_photos.py ../tests/roo/test_boost_intent.py -q
+          python -m pytest ../tests/roo/test_luma_events.py ../tests/roo/test_luma_reconciliation.py -q
           python -m pytest ../tests/roo/test_boost_moderation.py ../tests/roo/test_slack_moderation.py -q
           # Article consent and Chat card handling must run with real client imports.
           python -m pytest ../tests/roo/test_article_price_consent.py ../tests/roo/test_content_factory_article_flow.py ../tests/roo/test_chat_actions.py -q
@@ -293,6 +294,7 @@ jobs:
           EVENT_PHOTO_SLACK_TEAM_ID: ${{ vars.EVENT_PHOTO_SLACK_TEAM_ID }}
           EVENT_PHOTO_SLACK_CHANNEL_ID: ${{ vars.EVENT_PHOTO_SLACK_CHANNEL_ID }}
           EVENT_PHOTO_NATIVE_ROUTE_ENABLED: ${{ vars.EVENT_PHOTO_NATIVE_ROUTE_ENABLED }}
+          LUMA_LEGACY_SYNC_ENABLED: ${{ vars.LUMA_LEGACY_SYNC_ENABLED || 'true' }}
           BADGE_SLACK_ACTIONS_ENABLED: ${{ vars.BADGE_SLACK_ACTIONS_ENABLED }}
           ROO_POINTS_CLAIMS_ENABLED: ${{ vars.ROO_POINTS_CLAIMS_ENABLED }}
           BADGE_NOMINATIONS_ENABLED: ${{ vars.BADGE_NOMINATIONS_ENABLED }}
@@ -314,7 +316,7 @@ jobs:
           host: ${{ secrets.DO_HOST }}
           username: ${{ secrets.DO_USERNAME }}
           key: ${{ secrets.DO_SSH_KEY }}
-          envs: SIM_PATIENT_API_KEY,SIM_PATIENT_SAFETY_SALT,POINTS_SUPER_ADMIN_SLACK_ID,POINTS_SUPER_ADMIN_SLACK_TEAM_ID,ROO_API_KEY,ROO_PUBLIC_HOST,ROO_PRIVATE_BASE_URL,ROO_PRIVATE_COMMAND_API_KEY,MEETING_ROOM_BOOKING_ENABLED,LINEAR_CHANNEL_ISSUE_WRITES_ENABLED,LINEAR_MEETING_CONTEXT_PREVIEW_PROJECTS,LINEAR_MEETING_CONTEXT_PROJECTS,FOUNDER_ACCOUNT_LINK_ENABLED,COWORKING_REPORT_SLACK_TEAM_ID,COWORKING_REPORT_SLACK_CHANNEL_ID,COWORKING_INTENTS_V3_MIGRATION_APPROVED,ROO_MANUAL_TIME_SLACK_WORKSPACE_ID,ROO_MANUAL_TIME_SLACK_REVIEW_CHANNEL_ID,BADGE_SLACK_ACTIONS_ENABLED,ROO_POINTS_CLAIMS_ENABLED,BADGE_NOMINATIONS_ENABLED,BADGE_ACTION_SIGNING_SECRET,EVENT_PHOTO_SLACK_TEAM_ID,EVENT_PHOTO_SLACK_CHANNEL_ID,EVENT_PHOTO_NATIVE_ROUTE_ENABLED,RELEASE_SHA,ROO_ROOM_ROLLOUT,ROO_MEME_MODE,ROO_HERMES_ROLLOUT,PROACTIVE_TASK_API_KEY,ROO_AGENDA_GRANT,ROO_AGENDA_BOOTSTRAP
+          envs: SIM_PATIENT_API_KEY,SIM_PATIENT_SAFETY_SALT,POINTS_SUPER_ADMIN_SLACK_ID,POINTS_SUPER_ADMIN_SLACK_TEAM_ID,ROO_API_KEY,ROO_PUBLIC_HOST,ROO_PRIVATE_BASE_URL,ROO_PRIVATE_COMMAND_API_KEY,MEETING_ROOM_BOOKING_ENABLED,LINEAR_CHANNEL_ISSUE_WRITES_ENABLED,LINEAR_MEETING_CONTEXT_PREVIEW_PROJECTS,LINEAR_MEETING_CONTEXT_PROJECTS,FOUNDER_ACCOUNT_LINK_ENABLED,COWORKING_REPORT_SLACK_TEAM_ID,COWORKING_REPORT_SLACK_CHANNEL_ID,COWORKING_INTENTS_V3_MIGRATION_APPROVED,ROO_MANUAL_TIME_SLACK_WORKSPACE_ID,ROO_MANUAL_TIME_SLACK_REVIEW_CHANNEL_ID,BADGE_SLACK_ACTIONS_ENABLED,ROO_POINTS_CLAIMS_ENABLED,BADGE_NOMINATIONS_ENABLED,BADGE_ACTION_SIGNING_SECRET,EVENT_PHOTO_SLACK_TEAM_ID,EVENT_PHOTO_SLACK_CHANNEL_ID,EVENT_PHOTO_NATIVE_ROUTE_ENABLED,LUMA_LEGACY_SYNC_ENABLED,RELEASE_SHA,ROO_ROOM_ROLLOUT,ROO_MEME_MODE,ROO_HERMES_ROLLOUT,PROACTIVE_TASK_API_KEY,ROO_AGENDA_GRANT,ROO_AGENDA_BOOTSTRAP
           script: |
             # Stop if any command fails
             set -eu
@@ -429,6 +431,10 @@ jobs:
                     raise SystemExit(f"Configure a valid {name} before deployment")
             PYPOINTS
 
+            case "${LUMA_LEGACY_SYNC_ENABLED:-true}" in
+              true|false) ;;
+              *) echo "LUMA_LEGACY_SYNC_ENABLED must be true or false" >&2; exit 1 ;;
+            esac
             if [ -n "${EVENT_PHOTO_SLACK_TEAM_ID:-}" ] || [ -n "${EVENT_PHOTO_SLACK_CHANNEL_ID:-}" ]; then
               printf '%s' "${EVENT_PHOTO_SLACK_TEAM_ID:-}" | grep -Eq '^T[A-Z0-9]+$'
               printf '%s' "${EVENT_PHOTO_SLACK_CHANNEL_ID:-}" | grep -Eq '^C[A-Z0-9]+$'
@@ -598,6 +604,7 @@ jobs:
             upsert_env "EVENT_PHOTO_SLACK_TEAM_ID" "${EVENT_PHOTO_SLACK_TEAM_ID:-}"
             upsert_env "EVENT_PHOTO_SLACK_CHANNEL_ID" "${EVENT_PHOTO_SLACK_CHANNEL_ID:-}"
             upsert_env "EVENT_PHOTO_NATIVE_ROUTE_ENABLED" "${EVENT_PHOTO_NATIVE_ROUTE_ENABLED:-false}"
+            upsert_env "LUMA_LEGACY_SYNC_ENABLED" "${LUMA_LEGACY_SYNC_ENABLED:-true}"
             upsert_env "BOOST_POST_ENFORCEMENT_REQUIRED" "true"
             upsert_env "ROO_ENVIRONMENT" "production"
             upsert_env "ROO_RELEASE_SHA" "$RELEASE_SHA"
