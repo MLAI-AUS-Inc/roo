@@ -12,12 +12,14 @@ RETIRED_KEYS = frozenset({
     "VICTOR_AI_ROO_SIGNING_SECRET", "VICTOR_AI_SKILL_ENABLED",
     "VICTOR_AI_SLACK_CHANNEL_NAME", "VICTOR_AI_BACKEND_TIMEOUT_SECONDS",
     "OFFICE_MANAGER_ACTIONS_ENABLED",
+    "CONTENT_FACTORY_URL", "CONTENT_FACTORY_API_KEY",
 })
+RETIRED_SKILLS = frozenset({"victor-ai-applications", "github-integration"})
 ENV_ASSIGNMENT = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$")
 
 
 def retire_feature_config(path: Path) -> None:
-    """Atomically prune obsolete dotenv keys and the retired Victor skill."""
+    """Atomically prune obsolete dotenv keys and retired skills."""
     path = Path(path)
     lines = path.read_text().splitlines(keepends=True)
     updated = []
@@ -32,7 +34,7 @@ def retire_feature_config(path: Path) -> None:
         if key == "ROO_ENABLED_SKILLS":
             value = " ".join(shlex.split(raw_value, comments=True))
             skills = value.replace(",", " ").split()
-            remaining = [name for name in skills if name != "victor-ai-applications"]
+            remaining = [name for name in skills if name not in RETIRED_SKILLS]
             if len(remaining) != len(skills):
                 # Blank means built-in defaults. [] explicitly enables no skills.
                 line = f"ROO_ENABLED_SKILLS={','.join(remaining) if remaining else '[]'}\n"

@@ -13,7 +13,6 @@ from .executors.studio_hours import StudioHoursExecutor
 from .executors.studio_client_balance import StudioClientBalanceExecutor
 from .executors.mlai_data_query import MlaiDataQueryExecutor
 from .executors.linear_channel_issues import LinearChannelIssuesExecutor
-from .executors.github_integration import GithubIntegrationExecutor
 from .executors.linear_meeting_actions import LinearMeetingActionsExecutor
 from .executors.tone_of_voice import ToneOfVoiceExecutor
 from .executors.healthhack import HealthhackExecutor
@@ -36,7 +35,6 @@ EXECUTORS: dict[str, type[SkillExecutorInterface]] = {
     'studio-client-balance': StudioClientBalanceExecutor,
     'mlai-data-query': MlaiDataQueryExecutor,
     'linear-channel-issues': LinearChannelIssuesExecutor,
-    'github-integration': GithubIntegrationExecutor,
     'linear-meeting-actions': LinearMeetingActionsExecutor,
     'tone-of-voice': ToneOfVoiceExecutor,
     'healthhack': HealthhackExecutor,

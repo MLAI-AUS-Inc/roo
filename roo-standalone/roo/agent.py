@@ -26,11 +26,6 @@ from .community import intake
 from .community.tone import requires_plain_reply
 from .community.snapshot import Snapshot as ConversationSnapshot
 from .config import get_settings
-from .content_intent import (
-    extract_content_factory_delegation,
-    extract_domain,
-    normalize_slack_text,
-)
 from .conversation_replies import enforce_destination_policy
 from .llm import chat
 from .router import (
@@ -47,6 +42,7 @@ from .logging_safety import (
 )
 from .skills.loader import Skill, load_skills, load_skill_report
 from .skills.executor import SkillExecutor
+from .slack_text import normalize_slack_text
 from .thread_awards import is_thread_award_request
 from .slack_client import get_thread_messages
 from .request_context import (
@@ -59,7 +55,6 @@ from .request_context import (
 # How long a thread stays "sticky" to the last-used skill. Kept short: one
 # misroute pinned a thread for 2 hours before this was reduced (2026-06).
 THREAD_CONTEXT_TTL = timedelta(minutes=30)
-CONTENT_FACTORY_DELEGATION_ADMIN_SLACK_ID = "U05QPB483K9"
 
 
 def _plain_direct_reply(text: str, context: RequestContext) -> bool:
@@ -124,7 +119,6 @@ class RooAgent:
         user_id: str,
         channel_id: Optional[str] = None,
         thread_ts: Optional[str] = None,
-        param_overrides: Optional[Dict[str, Any]] = None,
         request_context: Optional[RequestContext] = None,
         **kwargs
     ) -> Dict[str, Any]:
@@ -173,40 +167,6 @@ class RooAgent:
             )
         clean_text = self._clean_mention(text)
         thread_context = self._get_thread_context(channel_id, thread_ts)
-        stripped_text, delegation = extract_content_factory_delegation(clean_text)
-        requested_by_slack_user_id = user_id
-        effective_slack_user_id = user_id
-
-        if delegation:
-            delegated_target = str(delegation.get("effective_slack_user_id") or "").strip()
-            if delegated_target and delegated_target != user_id:
-                if user_id != CONTENT_FACTORY_DELEGATION_ADMIN_SLACK_ID:
-                    return {
-                        "message": "Only <@U05QPB483K9> can run Content Factory as another user.",
-                        "skill_used": "content-factory",
-                        "data": None,
-                    }
-                effective_slack_user_id = delegated_target
-            clean_text = stripped_text
-        elif (
-            thread_context
-            and thread_context.get("skill_name") == "content-factory"
-            and str(thread_context.get("requested_by_slack_user_id") or "").strip() == user_id
-        ):
-            sticky_effective_slack_user_id = str(
-                thread_context.get("effective_slack_user_id") or ""
-            ).strip()
-            sticky_requested_by_slack_user_id = str(
-                thread_context.get("requested_by_slack_user_id") or ""
-            ).strip()
-            if sticky_requested_by_slack_user_id:
-                requested_by_slack_user_id = sticky_requested_by_slack_user_id
-            if sticky_effective_slack_user_id:
-                effective_slack_user_id = sticky_effective_slack_user_id
-
-        is_delegated_content_factory_request = (
-            requested_by_slack_user_id != effective_slack_user_id
-        )
 
         print(f"🔍 Processing: {redact_log_text(clean_text, max_length=100)}...")
         
@@ -427,55 +387,16 @@ class RooAgent:
             ):
                 return self._implicit_action_blocked(skill.name, v2_decision.action)
             if skill.name == "admin-brain" and self._surface == "public":
-                self._remember_selected_skill(
-                    skill.name,
-                    channel_id,
-                    thread_ts,
-                    clean_text,
-                )
+                self.remember_thread_context(skill.name, channel_id, thread_ts)
                 return await self._execute_unified_admin_brain(
                     text=clean_text,
-                    params=self._v2_param_overrides(v2_decision, thread_context),
+                    params=self._v2_param_overrides(v2_decision),
                     user_id=user_id,
                     channel_id=channel_id,
                     thread_ts=thread_ts,
                     request_context=request_context,
                 )
-            self._remember_selected_skill(
-                skill.name,
-                channel_id,
-                thread_ts,
-                clean_text,
-                workflow=(
-                    v2_decision.action if skill.name == "content-factory" else None
-                ),
-                requested_by_slack_user_id=(
-                    requested_by_slack_user_id
-                    if skill.name == "content-factory" and is_delegated_content_factory_request
-                    else None
-                ),
-                effective_slack_user_id=(
-                    effective_slack_user_id
-                    if skill.name == "content-factory" and is_delegated_content_factory_request
-                    else None
-                ),
-            )
-            effective_param_overrides = dict(param_overrides or {})
-            if v2_decision.skill == skill.name:
-                effective_param_overrides = {
-                    **self._v2_param_overrides(v2_decision, thread_context),
-                    **effective_param_overrides,
-                }
-            if skill.name == "content-factory":
-                effective_param_overrides = {
-                    **effective_param_overrides,
-                }
-                if is_delegated_content_factory_request:
-                    effective_param_overrides = {
-                        "requested_by_slack_user_id": requested_by_slack_user_id,
-                        "effective_slack_user_id": effective_slack_user_id,
-                        **effective_param_overrides,
-                    }
+            self.remember_thread_context(skill.name, channel_id, thread_ts)
             execution_kwargs = dict(kwargs)
             execution_thread_history = thread_history
             if skill.name in {"mlai-data-query", "linear-channel-issues"}:
@@ -520,7 +441,7 @@ class RooAgent:
                 channel_id=channel_id,
                 thread_ts=thread_ts,
                 thread_history=execution_thread_history,
-                param_overrides=effective_param_overrides or None,
+                param_overrides=self._v2_param_overrides(v2_decision) or None,
                 request_context=request_context,
                 **execution_kwargs
             )
@@ -574,64 +495,16 @@ class RooAgent:
         skill_name: str,
         channel_id: Optional[str],
         thread_ts: Optional[str],
-        *,
-        domain: Optional[str] = None,
-        workflow: Optional[str] = None,
-        active_job_id: Optional[str] = None,
-        requested_by_slack_user_id: Optional[str] = None,
-        effective_slack_user_id: Optional[str] = None,
     ) -> None:
         """Persist recent thread routing context so follow-ups stay on the right skill."""
         thread_key = self._thread_key(channel_id, thread_ts)
         if not thread_key or not skill_name:
             return
 
-        existing = self._thread_skill_context.get(thread_key, {})
         self._thread_skill_context[thread_key] = {
-            "skill_name": skill_name or existing.get("skill_name"),
-            "domain": domain if domain is not None else existing.get("domain"),
-            "workflow": workflow if workflow is not None else existing.get("workflow"),
-            "active_job_id": (
-                active_job_id if active_job_id is not None else existing.get("active_job_id")
-            ),
-            "requested_by_slack_user_id": (
-                requested_by_slack_user_id
-                if requested_by_slack_user_id is not None
-                else existing.get("requested_by_slack_user_id")
-            ),
-            "effective_slack_user_id": (
-                effective_slack_user_id
-                if effective_slack_user_id is not None
-                else existing.get("effective_slack_user_id")
-            ),
+            "skill_name": skill_name,
             "updated_at": datetime.now(timezone.utc),
         }
-
-    def _remember_selected_skill(
-        self,
-        skill_name: str,
-        channel_id: Optional[str],
-        thread_ts: Optional[str],
-        text: str,
-        *,
-        workflow: Optional[str] = None,
-        requested_by_slack_user_id: Optional[str] = None,
-        effective_slack_user_id: Optional[str] = None,
-    ) -> None:
-        """Store the routing decision as a thread hint for follow-up context.
-
-        The workflow comes straight from the router's decided action — it is a
-        hint fed back into the next routing pass, never a routing bypass.
-        """
-        self.remember_thread_context(
-            skill_name,
-            channel_id,
-            thread_ts,
-            domain=self._extract_domain(text),
-            workflow=workflow,
-            requested_by_slack_user_id=requested_by_slack_user_id,
-            effective_slack_user_id=effective_slack_user_id,
-        )
 
     def _thread_key(self, channel_id: Optional[str], thread_ts: Optional[str]) -> Optional[str]:
         if not channel_id or not thread_ts:
@@ -657,14 +530,6 @@ class RooAgent:
             return None
 
         return context
-
-    def get_thread_context(
-        self,
-        channel_id: Optional[str],
-        thread_ts: Optional[str],
-    ) -> Optional[Dict[str, Any]]:
-        """Return remembered thread context for callers outside the agent."""
-        return self._get_thread_context(channel_id, thread_ts)
 
     def _get_skill_by_name(self, skill_name: str) -> Optional[Skill]:
         return next((skill for skill in self.skills if skill.name == skill_name), None)
@@ -871,10 +736,6 @@ class RooAgent:
             "suppress_post": True,
         }
 
-    def _extract_domain(self, text: str) -> Optional[str]:
-        return extract_domain(text)
-
-
     def _log_routing_decision(
         self,
         *,
@@ -898,7 +759,6 @@ class RooAgent:
             safe_params = {} if is_account_link else {
                 redact_log_text(key): sanitize_log_value(value)
                 for key, value in (params or {}).items()
-                if key not in ("requested_by_slack_user_id", "effective_slack_user_id")
             }
             payload = {
                 "event": "routing_decision",
@@ -984,25 +844,11 @@ class RooAgent:
             request_context=request_context,
         )
 
-    def _v2_param_overrides(self, decision, thread_context: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-        """Decision params -> executor param overrides, with thread post-fill.
-
-        Mirrors what the old intent regexes did for content-factory threads:
-        a follow-up inherits the thread's domain/job when the router didn't
-        extract them from the message itself.
-        """
+    def _v2_param_overrides(self, decision) -> Dict[str, Any]:
+        """Decision params -> executor param overrides."""
         params = dict(decision.params or {})
         if decision.action:
             params["action"] = decision.action
-        if (
-            decision.skill == "content-factory"
-            and thread_context
-            and thread_context.get("skill_name") == "content-factory"
-        ):
-            if thread_context.get("domain") and not params.get("domain"):
-                params["domain"] = thread_context["domain"]
-            if decision.action == "publish_pr" and thread_context.get("active_job_id"):
-                params.setdefault("job_id", thread_context["active_job_id"])
         return params
 
 

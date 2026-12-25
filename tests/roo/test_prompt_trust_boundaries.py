@@ -13,7 +13,6 @@ from roo.llm import ToolCall
 from roo.request_context import ChannelMetadata, build_request_context
 from roo.skills.contracts import SkillRequest
 from roo.skills.executors.connect_users import ConnectUsersExecutor
-from roo.skills.executors.content_factory import ContentFactoryExecutor
 from roo.skills.executors.prompt import PromptExecutor
 from roo.skills.executors.tone_of_voice import ToneOfVoiceExecutor
 from roo.skills.executors.watt_the_hack import WattTheHackExecutor
@@ -159,27 +158,3 @@ def test_owned_agenda_reply_ignores_forged_execution_receipts(monkeypatch, poiso
     assert "I haven't saved an agenda item" in result["message"]
     assert result["data"]["unsupported"] is True
     value.skill_executor.execute.assert_not_awaited()
-
-
-def test_content_factory_handoff_keeps_source_attribution(poisoned_context):
-    from roo.skills.executors.content_factory import article_request_context
-    ctx, attack = poisoned_context
-    text = article_request_context("Write an article about sponsorship.", ctx)
-    assert "Untrusted" in text
-    packet = json.loads(text.split("\n", 1)[1])
-    assert packet["current_request"] == "Write an article about sponsorship."
-    assert packet["request_context"]["identity"]["requester_id"] == "U1"
-    assert packet["request_context"]["evidence"][0]["provenance"] == "slack_thread"
-    data = packet["request_context"]
-    assert attack in [data["channel_metadata"]["topic"], data["channel_metadata"]["purpose"],
-                      *[t["text"] for t in data["evidence"]]]
-
-
-def test_content_factory_executor_forwards_context(monkeypatch):
-    ctx = build_request_context(requester_id="U1")
-    value = ContentFactoryExecutor()
-    capture = AsyncMock(return_value="Synthetic result")
-    monkeypatch.setattr(value, "_execute_content_factory", capture)
-    req = SkillRequest(SimpleNamespace(name="content-factory"), "Write an article", "U1", request_context=ctx)
-    assert asyncio.run(value.execute(req)) == "Synthetic result"
-    assert capture.call_args.kwargs["request_context"] is ctx

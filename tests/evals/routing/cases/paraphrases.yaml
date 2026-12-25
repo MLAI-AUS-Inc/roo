@@ -58,21 +58,20 @@
 # --- content-factory ---
 - id: para-content-write-prompting
   text: "write me an article about prompt engineering best practices"
-  expect: {skill: content-factory, action: write}
+  expect: {skill: content-factory, action: articles}
   tags: [paraphrase]
 - id: para-content-draft-blog
   text: "can you draft a blog post on fine-tuning open models for my site?"
-  expect: {skill: content-factory, action: write}
+  expect: {skill: content-factory, action: articles}
   tags: [paraphrase]
 - id: para-content-generate
   text: "generate some content about our latest hackathon for the website"
-  expect: {skill: content-factory, action: write}
+  expect: {skill: content-factory, action: articles}
   tags: [paraphrase]
 - id: para-content-what-next
   text: "what should I write about next for woofya.com.au?"
   expect:
     skill: content-factory
-    params_subset: {domain: woofya.com.au}
   tags: [paraphrase]
 - id: para-content-suggest-topic
   text: "suggest a topic for my next article"
@@ -86,16 +85,15 @@
   text: "rescan birdpsychology.com.au please"
   expect:
     skill: content-factory
-    action: scan
-    params_subset: {domain: birdpsychology.com.au}
+    action: website
   tags: [paraphrase]
 - id: para-content-setup-blog
   text: "set up a blog section on my site"
-  expect: {skill: content-factory, action: scaffold}
+  expect: {skill: content-factory, action: website}
   tags: [paraphrase]
 - id: para-content-scaffold
   text: "scaffold the articles directory for mlai.au"
-  expect: {skill: content-factory, action: scaffold}
+  expect: {skill: content-factory, action: website}
   tags: [paraphrase]
 - id: para-content-seo-audit
   text: "do an seo audit of my domain mlai.au"
@@ -224,30 +222,30 @@
   expect: {skill: luma-events}
   tags: [paraphrase]
 
-# --- github-integration ---
+# --- content-factory: a founder's website and GitHub ---
 - id: para-github-broken
   text: "github access is broken for studynash.co, can you fix it?"
-  expect: {skill: github-integration, action: reconnect}
+  expect: {skill: content-factory, action: website}
   tags: [paraphrase]
 - id: para-github-reauthorise
   text: "I need to reauthorise github"
-  expect: {skill: github-integration, action: reconnect}
+  expect: {skill: content-factory, action: website}
   tags: [paraphrase]
 - id: para-github-link
   text: "link my github account"
-  expect: {skill: github-integration, action: reconnect}
+  expect: {skill: content-factory, action: website}
   tags: [paraphrase]
 - id: para-github-setup-again
   text: "set up the github integration again"
-  expect: {skill: github-integration, action: reconnect}
+  expect: {skill: content-factory, action: website}
   tags: [paraphrase]
 - id: para-github-cant-see-repo
   text: "roo can't see my repo anymore, reconnect please"
-  expect: {skill: github-integration, action: reconnect}
+  expect: {skill: content-factory, action: website}
   tags: [paraphrase, hard]
 - id: para-github-authorize-domain
   text: "authorize github for birdpsychology.com.au"
-  expect: {skill: github-integration, action: reconnect}
+  expect: {skill: content-factory, action: website}
   tags: [paraphrase]
 
 # --- linear-meeting-actions ---
@@ -442,12 +440,12 @@
 # --- thread-context behaviour ---
 - id: thread-points-interrupt
   text: "actually can you check my points balance"
-  thread: {last_skill: content-factory, domain: mlai.au, workflow: write}
+  thread: {last_skill: content-factory}
   expect: {skill: mlai-points, action: balance}
   tags: [paraphrase, thread]
 - id: thread-content-go-ahead
   text: "go ahead"
-  thread: {last_skill: content-factory, domain: mlai.au, workflow: research}
+  thread: {last_skill: content-factory}
   expect: {skill: content-factory}
   tags: [paraphrase, thread]
 - id: thread-points-do-it

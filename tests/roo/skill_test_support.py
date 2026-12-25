@@ -9,8 +9,7 @@ from roo.skills.registry import EXECUTORS
 
 def patch_skill_dependency(monkeypatch, name, value):
     modules = {executor_class.__module__ for executor_class in EXECUTORS.values()}
-    modules.update({'.executors.prompt', '.executors.publishing_support',
-                    '.executors.linear_read_support', '.executors.backend_errors'})
+    modules.update({'.executors.prompt', '.executors.linear_read_support', '.executors.backend_errors'})
     for path in sorted(modules):
         module = importlib.import_module(path, 'roo.skills')
         if hasattr(module, name):

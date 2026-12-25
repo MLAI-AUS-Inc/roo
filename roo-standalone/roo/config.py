@@ -54,7 +54,6 @@ class Settings(BaseSettings):
             "company-context-lookup",
             "connect-users",
             "content-factory",
-            "github-integration",
             "healthhack",
             "linear-meeting-actions",
             "linear-channel-issues",
@@ -174,8 +173,6 @@ class Settings(BaseSettings):
     ANTHROPIC_API_KEY: Optional[str] = None
     
     # External Services
-    CONTENT_FACTORY_URL: Optional[str] = None
-    CONTENT_FACTORY_API_KEY: Optional[str] = None
     MLAI_BACKEND_URL: Optional[str] = None
     MLAI_API_KEY: Optional[str] = None
     ROO_API_KEY: Optional[str] = None

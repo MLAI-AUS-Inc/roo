@@ -1,4 +1,4 @@
-"""Agent plumbing tests: delegation, normalization, and param flow.
+"""Agent plumbing tests: normalization and param flow.
 
 Routing itself is the v2 tool-calling router (roo/router.py) — covered by
 test_router_v2.py (unit), test_router_catalog.py (SKILL.md lint), the
@@ -227,14 +227,14 @@ def test_bare_link_in_roo_dm_uses_secure_implicit_action(monkeypatch):
     }
 
 
-def test_handle_mention_normalizes_slack_link_and_passes_scan_params(monkeypatch):
+def test_handle_mention_normalizes_slack_links_before_routing(monkeypatch):
     agent = _make_agent()
     captured = {}
     agent.skill_executor = _CaptureExecutor(captured)
 
     _patch_route(
         monkeypatch,
-        RouteDecision(skill="content-factory", action="scan", params={"domain": "woofya.com.au"}),
+        RouteDecision(skill="content-factory", action="website", params={}),
         captured,
     )
     monkeypatch.setattr("roo.agent.get_thread_messages", lambda channel, thread_ts: [])
@@ -253,46 +253,7 @@ def test_handle_mention_normalizes_slack_link_and_passes_scan_params(monkeypatch
     # Slack link markup must be normalized before the router sees the text
     assert captured["routed_text"] == "scan the repo for the domain woofya.com.au"
     assert captured["text"] == "scan the repo for the domain woofya.com.au"
-    assert captured["param_overrides"] == {
-        "action": "scan",
-        "domain": "woofya.com.au",
-    }
-
-
-def test_handle_mention_parses_delegated_scan_and_passes_identity_overrides(monkeypatch):
-    agent = _make_agent()
-    captured = {}
-    agent.skill_executor = _CaptureExecutor(captured)
-
-    _patch_route(
-        monkeypatch,
-        RouteDecision(skill="content-factory", action="scan", params={"domain": "woofya.com.au"}),
-        captured,
-    )
-    monkeypatch.setattr("roo.agent.get_thread_messages", lambda channel, thread_ts: [])
-    monkeypatch.setattr("roo.slack_client.get_bot_user_id", lambda: "U090FV0GTT4")
-
-    result = asyncio.run(
-        agent.handle_mention(
-            text=(
-                "<@U090FV0GTT4> scan the repo for the domain woofya.com.au "
-                "as <@U0AQV5X9G0J|Target Founder>"
-            ),
-            user_id="U05QPB483K9",
-            channel_id="C123",
-            thread_ts="123.456",
-        )
-    )
-
-    assert result["skill_used"] == "content-factory"
-    # the delegation clause is stripped before routing
-    assert captured["routed_text"] == "scan the repo for the domain woofya.com.au"
-    assert captured["param_overrides"] == {
-        "action": "scan",
-        "domain": "woofya.com.au",
-        "requested_by_slack_user_id": "U05QPB483K9",
-        "effective_slack_user_id": "U0AQV5X9G0J",
-    }
+    assert captured["param_overrides"] == {"action": "website"}
 
 
 def test_handle_mention_preserves_labeled_user_id_for_connect_users(monkeypatch):
@@ -331,27 +292,6 @@ def test_handle_mention_preserves_labeled_user_id_for_connect_users(monkeypatch)
     assert result["skill_used"] == "connect-users"
     assert captured["routed_text"] == expected_text
     assert captured["text"] == expected_text
-
-
-def test_handle_mention_rejects_unauthorized_delegation(monkeypatch):
-    agent = _make_agent()
-
-    monkeypatch.setattr("roo.slack_client.get_bot_user_id", lambda: "U090FV0GTT4")
-
-    result = asyncio.run(
-        agent.handle_mention(
-            text="<@U090FV0GTT4> scan mlai.au as <@U0AQV5X9G0J>",
-            user_id="U123OTHER",
-            channel_id="C123",
-            thread_ts="123.456",
-        )
-    )
-
-    assert result == {
-        "message": "Only <@U05QPB483K9> can run Content Factory as another user.",
-        "skill_used": "content-factory",
-        "data": None,
-    }
 
 
 def test_linear_skill_receives_bounded_slack_context_after_routing(monkeypatch):
@@ -434,7 +374,7 @@ def test_handle_mention_keeps_non_linear_execution_history_recent(monkeypatch):
     agent.skill_executor = _CaptureExecutor(captured)
     _patch_route(
         monkeypatch,
-        RouteDecision(skill="content-factory", action="scan", params={"domain": "example.com"}),
+        RouteDecision(skill="content-factory", action="website", params={}),
         captured,
     )
     history = [
@@ -493,94 +433,14 @@ def test_handle_mention_ignores_incomplete_thread_prefix(monkeypatch):
     assert captured["linear_thread_history"] == []
 
 
-def test_handle_mention_keeps_delegated_target_sticky_within_thread(monkeypatch):
-    agent = _make_agent()
-    agent.remember_thread_context(
-        "content-factory",
-        "C123",
-        "123.456",
-        domain="studynash.co",
-        workflow="scan",
-        requested_by_slack_user_id="U05QPB483K9",
-        effective_slack_user_id="U0AQV5X9G0J",
-    )
-    captured = {}
-    agent.skill_executor = _CaptureExecutor(captured)
-
-    _patch_route(
-        monkeypatch,
-        RouteDecision(skill="content-factory", action="publish_pr", params={}),
-        captured,
-    )
-    monkeypatch.setattr("roo.agent.get_thread_messages", lambda channel, thread_ts: [])
-    monkeypatch.setattr("roo.slack_client.get_bot_user_id", lambda: "U090FV0GTT4")
-
-    result = asyncio.run(
-        agent.handle_mention(
-            text="<@U090FV0GTT4> publish this article as a PR",
-            user_id="U05QPB483K9",
-            channel_id="C123",
-            thread_ts="123.456",
-        )
-    )
-
-    assert result["skill_used"] == "content-factory"
-    # thread post-fill supplies the domain; identity stickiness supplies the
-    # delegated user pair
-    assert captured["param_overrides"] == {
-        "action": "publish_pr",
-        "domain": "studynash.co",
-        "requested_by_slack_user_id": "U05QPB483K9",
-        "effective_slack_user_id": "U0AQV5X9G0J",
-    }
-
-
-def test_handle_mention_passes_publish_pr_job_from_thread_context(monkeypatch):
-    agent = _make_agent()
-    agent.remember_thread_context(
-        "content-factory",
-        "C123",
-        "123.456",
-        domain="birdpsychology.com.au",
-        workflow="write",
-        active_job_id="job-content-123",
-    )
-    captured = {}
-    agent.skill_executor = _CaptureExecutor(captured)
-
-    _patch_route(
-        monkeypatch,
-        RouteDecision(skill="content-factory", action="publish_pr", params={}),
-        captured,
-    )
-    monkeypatch.setattr("roo.agent.get_thread_messages", lambda channel, thread_ts: [])
-    monkeypatch.setattr("roo.slack_client.get_bot_user_id", lambda: "U090FV0GTT4")
-
-    result = asyncio.run(
-        agent.handle_mention(
-            text="<@U090FV0GTT4> publish this article as a PR",
-            user_id="U05QPB483K9",
-            channel_id="C123",
-            thread_ts="123.456",
-        )
-    )
-
-    assert result["skill_used"] == "content-factory"
-    assert captured["param_overrides"] == {
-        "action": "publish_pr",
-        "domain": "birdpsychology.com.au",
-        "job_id": "job-content-123",
-    }
-
-
-def test_remember_selected_skill_stores_router_action_as_workflow(monkeypatch):
+def test_a_thread_remembers_the_skill_it_was_on(monkeypatch):
     agent = _make_agent()
     captured = {}
     agent.skill_executor = _CaptureExecutor(captured)
 
     _patch_route(
         monkeypatch,
-        RouteDecision(skill="content-factory", action="research", params={"domain": "mlai.au"}),
+        RouteDecision(skill="content-factory", action="articles", params={}),
         captured,
     )
     monkeypatch.setattr("roo.agent.get_thread_messages", lambda channel, thread_ts: [])
@@ -595,7 +455,5 @@ def test_remember_selected_skill_stores_router_action_as_workflow(monkeypatch):
         )
     )
 
-    context = agent.get_thread_context("C123", "123.456")
-    assert context["skill_name"] == "content-factory"
-    assert context["workflow"] == "research"  # the router's action, not a regex guess
-    assert context["domain"] == "mlai.au"
+    assert agent._get_thread_context("C123", "123.456")["skill_name"] == "content-factory"
+    assert agent._get_thread_context("C123", "999.999") is None

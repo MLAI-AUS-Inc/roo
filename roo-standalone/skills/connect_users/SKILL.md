@@ -7,7 +7,7 @@ routing:
     expertise, interest, or background: "anyone who…", "who knows…", "connect
     me with…", "looking for a mentor/teammate/cofounder in…".
   avoid_when: >
-    Connecting SERVICES or integrations (github-integration). Questions about a
+    Connecting SERVICES or integrations (content-factory). Questions about a
     topic itself rather than about people ("explain X" is chat).
   examples:
     - {text: "do you know anyone in AI research?", action: search}
@@ -16,7 +16,7 @@ routing:
     - {text: "my ecg project needs a teammate, anyone interested in medical AI?", action: search}
     - {text: "looking for a mentor in data engineering, any suggestions?", action: search}
   negative_examples:
-    - {text: "connect github again for mlai.au", instead: github-integration}
+    - {text: "connect github again for mlai.au", instead: content-factory}
     - {text: "explain what a vector database is", instead: respond_in_chat}
 actions:
   - name: search

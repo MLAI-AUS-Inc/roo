@@ -10,7 +10,6 @@ from unittest.mock import AsyncMock
 import pytest
 from roo.skills.executor import SkillExecutor
 from roo.skills.loader import Skill
-from roo.clients.mlai_backend import MLAIBackendUnavailableError
 
 
 def skill(name, path=Path('.'), **kwargs):
@@ -78,37 +77,6 @@ async def test_watt_wrong_channel_stops_before_backend_or_model(monkeypatch):
     assert 'only available' in result.message
     create.assert_not_called()
     model.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_github_outage_returns_unavailable_without_starting_scan(monkeypatch):
-    executor = SkillExecutor()
-    client = SimpleNamespace(get_integration=AsyncMock(side_effect=MLAIBackendUnavailableError('offline')),
-                             trigger_repo_scan=AsyncMock())
-    monkeypatch.setattr('roo.clients.mlai_backend.MLAIBackendClient', lambda **kwargs: client)
-    monkeypatch.setitem(executor._execute_github_integration.__globals__, 'get_settings',
-        lambda: SimpleNamespace(MLAI_BACKEND_URL='https://backend.test', ROO_API_KEY='test', MLAI_API_KEY='', INTERNAL_API_KEY=''))
-    result = await executor.execute(skill('github-integration'), 'scan my repo', 'UUSER')
-    assert "couldn't reach MLAI backend" in result.message
-    assert "haven't started" in result.message
-    client.trigger_repo_scan.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_github_existing_scan_requires_confirmation(monkeypatch):
-    executor = SkillExecutor()
-    client = SimpleNamespace(get_integration=AsyncMock(return_value={
-        'github_repo':'org/repo', 'scan_completed':True,
-        'connected_domains':[{'domain':'example.test', 'github_repo':'org/repo', 'scanned':True}]}),
-        trigger_repo_scan=AsyncMock())
-    monkeypatch.setattr('roo.clients.mlai_backend.MLAIBackendClient', lambda **kwargs: client)
-    monkeypatch.setitem(executor._execute_github_integration.__globals__, 'get_settings',
-        lambda: SimpleNamespace(MLAI_BACKEND_URL='https://backend.test', ROO_API_KEY='test', MLAI_API_KEY='', INTERNAL_API_KEY=''))
-    result = await executor.execute(skill('github-integration'), 'scan example.test', 'UUSER',
-                                   param_overrides={'action':'scan','domain':'example.test'})
-    assert 'Do you want me to run another scan' in result.message
-    assert result.blocks
-    client.trigger_repo_scan.assert_not_called()
 
 
 @pytest.mark.asyncio
