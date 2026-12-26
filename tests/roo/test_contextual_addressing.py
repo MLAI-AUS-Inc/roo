@@ -76,7 +76,7 @@ async def test_classifier_preserves_other_assistants_and_unknown_identity(monkey
             "decision": "ignore", "reason": "other_bot", "confidence": 0.99,
         })
 
-    monkeypatch.setattr(addressing, "chat_tools", classify)
+    monkeypatch.setattr(addressing, "contextual_chat_tools", classify)
     decision = await addressing.decide_addressing(
         text="Yes please", user_id="U1", bot_user_id=roo_id, history=history,
         current_message_ts="6.0", candidate_reason="same_user_thread_continuation",
@@ -129,7 +129,7 @@ async def test_implicit_followup_requires_high_confidence(monkeypatch):
             },
         )
 
-    monkeypatch.setattr(addressing, "chat_tools", fake_chat_tools)
+    monkeypatch.setattr(addressing, "contextual_chat_tools", fake_chat_tools)
     decision = await addressing.decide_addressing(
         text="Then top up 20 points please",
         user_id="USAM",
@@ -149,7 +149,7 @@ async def test_implicit_classifier_failure_is_silent_but_direct_mention_survives
     async def failing_chat_tools(*args, **kwargs):
         raise RuntimeError("provider unavailable")
 
-    monkeypatch.setattr(addressing, "chat_tools", failing_chat_tools)
+    monkeypatch.setattr(addressing, "contextual_chat_tools", failing_chat_tools)
     common = {
         "text": "topup 20 points",
         "user_id": "USAM",
@@ -185,7 +185,7 @@ async def test_explicit_mention_is_answered_without_asking_the_classifier(monkey
             arguments={"decision": "ignore", "confidence": 0.99, "reason": "repeat"},
         )
 
-    monkeypatch.setattr(addressing, "chat_tools", ignoring_chat_tools)
+    monkeypatch.setattr(addressing, "contextual_chat_tools", ignoring_chat_tools)
     decision = await addressing.decide_addressing(
         text="<@UROO> book me please",
         user_id="UANTHONY",

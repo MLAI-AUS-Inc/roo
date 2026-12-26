@@ -10,9 +10,10 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Optional, List, Dict, Any, Callable, Type, TypeVar
 from enum import Enum
+from functools import lru_cache
 import base64
 
-from .config import get_settings
+from .config import contextual_llm_provider, get_settings
 
 logger = logging.getLogger(__name__)
 
@@ -156,14 +157,18 @@ class BaseLLMClient(ABC):
         )
 
 
+def _is_openai_reasoning_model(model: str) -> bool:
+    return model.startswith(("gpt-5", "gpt-6", "o1", "o3", "o4"))
+
+
 class OpenAIClient(BaseLLMClient):
     """Client for OpenAI API (also used for Gemini via compatibility layer)."""
     
-    def __init__(self, api_key: str, model: str, base_url: Optional[str] = None):
+    def __init__(self, api_key: str, model: str, base_url: Optional[str] = None, **request_options):
         from openai import AsyncOpenAI
         
         self.model = model
-        self.client = AsyncOpenAI(api_key=api_key, base_url=base_url)
+        self.client = AsyncOpenAI(api_key=api_key, base_url=base_url, **request_options)
 
     def _request_client(self, kwargs: Dict[str, Any]):
         """Apply explicit request bounds without changing unrelated callers."""
@@ -177,7 +182,7 @@ class OpenAIClient(BaseLLMClient):
         """Send chat completion request."""
         model = kwargs.get("model", self.model)
         # Newer OpenAI models (gpt-5+, o-series) have different param requirements
-        is_reasoning_model = model.startswith(("gpt-5", "gpt-6", "o1", "o3"))
+        is_reasoning_model = _is_openai_reasoning_model(model)
         max_tokens_key = "max_completion_tokens" if is_reasoning_model else "max_tokens"
         create_kwargs = {
             "model": model,
@@ -190,7 +195,7 @@ class OpenAIClient(BaseLLMClient):
             create_kwargs["temperature"] = kwargs.get("temperature", 0.7)
         if "extra_body" in kwargs:
             create_kwargs["extra_body"] = kwargs["extra_body"]
-        if "reasoning_effort" in kwargs:
+        if "reasoning_effort" in kwargs and (is_reasoning_model or model.startswith("gemini-")):
             create_kwargs["reasoning_effort"] = kwargs["reasoning_effort"]
         elif model == "gpt-6-luna":
             # Short chat replies share the output budget with reasoning tokens.
@@ -222,7 +227,7 @@ class OpenAIClient(BaseLLMClient):
         (callers retry once, then fall back).
         """
         model = kwargs.get("model", self.model)
-        if model.startswith("gpt-6"):
+        if model.startswith(("gpt-5", "gpt-6")):
             # Responses defaults tools to strict. Roo's routing schemas include
             # optional arguments and validate the selected tool locally.
             response_kwargs = {
@@ -240,7 +245,7 @@ class OpenAIClient(BaseLLMClient):
             if call is None:
                 raise ToolCallParseError("model_tool_call_missing")
         else:
-            is_reasoning_model = model.startswith(("gpt-5", "o1", "o3"))
+            is_reasoning_model = _is_openai_reasoning_model(model)
             max_tokens_key = "max_completion_tokens" if is_reasoning_model else "max_tokens"
             # Reasoning models spend completion tokens on internal reasoning before
             # emitting the tool call — give them headroom or they return nothing.
@@ -255,10 +260,7 @@ class OpenAIClient(BaseLLMClient):
             }
             if not is_reasoning_model:
                 create_kwargs["temperature"] = kwargs.get("temperature", 0.2)
-            # gpt-5.x rejects function tools + reasoning_effort on /v1/chat/completions
-            # (API error 400: "use /v1/responses instead"), so only forward the knob
-            # for models that accept the combination.
-            if "reasoning_effort" in kwargs and not model.startswith("gpt-5"):
+            if "reasoning_effort" in kwargs and (is_reasoning_model or model.startswith("gemini-")):
                 create_kwargs["reasoning_effort"] = kwargs["reasoning_effort"]
 
             if kwargs.get("safety_identifier"):
@@ -317,7 +319,7 @@ class OpenAIClient(BaseLLMClient):
                 "max_output_tokens": kwargs.get("max_tokens", 700),
             }
             reasoning_effort = kwargs.get("reasoning_effort")
-            if reasoning_effort:
+            if reasoning_effort and _is_openai_reasoning_model(model):
                 create_kwargs["reasoning"] = {"effort": reasoning_effort}
             if kwargs.get("safety_identifier"):
                 create_kwargs["safety_identifier"] = kwargs["safety_identifier"]
@@ -393,7 +395,7 @@ class OpenAIClient(BaseLLMClient):
             "store": bool(kwargs.get("store", False)),
         }
         reasoning_effort = kwargs.get("reasoning_effort")
-        if reasoning_effort:
+        if reasoning_effort and _is_openai_reasoning_model(model):
             create_kwargs["reasoning"] = {"effort": reasoning_effort}
         if kwargs.get("max_output_tokens"):
             create_kwargs["max_output_tokens"] = int(kwargs["max_output_tokens"])
@@ -430,11 +432,11 @@ class OpenAIClient(BaseLLMClient):
 class AnthropicClient(BaseLLMClient):
     """Client for Anthropic Claude API."""
     
-    def __init__(self, api_key: str, model: str = "claude-3-5-sonnet-20241022"):
+    def __init__(self, api_key: str, model: str = "claude-sonnet-4-6", **request_options):
         from anthropic import AsyncAnthropic
         
         self.model = model
-        self.client = AsyncAnthropic(api_key=api_key)
+        self.client = AsyncAnthropic(api_key=api_key, **request_options)
     
     async def chat(self, messages: List[Dict[str, str]], **kwargs) -> LLMResponse:
         """Send chat completion request to Claude."""
@@ -476,7 +478,7 @@ class AnthropicClient(BaseLLMClient):
 # Default configurations
 DEFAULT_CONFIGS = {
     LLMProvider.GEMINI: {
-        "model": "gemini-2.5-flash",
+        "model": "gemini-3.5-flash-lite",
         "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
     },
     LLMProvider.OPENAI: {
@@ -484,13 +486,18 @@ DEFAULT_CONFIGS = {
         "base_url": None,
     },
     LLMProvider.ANTHROPIC: {
-        "model": "claude-3-5-sonnet-20241022",
+        "model": "claude-sonnet-4-6",
         "base_url": None,
     },
 }
 
 
-def get_llm_client(provider: Optional[str] = None) -> BaseLLMClient:
+def get_llm_client(
+    provider: Optional[str] = None,
+    *,
+    model: Optional[str] = None,
+    **request_options,
+) -> BaseLLMClient:
     """
     Factory function to get an LLM client.
     
@@ -503,20 +510,25 @@ def get_llm_client(provider: Optional[str] = None) -> BaseLLMClient:
     """
     settings = get_settings()
     
-    # Auto-detect provider if not specified
+    # Auto-detect provider if not specified; LLM_MODEL applies to this default only.
     if provider is None:
         provider = settings.default_llm_provider
-    
-    provider_enum = LLMProvider(provider.lower())
+        model = model or settings.LLM_MODEL
+        request_options.setdefault("timeout", settings.LLM_TIMEOUT_SECONDS)
+        request_options.setdefault("max_retries", settings.LLM_MAX_RETRIES)
+
+    provider_enum = LLMProvider(provider.strip().lower())
     config = DEFAULT_CONFIGS[provider_enum]
+    model = (model or "").strip() or config["model"]
     
     if provider_enum == LLMProvider.GEMINI:
         if not settings.GOOGLE_API_KEY:
             raise ValueError("GOOGLE_API_KEY not configured")
         return OpenAIClient(
             api_key=settings.GOOGLE_API_KEY,
-            model=config["model"],
-            base_url=config["base_url"]
+            model=model,
+            base_url=config["base_url"],
+            **request_options,
         )
     
     if provider_enum == LLMProvider.OPENAI:
@@ -524,7 +536,8 @@ def get_llm_client(provider: Optional[str] = None) -> BaseLLMClient:
             raise ValueError("OPENAI_API_KEY not configured")
         return OpenAIClient(
             api_key=settings.OPENAI_API_KEY,
-            model=config["model"]
+            model=model,
+            **request_options,
         )
     
     if provider_enum == LLMProvider.ANTHROPIC:
@@ -532,7 +545,8 @@ def get_llm_client(provider: Optional[str] = None) -> BaseLLMClient:
             raise ValueError("ANTHROPIC_API_KEY not configured")
         return AnthropicClient(
             api_key=settings.ANTHROPIC_API_KEY,
-            model=config["model"]
+            model=model,
+            **request_options,
         )
     
     raise ValueError(f"Unknown provider: {provider}")
@@ -550,6 +564,51 @@ def get_default_client() -> BaseLLMClient:
     return _default_client
 
 
+_router_client: Optional[BaseLLMClient] = None
+
+
+def get_router_client() -> BaseLLMClient:
+    """Tool-calling client for ROUTER_PROVIDER, independent of the default client."""
+    global _router_client
+    if _router_client is None:
+        settings = get_settings()
+        _router_client = get_llm_client(
+            settings.ROUTER_PROVIDER,
+            model=settings.ROUTER_MODEL,
+            timeout=settings.ROUTER_TIMEOUT_SECONDS,
+            max_retries=settings.ROUTER_MAX_RETRIES,
+        )
+    return _router_client
+
+
+@lru_cache(maxsize=4)
+def _build_contextual_client(
+    provider: str, model: str, timeout: float, max_retries: int,
+) -> BaseLLMClient:
+    return get_llm_client(provider, model=model, timeout=timeout, max_retries=max_retries)
+
+
+def get_contextual_client(model: Optional[str] = None) -> BaseLLMClient:
+    settings = get_settings()
+    model = (model or settings.ROO_CONTEXTUAL_MODEL or "").strip()
+    provider = contextual_llm_provider(settings, model)
+    if not model or (
+        provider == settings.ROUTER_PROVIDER.strip().lower()
+        and model == settings.ROUTER_MODEL.strip()
+    ):
+        return get_router_client()
+    return _build_contextual_client(
+        provider, model, settings.ROUTER_TIMEOUT_SECONDS, settings.ROUTER_MAX_RETRIES,
+    )
+
+
+async def contextual_chat_tools(
+    messages: List[Dict[str, str]], tools: List[Dict[str, Any]], **kwargs
+) -> ToolCall:
+    client = get_contextual_client(kwargs.pop("model", None))
+    return await client.chat_tools(messages, tools, **kwargs)
+
+
 async def chat(messages: List[Dict[str, str]], **kwargs) -> LLMResponse:
     """Convenience function for quick chat completions."""
     client = get_default_client()
@@ -562,7 +621,7 @@ async def chat_tools(
     **kwargs,
 ) -> ToolCall:
     """Convenience function for tool-calling completions (router v2)."""
-    client = get_default_client()
+    client = get_router_client()
     return await client.chat_tools(messages, tools, **kwargs)
 
 
@@ -589,8 +648,8 @@ async def extract_text_from_image(
     image_base64 = base64.b64encode(image_bytes).decode("ascii")
     data_url = f"data:{mime_type};base64,{image_base64}"
     client = AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
-    selected_model = model or settings.OPENAI_VISION_MODEL
-    token_key = "max_completion_tokens" if selected_model.startswith(("gpt-5", "gpt-6", "o1", "o3")) else "max_tokens"
+    selected_model = (model or settings.OPENAI_VISION_MODEL).strip()
+    token_key = "max_completion_tokens" if _is_openai_reasoning_model(selected_model) else "max_tokens"
     response = await client.chat.completions.create(
         model=selected_model,
         messages=[

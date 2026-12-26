@@ -440,7 +440,7 @@ async def route(
             try:
                 from .config import get_settings
 
-                model = get_settings().ROUTER_MODEL
+                model = get_settings().ROUTER_MODEL.strip()
             except Exception:
                 model = None
 
