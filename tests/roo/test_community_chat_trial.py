@@ -47,6 +47,7 @@ async def trial(monkeypatch):
     from roo.agent import RooAgent
 
     monkeypatch.setattr(llm, "_default_client", None)
+    monkeypatch.setattr(llm, "_router_client", None)
     monkeypatch.setattr("roo.slack_client.get_bot_user_id", lambda: "UBOT")
     agent = object.__new__(RooAgent)
     agent._surface = "public"
@@ -87,6 +88,8 @@ async def trial(monkeypatch):
     yield state
     if llm._default_client is not None:
         await llm._default_client.client.close()
+    if llm._router_client is not None:
+        await llm._router_client.client.close()
 
 
 async def room_reply(trial, text, history=None, *, request_context=None):
