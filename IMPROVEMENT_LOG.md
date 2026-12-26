@@ -803,3 +803,9 @@ are labelled as such.
   Chat award suites passed with synthetic accounts.
 - Reloaded bind-mounted NGINX configuration when the route files change so the
   private command and public isolation checks see the exact deployed proxy.
+
+- 2026-12-27. The private review controller no longer exits when the backend takes
+  longer than 20 seconds to answer. With the host's AnyIO 4.2 the expired deadline
+  arrived as a bare cancellation, which ended the service on 23 and 24 December and
+  stopped Roo's releases. Reproduced with the host's library versions; the
+  controller now reports the poll as failed and asks again.
