@@ -63,7 +63,7 @@
 
 - id: admin-boundary-content
   text: "write and publish an article about the transcript pilot"
-  expect: {skill: content-factory, action: write}
+  expect: {skill: content-factory, action: articles}
   tags: [admin-brain, public-regression, misroute-guard]
 
 - id: admin-boundary-content-research

@@ -108,8 +108,8 @@ jobs:
           python -m pytest ../tests/roo/test_chat_link_love.py ../tests/roo/test_link_love.py ../tests/roo/test_event_photos.py ../tests/roo/test_boost_intent.py -q
           python -m pytest ../tests/roo/test_luma_events.py ../tests/roo/test_luma_reconciliation.py -q
           python -m pytest ../tests/roo/test_boost_moderation.py ../tests/roo/test_slack_moderation.py -q
-          # Article consent and Chat card handling must run with real client imports.
-          python -m pytest ../tests/roo/test_article_price_consent.py ../tests/roo/test_content_factory_article_flow.py ../tests/roo/test_chat_actions.py -q
+          # Chat card handling must run with real client imports.
+          python -m pytest ../tests/roo/test_chat_actions.py ../tests/roo/test_moved_to_chat.py -q
           python -m pytest ../tests/roo/test_chat_points_awards.py -q
           python -m pytest ../tests/roo/test_slack_award_results.py ../tests/roo/test_thread_awards.py -q
           # Chart rendering and binary uploads run offline, isolated from legacy stubs.

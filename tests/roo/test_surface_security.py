@@ -455,7 +455,6 @@ def test_disallowed_skill_client_is_not_imported(tmp_path):
         "/api/community-event",
         "/api/sim-patient",
         "/api/diagnosis-check",
-        "/api/callbacks/content-factory",
     ),
 )
 def test_admin_surface_hides_public_only_http_capabilities(path):

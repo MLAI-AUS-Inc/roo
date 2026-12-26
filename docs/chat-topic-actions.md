@@ -1,4 +1,4 @@
-# Topic actions from MLAI Chat
+# Button presses from MLAI Chat
 
 `POST /api/chat-actions` is a Public Roo-only internal endpoint authenticated with
 `INTERNAL_MENTION_API_KEY`, the existing `/api/mention` service credential. It
@@ -9,15 +9,16 @@ and checks active Slack consent and conversation visibility before calling.
 
 Roo fetches the exact current source message with its own Slack client. Workspace
 and bot authorship must match `auth.test`; DM counterpart must match the actor.
-Only `confirm_topic_btn_<index>`, `cancel_topic_btn` and
-`select_article_delivery_mode` are accepted, with a matching fresh digest. URL
-buttons and buttons requiring Slack confirmation dialogs are not dispatched.
-The same handler as `/slack/actions` performs requester/delegation checks and
-updates Slack, preserving the established content flow. The Slack-signed route
+Only `points_claim_activity_<index>`, `points_claim_time_<index>` and the buttons
+of older article cards (`confirm_topic_btn_<index>`, `cancel_topic_btn`,
+`select_article_delivery_mode`, `confirm_article_price`) are accepted, with a
+matching fresh digest. URL buttons and buttons requiring Slack confirmation
+dialogs are not dispatched. The same handler as `/slack/actions` performs the
+requester checks and updates Slack. An older article card is only closed:
+[articles are in MLAI Chat now](articles-and-websites.md). The Slack-signed route
 still requires its signature dependency and replay check.
 
 `perform: false` returns only the current display fields and never dispatches an
 action. Tokens, response URLs and caller-provided values are not forwarded. Test
-with `roo/tests/test_chat_actions.py` and the existing article-flow tests using
-synthetic credentials and mocked clients. Release this endpoint before enabling
-the companion backend and Chat clients; no migration is needed.
+with `tests/roo/test_chat_actions.py` and `tests/roo/test_moved_to_chat.py`, which use
+synthetic credentials and mocked clients.

@@ -348,50 +348,6 @@ def test_router_failures_never_execute_skills_or_general_chat(
     assert result["data"]["reason_code"] == failure_reason
     assert failure_reason not in result["message"]
 
-def test_v2_on_content_factory_thread_post_fill(monkeypatch):
-    agent = _make_agent()
-    agent.remember_thread_context(
-        "content-factory",
-        "C123",
-        "1.2",
-        domain="birdpsychology.com.au",
-        workflow="write",
-        active_job_id="job-42",
-    )
-    captured = {}
-
-    class FakeExecutor:
-        async def execute(self, **kwargs):
-            captured.update(kwargs)
-            return SimpleNamespace(message="ok", data=None, blocks=None, suppress_post=False)
-
-    agent.skill_executor = FakeExecutor()
-
-    async def fake_route(self, text, thread_history, channel_id, thread_ts, event_files=None, *, request_context=None):
-        return RouteDecision(skill="content-factory", action="publish_pr", params={})
-
-    monkeypatch.setattr(RooAgent, "_route_v2", fake_route)
-    monkeypatch.setattr("roo.agent.get_settings", _on_settings)
-    monkeypatch.setattr("roo.agent.get_thread_messages", lambda channel, thread_ts: [])
-    monkeypatch.setattr("roo.slack_client.get_bot_user_id", lambda: "U090FV0GTT4")
-
-    result = asyncio.run(
-        agent.handle_mention(
-            text="<@U090FV0GTT4> publish it as a PR",
-            user_id="U123",
-            channel_id="C123",
-            thread_ts="1.2",
-        )
-    )
-
-    assert result["skill_used"] == "content-factory"
-    assert captured["param_overrides"] == {
-        "action": "publish_pr",
-        "domain": "birdpsychology.com.au",
-        "job_id": "job-42",
-    }
-
-
 @pytest.mark.parametrize("invalid_action", ["fly", None], ids=["unknown", "missing"])
 def test_two_invalid_router_actions_never_reach_skill_execution(
     monkeypatch, invalid_action

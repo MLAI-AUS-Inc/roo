@@ -4,9 +4,10 @@ Roo is MLAI's Slack-facing AI agent service. The active FastAPI application,
 tests, skills, runtime configuration, and Docker files live under
 [`roo-standalone/`](roo-standalone/).
 
-Roo integrates with Slack, `mlai-backend`, Linear, content services, and
-configured AI providers. It supports separate public and administrative
-surfaces; their credentials and permissions must remain isolated.
+Roo integrates with Slack, `mlai-backend`, Linear and configured AI providers.
+It supports separate public and administrative surfaces; their credentials and
+permissions must remain isolated. [Articles and websites](docs/articles-and-websites.md)
+are in MLAI Chat.
 
 See [verified MLAI Chat DMs](docs/mlai-chat-dms.md) for private message routing,
 points authorization, and the backend-first deployment order.

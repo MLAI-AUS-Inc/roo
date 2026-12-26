@@ -171,7 +171,7 @@ def validate_cases(cases: List[RoutingCase], agent) -> None:
 
 def _clean(text: str) -> str:
     """Mirror RooAgent._clean_mention minus the bot-mention strip."""
-    from roo.content_intent import normalize_slack_text
+    from roo.slack_text import normalize_slack_text
 
     return " ".join(normalize_slack_text(text).split()).strip()
 
@@ -181,9 +181,6 @@ def _thread_context(case: RoutingCase) -> Optional[Dict[str, Any]]:
         return None
     return {
         "skill_name": case.thread.get("last_skill"),
-        "domain": case.thread.get("domain"),
-        "workflow": case.thread.get("workflow"),
-        "active_job_id": case.thread.get("job_id"),
         "updated_at": datetime.now(timezone.utc),
     }
 

@@ -4,6 +4,21 @@ A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
 
+## 2026-12-26
+
+- Took the older article and website flow out of Slack: research, writing,
+  price cards, repository scans, GitHub sign-in, the articles page and
+  publishing. Founders do all of it in MLAI Chat. The skill `content-factory`
+  answers with one link, a button on an older card closes that card, and
+  `/roo connect github` leads to the website page. The skill
+  `github-integration`, the callback `/api/callbacks/content-factory` and the
+  delegation "as @somebody" for articles are gone. A release takes the skill's
+  name and two unused keys out of the server's settings. See
+  `docs/articles-and-websites.md`. Verified the release's whole offline check
+  list: 4,619 tests, the community replays and public skill lint. The routing
+  cases name the two new actions; the live routing evaluation was not run. No
+  Slack messages, runs or points were used.
+
 ## 2026-12-24
 
 - Read captured ticket orders from the current Luma guest detail endpoint.

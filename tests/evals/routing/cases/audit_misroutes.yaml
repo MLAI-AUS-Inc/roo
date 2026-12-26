@@ -90,7 +90,7 @@
   tags: [audit]
 - id: audit-write-medhack-article
   text: "can you write an article about our medhack winners for the blog?"
-  expect: {skill: content-factory, action: write}
+  expect: {skill: content-factory, action: articles}
   tags: [audit]
 - id: audit-connect-blog-writer
   text: "connect me with someone who writes blog content"
@@ -104,8 +104,7 @@
   text: "scan the repo for the domain mlai.au"
   expect:
     skill: content-factory
-    action: scan
-    params_subset: {domain: mlai.au}
+    action: website
   tags: [audit]
 - id: audit-research-paper-thoughts
   text: "I read a research paper on keyword extraction, thoughts?"
