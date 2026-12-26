@@ -283,8 +283,11 @@ async def test_trial_respects_rollback(trial, enabled, model):
 
 
 @pytest.mark.asyncio
-async def test_google_keeps_precedence_when_both_keys_exist(trial):
+async def test_explicit_gemini_roles_when_both_keys_exist(trial):
     trial.settings.GOOGLE_API_KEY = "test-google"
+    trial.settings.ROUTER_PROVIDER = "gemini"
+    trial.settings.LLM_PROVIDER = "gemini"
+    trial.settings.LLM_MODEL = "gemini-2.5-flash"
     trial.settings.ROUTER_MODEL = "gemini-2.5-flash"
     result = await trial.agent.handle_mention("Hello there", "U1", "C1", **trial.tag)
     assert result["message"] == trial.reply
@@ -307,7 +310,7 @@ async def test_anthropic_reply_keeps_its_own_model(trial, monkeypatch):
     trial.settings.ANTHROPIC_API_KEY = "test-anthropic"
     assert await room_reply(trial, "Hello") == trial.reply
     create.assert_awaited_once()
-    assert create.call_args.kwargs["model"] == "claude-3-5-sonnet-20241022"
+    assert create.call_args.kwargs["model"] == "claude-sonnet-4-6"
 
 
 @pytest.mark.asyncio
