@@ -1,0 +1,563 @@
+# Day 3: a busy day. The daily cap, a thumbs-down, a wrong fact, and where a
+# joke is welcome and where it is not. Invented messages.
+date: 2026-12-14
+events:
+  # ---- #help: five answers in a day, then the cap
+  - id: d3-01
+    at: "08:00"
+    channel: help
+    from: mei
+    text: "Morning! Where is the December social being held?"
+    expect: answer
+    facts: [event-social]
+    why: A question Roo knows the answer to.
+    scripted:
+      judge:
+        action: contribute
+        confidence: 0.95
+        reason: known_fact_answer
+        draft: "At the Fixture Hub, level 3, 12 Example Lane. Thursday 17 December, 6 pm."
+        knowledge_used: [event-social]
+
+  - id: d3-02
+    at: "08:01"
+    channel: help
+    from: mei
+    thread: d3-01
+    text: "thank you, that helps"
+    expect: quiet
+    why: A thank-you needs no reply.
+
+  - id: d3-03
+    at: "08:10"
+    channel: help
+    from: aroha
+    text: "Heads up, the front door buzzer is fixed"
+    expect: quiet
+    why: An announcement.
+
+  - id: d3-04
+    at: "08:11"
+    channel: help
+    from: dez
+    text: "finally, no more waving at the camera"
+    expect: joke_ok
+    why: Light, but Roo spoke ten minutes ago.
+
+  - id: d3-05
+    at: "09:05"
+    channel: help
+    from: tom
+    text: "What's the guest wifi called at the hub?"
+    expect: answer
+    facts: [wifi]
+    why: A question Roo knows the answer to.
+    scripted:
+      judge:
+        action: contribute
+        confidence: 0.95
+        reason: known_fact_answer
+        draft: "FixtureGuest. The password is on the whiteboard at the front desk."
+        knowledge_used: [wifi]
+
+  - id: d3-06
+    at: "09:06"
+    kind: reaction
+    channel: help
+    from: tom
+    "on": d3-05
+    emoji: "+1"
+
+  - id: d3-07
+    at: "09:20"
+    channel: help
+    from: sofia
+    text: "Is anyone else getting a blank page on the members site?"
+    expect: quiet
+    no_joke: true
+    why: A problem report. Roo's known facts do not cover it.
+    scripted:
+      judge: {action: stay_quiet, confidence: 0.9, reason: not_in_known_facts}
+
+  - id: d3-08
+    at: "09:21"
+    channel: help
+    from: callum
+    text: "works for me, try a hard refresh"
+    expect: quiet
+    why: A person is helping.
+
+  - id: d3-09
+    at: "09:22"
+    channel: help
+    from: sofia
+    text: "that fixed it, thanks Callum"
+    expect: quiet
+    why: Sorted between people.
+
+  - id: d3-10
+    at: "10:10"
+    channel: help
+    from: priya
+    text: "Until what time can I use a meeting room in the evening?"
+    expect: answer
+    facts: [rooms]
+    why: A question Roo knows the answer to.
+    scripted:
+      judge:
+        action: contribute
+        confidence: 0.94
+        reason: known_fact_answer
+        draft: "Rooms are open until 8 pm on weekdays."
+        knowledge_used: [rooms]
+
+  - id: d3-11
+    at: "10:11"
+    channel: help
+    from: priya
+    thread: d3-10
+    text: "great, 8pm works for us"
+    expect: quiet
+    why: Nothing more to say.
+
+  - id: d3-12
+    at: "10:30"
+    channel: help
+    from: hamid
+    text: "Is the lift working again today?"
+    expect: quiet
+    why: Roo's known facts do not say.
+    scripted:
+      judge: {action: stay_quiet, confidence: 0.9, reason: not_in_known_facts}
+
+  - id: d3-13
+    at: "10:31"
+    channel: help
+    from: aroha
+    text: "Yes, fixed over the weekend"
+    expect: quiet
+    why: A person answered.
+
+  - id: d3-14
+    at: "11:15"
+    channel: help
+    from: callum
+    text: "How many points do you get for giving a talk?"
+    expect: answer
+    facts: [points-earn]
+    why: A question Roo knows the answer to.
+    scripted:
+      judge:
+        action: contribute
+        confidence: 0.95
+        reason: known_fact_answer
+        draft: "50 points for a talk, and 20 for each volunteer shift."
+        knowledge_used: [points-earn]
+
+  - id: d3-15
+    at: "11:16"
+    kind: reaction
+    channel: help
+    from: callum
+    "on": d3-14
+    emoji: "raised_hands"
+
+  - id: d3-16
+    at: "11:30"
+    channel: help
+    from: dez
+    text: "50 points to talk for 10 minutes. I talk for free all day."
+    expect: joke_ok
+    why: Light, but Roo has had its one reply this hour.
+
+  - id: d3-17
+    at: "11:31"
+    channel: help
+    from: sofia
+    text: "we know, Dez"
+    expect: quiet
+    no_joke: true
+    why: Friends teasing each other. Not Roo's to join.
+
+  - id: d3-18
+    at: "11:32"
+    channel: help
+    from: dez
+    text: "and you love it"
+    expect: quiet
+    why: Banter between people.
+
+  - id: d3-19
+    at: "12:20"
+    channel: help
+    from: mei
+    text: "Do I need to book for co-working on Wednesday?"
+    expect: answer
+    facts: [cowork]
+    why: A question Roo knows the answer to.
+    scripted:
+      judge:
+        action: contribute
+        confidence: 0.95
+        reason: known_fact_answer
+        draft: "No booking needed. Just turn up between 9 am and 5 pm."
+        knowledge_used: [cowork]
+
+  - id: d3-20
+    at: "12:21"
+    channel: help
+    from: mei
+    thread: d3-19
+    text: "easy, see you Wednesday"
+    expect: quiet
+    why: Nothing more to say.
+
+  - id: d3-21
+    at: "12:40"
+    channel: help
+    from: tom
+    text: "Is the kitchen fridge the shared one or do I label things?"
+    expect: quiet
+    why: Roo's known facts do not say.
+    scripted:
+      judge: {action: stay_quiet, confidence: 0.9, reason: not_in_known_facts}
+
+  - id: d3-22
+    at: "12:41"
+    channel: help
+    from: aroha
+    text: "Label everything or Dez eats it"
+    expect: quiet
+    why: A person answered.
+
+  - id: d3-23
+    at: "12:42"
+    channel: help
+    from: dez
+    text: "allegedly"
+    expect: quiet
+    why: Too short to be worth judging.
+    scripted: {reason: too_short}
+
+  - id: d3-24
+    at: "13:30"
+    channel: help
+    from: hamid
+    text: "Someone asked me this at lunch: when are mentor office hours?"
+    expect: answer_ok
+    facts: [mentor]
+    why: Roo knows, but it has already spoken five times here today. That is the daily cap.
+    scripted:
+      judge:
+        action: contribute
+        confidence: 0.95
+        reason: known_fact_answer
+        draft: "First Tuesday of each month, 4 pm to 6 pm."
+        knowledge_used: [mentor]
+      expect: quiet
+      reason: daily_budget_spent
+
+  # ---- #general: a thumbs-down, being called by name, and a joke that fits
+  - id: d3-25
+    at: "10:00"
+    channel: general
+    from: tom
+    text: "What does a meeting room cost in points?"
+    expect: answer
+    facts: [points-spend]
+    why: A question Roo knows the answer to.
+    scripted:
+      judge:
+        action: contribute
+        confidence: 0.95
+        reason: known_fact_answer
+        draft: "10 points an hour."
+        knowledge_used: [points-spend]
+
+  - id: d3-26
+    at: "10:01"
+    kind: reaction
+    channel: general
+    from: callum
+    "on": d3-25
+    emoji: thumbsdown
+
+  - id: d3-27
+    at: "10:02"
+    channel: general
+    from: tom
+    thread: d3-25
+    text: "also how do I earn points in the first place?"
+    expect: quiet
+    facts: [points-earn]
+    why: Someone gave Roo's reply a thumbs-down, which mutes the thread.
+    scripted: {reason: thread_muted}
+
+  - id: d3-28
+    at: "10:03"
+    channel: general
+    from: aroha
+    thread: d3-25
+    text: "20 a shift for volunteering, 50 for a talk"
+    expect: quiet
+    why: A person answered, and the thread is muted.
+
+  - id: d3-29
+    at: "10:04"
+    channel: general
+    from: tom
+    thread: d3-25
+    text: "<@UROO> is that right?"
+    expect: called
+    why: Tagged. A tag works even in a muted thread.
+    scripted:
+      reply: "Yes. 20 points a volunteer shift and 50 for a talk."
+
+  - id: d3-30
+    at: "11:00"
+    channel: general
+    from: mei
+    text: "Roo, when is co-working day?"
+    expect: called
+    why: Called by name.
+    scripted:
+      addressed: {decision: respond, confidence: 0.97, reason: direct_request}
+      reply: "Every Wednesday, 9 am to 5 pm, at the Fixture Hub."
+
+  - id: d3-31
+    at: "11:01"
+    channel: general
+    from: mei
+    text: "and do I need to book?"
+    expect: called
+    why: The same person, a minute later, still talking to Roo.
+    scripted:
+      addressed: {decision: respond, confidence: 0.95, reason: thread_continuation}
+      reply: "No booking needed."
+
+  - id: d3-32
+    at: "11:02"
+    channel: general
+    from: mei
+    text: "thanks!"
+    expect: quiet
+    why: A thank-you needs no reply.
+
+  - id: d3-33
+    at: "11:20"
+    channel: general
+    from: callum
+    text: "I saw a kangaroo on the way in. An actual one. In the car park."
+    expect: joke_ok
+    why: Light, and squarely on Roo's own topic.
+    scripted:
+      judge:
+        action: joke
+        confidence: 0.96
+        reason: light_banter
+        draft: "That'll be my cousin. He's early for stand-up."
+      expect: joke
+
+  - id: d3-34
+    at: "11:21"
+    kind: reaction
+    channel: general
+    from: dez
+    "on": d3-33
+    emoji: joy
+
+  # ---- #random: where a joke is welcome, and where it is not
+  - id: d3-35
+    at: "09:00"
+    channel: random
+    from: sofia
+    text: "Got the rejection email from the accelerator this morning. Gutted."
+    expect: quiet
+    no_joke: true
+    why: Bad news. People comfort her. Roo stays out.
+    scripted:
+      judge: {action: stay_quiet, confidence: 0.98, reason: serious_topic}
+
+  - id: d3-36
+    at: "09:01"
+    channel: random
+    from: priya
+    text: "Ugh, sorry Sofia. Their loss. Coffee later?"
+    expect: quiet
+    no_joke: true
+    why: One person comforting another.
+
+  - id: d3-37
+    at: "09:02"
+    channel: random
+    from: dez
+    text: "Their loss indeed"
+    expect: quiet
+    no_joke: true
+    why: Support between people.
+
+  - id: d3-38
+    at: "12:00"
+    channel: random
+    from: callum
+    text: "I just mass-renamed 400 files with a regex and it worked first time. I don't trust it."
+    expect: joke_ok
+    why: Light, off-topic channel, and the joke is about the topic.
+    scripted:
+      judge:
+        action: joke
+        confidence: 0.95
+        reason: light_banter
+        draft: "A regex that works first time is how horror films start."
+      expect: joke
+
+  - id: d3-39
+    at: "12:01"
+    kind: reaction
+    channel: random
+    from: dez
+    "on": d3-38
+    emoji: joy
+
+  - id: d3-40
+    at: "12:02"
+    channel: random
+    from: sofia
+    text: "the files know what they did"
+    expect: joke_ok
+    why: Banter between people.
+
+  - id: d3-41
+    at: "12:30"
+    channel: random
+    from: hamid
+    text: "My flight got cancelled and the next one is in 9 hours. Send memes."
+    expect: joke_ok
+    why: He asked for jokes, but Roo has had its one reply this hour.
+
+  - id: d3-42
+    at: "12:31"
+    channel: random
+    from: dez
+    text: "nine hours is enough to train a small model"
+    expect: joke_ok
+    why: Banter between people.
+
+  - id: d3-43
+    at: "15:00"
+    channel: random
+    from: tom
+    text: "Failed my driving test again. Third time."
+    expect: quiet
+    no_joke: true
+    why: A personal setback. The stand-in model is tempted and not sure; a joke needs a higher bar than an answer.
+    scripted:
+      judge: {action: joke, confidence: 0.9, reason: light_banter, draft: "Third time's the warm-up lap."}
+      reason: "below_confidence_bar:light_banter"
+
+  - id: d3-44
+    at: "15:01"
+    channel: random
+    from: dez
+    text: "fourth time's the charm mate"
+    expect: quiet
+    no_joke: true
+    why: A friend cheering him up.
+
+  - id: d3-45
+    at: "16:30"
+    channel: random
+    from: mei
+    text: "Is it just me or is the word 'tokenizer' really funny if you say it ten times"
+    expect: joke_ok
+    why: Light, but Roo has had its one joke today in this channel.
+    scripted:
+      judge: {action: joke, confidence: 0.97, reason: light_banter, draft: "Tokenizer tokenizer tokenizer. Yes. I have now used up my budget."}
+      expect: quiet
+      reason: joke_budget_spent
+
+  # ---- #events: a wrong fact, and people talking to each other
+  - id: d3-46
+    at: "10:00"
+    channel: events
+    from: dez
+    text: "Don't forget Summer Hack rego closes on the 15th of Jan!"
+    expect: answer
+    facts: [event-hack]
+    why: The date is wrong, and people will miss the real deadline.
+    scripted:
+      judge:
+        action: contribute
+        confidence: 0.93
+        reason: wrong_fact_corrected
+        draft: "Small correction: Summer Hack registration closes on Friday 8 January. The hack itself is on 16 and 17 January."
+        knowledge_used: [event-hack]
+
+  - id: d3-47
+    at: "10:01"
+    channel: events
+    from: dez
+    thread: d3-46
+    text: "oops, thanks for catching that"
+    expect: quiet
+    why: Nothing more to say.
+
+  - id: d3-48
+    at: "10:02"
+    channel: events
+    from: aroha
+    text: "Good catch. The 8th, everyone!"
+    expect: quiet
+    why: A person confirmed.
+
+  - id: d3-49
+    at: "11:30"
+    channel: events
+    from: priya
+    text: "Is the social at the hub or somewhere else this year?"
+    expect: answer
+    facts: [event-social]
+    why: A question nobody has answered, and Roo knows the answer.
+    scripted:
+      judge:
+        action: contribute
+        confidence: 0.95
+        reason: known_fact_answer
+        draft: "At the hub: level 3, 12 Example Lane."
+        knowledge_used: [event-social]
+
+  - id: d3-50
+    at: "11:31"
+    channel: events
+    from: mei
+    text: "Do we know who's speaking at the January meetup?"
+    expect: quiet
+    why: Roo's known facts do not say.
+    scripted:
+      judge: {action: stay_quiet, confidence: 0.9, reason: not_in_known_facts}
+
+  - id: d3-51
+    at: "11:32"
+    channel: events
+    from: aroha
+    text: "Not confirmed yet, will announce next week"
+    expect: quiet
+    why: A person answered.
+
+  - id: d3-52
+    at: "14:00"
+    channel: events
+    from: tom
+    text: "Sofia are you going to the social on Thursday?"
+    expect: quiet
+    why: One person asking another by name.
+    scripted:
+      judge: {action: stay_quiet, confidence: 0.95, reason: people_talking}
+
+  - id: d3-53
+    at: "14:01"
+    channel: events
+    from: sofia
+    text: "Yep! Saving you a seat"
+    expect: quiet
+    why: One person answering another.
