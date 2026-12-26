@@ -31,34 +31,26 @@ def coworking_intent_store(db_path):
     return coworking_module.CoworkingBookingIntentStore(db_path)
 
 
-@pytest.mark.parametrize(
-    ("detail", "expected"),
-    [
-        (
-            "One or more users have insufficient Roo Points",
-            "One or more users have insufficient Roo Points",
-        ),
-        (
-            "Insufficient balance: 4 < 8 required",
-            "Not enough Roo Points: **4** available, **8** needed. "
-            "DM Roo `topup` to add more.",
-        ),
-        (
-            "Insufficient microroo balance: 2500000 < 8000000 required",
-            "Not enough Roo Points: **2.5** available, **8** needed. "
-            "DM Roo `topup` to add more.",
-        ),
-        (
-            "You have 4 Roo Points but need 8",
-            "You have 4 Roo Points but need 8",
-        ),
-    ],
-)
-def test_points_error_shows_the_shortfall_numbers(
-    detail,
-    expected,
-):
-    assert SkillExecutor().owner_of("_redact_points_balance_error")._redact_points_balance_error(detail) == expected
+@pytest.mark.parametrize("detail", [
+    "Insufficient balance: 4 < 8 required",
+    "Insufficient microroo balance: 2500000 < 8000000 required",
+    "You have 4 Roo Points but need 8",
+])
+def test_shared_points_error_omits_amounts(detail):
+    executor = SkillExecutor().owner_of("_redact_points_balance_error")
+    assert executor._redact_points_balance_error(detail) == (
+        "Not enough Roo Points. DM Roo `points` to check your balance privately."
+    )
+
+
+def test_only_private_shortfall_formatting_converts_microroo_to_points():
+    from roo.points_shortfall import private_points_error
+
+    detail = "Insufficient microroo balance: 2500000 < 8000000 required"
+    assert "**2.5** available, **8** needed" in private_points_error(detail)
+    generic = "One or more users have insufficient Roo Points"
+    executor = SkillExecutor().owner_of("_redact_points_balance_error")
+    assert executor._redact_points_balance_error(generic) == generic
 
 
 class PersonalPointsClient:
@@ -129,6 +121,40 @@ def _capture_private_delivery(
         "roo.skills.executors.mlai_points.post_message", fake_post_message,
     )
     return direct_messages, ephemeral_messages
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("dm_ok", [True, False, None], ids=["delivered", "failed-dm", "failed-lookup"])
+async def test_rejected_reward_only_explains_the_shortfall_in_the_requesters_dm(monkeypatch, dm_ok):
+    from unittest.mock import AsyncMock
+
+    direct, _ = _capture_private_delivery(monkeypatch, dm_ok=dm_ok)
+    settings = SimpleNamespace(MLAI_BACKEND_URL="https://backend.test", MLAI_API_KEY="test",
+                               ROO_API_KEY="test", INTERNAL_API_KEY="test")
+    monkeypatch.setattr("roo.skills.executors.mlai_points.get_settings", lambda: settings)
+    response = httpx.Response(400, request=httpx.Request("POST", "https://backend.test/"),
+                              json={"error": "Insufficient balance: 37 < 84 required"})
+    client = PersonalPointsClient()
+    if dm_ok is None:
+        client.get_balance = AsyncMock(side_effect=httpx.ReadTimeout("unavailable"))
+    client.request_reward = AsyncMock(side_effect=httpx.HTTPStatusError(
+        "rejected", request=response.request, response=response))
+    monkeypatch.setattr("roo.clients.mlai_backend.MLAIBackendClient", lambda **kwargs: client)
+    result = await SkillExecutor()._execute_mlai_points(
+        skill=SimpleNamespace(name="mlai-points"), text="request reward TICKET",
+        params={"action": "request_reward", "reward_code": "TICKET"}, user_id="UVERIFIED",
+        channel_id="CPOINTS", thread_ts="111.222",
+    )
+    client.request_reward.assert_awaited_once()
+    if dm_ok is None:
+        assert not direct
+        message = result
+    else:
+        assert direct[0]["user"] == "UVERIFIED"
+        assert "**37** available, **84** needed" in direct[0]["text"]
+        message = result["message"]
+    assert "Not enough Roo Points" in message
+    assert "37" not in message and "84" not in message
 
 
 @pytest.mark.asyncio
@@ -629,7 +655,7 @@ async def test_fast_coworking_booking_surfaces_terminal_backend_reason(
     assert result["message"] == ""
     assert result["suppress_post"] is True
     assert posted_messages[0]["text"] == (
-        "🛑 I couldn't book you in for **2026-08-25**: "
+        "🛑 I couldn't book you in for *2026-08-25*: "
         "Please link your Slack account first"
     )
     assert result["data"] == {
@@ -704,7 +730,7 @@ class CoworkingClient:
     def __init__(self, *, balance=9):
         self.balance = balance
 
-    async def book_coworking(self, slack_user_id, booking_date, slack_channel_id=None, *, operation_id=None):
+    async def book_coworking(self, slack_user_id, booking_date, slack_channel_id=None, *, operation_id=None, admin_slack_user_id=None):
         return {
             "id": "00000000-0000-4000-8000-000000000003",
             "date": booking_date,
@@ -725,11 +751,13 @@ class CoworkingClient:
 
 
 @pytest.mark.asyncio
-async def test_channel_coworking_confirmation_shows_remaining_balance(
+@pytest.mark.parametrize("dm_ok", [True, False])
+async def test_channel_coworking_confirmation_never_shares_remaining_balance(
     monkeypatch,
     tmp_path,
+    dm_ok,
 ):
-    direct_messages, _ = _capture_private_delivery(monkeypatch)
+    direct_messages, ephemeral_messages = _capture_private_delivery(monkeypatch, dm_ok=dm_ok)
     store = coworking_intent_store(tmp_path / "coworking.db")
     patch_skill_dependency(monkeypatch, 'get_coworking_intent_store', lambda: store)
 
@@ -745,7 +773,10 @@ async def test_channel_coworking_confirmation_shows_remaining_balance(
     )
 
     assert "Booked you in" in result["message"]
-    assert "Balance remaining: 9 points" in result["message"]
+    assert "Cost: 4 points" in result["message"]
+    assert "balance" not in result["message"].lower()
+    assert result["data"]["dm_delivered"] is dm_ok
+    assert all("9 points" not in message["text"] for message in ephemeral_messages)
     assert direct_messages[0]["user"] == "UMEMBER"
     assert "Balance remaining: 9 points" in direct_messages[0]["text"]
 
@@ -785,7 +816,7 @@ async def test_dm_coworking_confirmation_returns_remaining_balance_directly(
 
 
 @pytest.mark.asyncio
-async def test_admin_coworking_confirmation_shows_target_balance(
+async def test_admin_coworking_confirmation_only_dms_target_balance(
     monkeypatch,
     tmp_path,
 ):
@@ -805,7 +836,8 @@ async def test_admin_coworking_confirmation_shows_target_balance(
     )
 
     assert "Checked <@UTARGET> in" in result["message"]
-    assert "Their balance: 13 pts" in result["message"]
+    assert "Cost: 4 points" in result["message"]
+    assert "balance" not in result["message"].lower()
     assert direct_messages[0]["user"] == "UTARGET"
     assert "Balance remaining: 13 points" in direct_messages[0]["text"]
 

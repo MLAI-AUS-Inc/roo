@@ -4,6 +4,7 @@ import os
 import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -787,8 +788,9 @@ def test_v1_channel_delete_token_remains_valid_during_rollout():
     assert deletion.interaction_channel_id == "CPOINTS"
 
 
-def test_live_flex_database_schema_is_upgraded_without_losing_shared_rows(tmp_path):
-    database_path = tmp_path / "live-flex.db"
+@pytest.fixture
+def legacy_flex(tmp_path):
+    database_path = tmp_path / "legacy-flex.db"
     request_id = "03ab2fb5-3b6a-4708-85cf-f214abb999f0"
     with sqlite3.connect(database_path) as connection:
         connection.execute(
@@ -818,12 +820,105 @@ def test_live_flex_database_schema_is_upgraded_without_losing_shared_rows(tmp_pa
             """,
             (request_id,),
         )
+        version = connection.execute("PRAGMA schema_version").fetchone()
+        lookup = "SELECT * FROM points_flex_shares WHERE request_id = ?"
+        original = connection.execute(lookup, (request_id,)).fetchone()
 
+    yield database_path, request_id
+
+    with sqlite3.connect(database_path) as connection:
+        # Adding a column or even an index would change this version.
+        assert connection.execute("PRAGMA schema_version").fetchone() == version
+        assert connection.execute(lookup, (request_id,)).fetchone() == original
+
+
+def test_legacy_flex_preserves_existing_shares_without_a_schema_change(legacy_flex):
+    database_path, request_id = legacy_flex
     store = PointsFlexShareStore(database_path)
     records = store.list_shared(slack_user_id="UVERIFIED", channel_id="CPOINTS")
 
     assert [record["request_id"] for record in records] == [request_id]
     assert records[0]["thread_ts"] is None
+    _, confirmation = _issue(now=1_000)
+    replay = replace(confirmation, request_id=request_id)
+    assert store.claim(replay, now=1_003)["state"] == "conflict"
+    assert store.claim(replace(replay, thread_ts=None), now=1_004)["state"] == "shared"
+
+
+@pytest.mark.parametrize("thread", ["111.222", None])
+def test_legacy_flex_retries_keep_thread_binding_and_owner(legacy_flex, thread):
+    database_path, original_id = legacy_flex
+    _, confirmation = _issue(now=1_100, thread=thread)
+    request_id = confirmation.request_id
+
+    def claim(index):
+        return PointsFlexShareStore(database_path).claim(
+            confirmation, owner=f"worker-{index}", now=1_101,
+        )
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        claims = list(pool.map(claim, range(4)))
+    states = [claim["state"] for claim in claims]
+    assert states.count("claimed") == 1
+    assert states.count("processing") == 3
+    assert all(item["record"]["thread_ts"] == thread for item in claims)
+    store = PointsFlexShareStore(database_path)
+    store.release(
+        request_id, owner=f"worker-{states.index('claimed')}",
+        error_code="slack_post_failed", now=1_102,
+    )
+    for changed in ("555.666", None if thread else "111.222"):
+        conflicting = replace(confirmation, thread_ts=changed)
+        assert store.claim(conflicting, now=1_103)["state"] == "conflict"
+    retry = PointsFlexShareStore(database_path)
+    assert retry.claim(confirmation, owner="retry", now=1_104)["state"] == "claimed"
+    retry.mark_shared(request_id, owner="retry", message_ts="444.555", now=1_105)
+    assert store.claim(confirmation, now=1_106)["state"] == "shared"
+    assert store.get(request_id)["thread_ts"] == thread
+    assert store.list_shared_for_user(slack_user_id="UOTHER") == []
+    records = store.list_shared(slack_user_id="UVERIFIED", channel_id="CPOINTS")
+    assert [(r["request_id"], r["thread_ts"]) for r in records] == [
+        (request_id, thread), (original_id, None),
+    ]
+
+    token = issue_points_flex_deletion(
+        signing_secret=SIGNING_SECRET, request_id=request_id,
+        slack_user_id="UVERIFIED", channel_id="CPOINTS", now=1_110,
+    )
+    deletion = verify_points_flex_deletion(token, signing_secret=SIGNING_SECRET, now=1_111)
+    foreign = replace(deletion, slack_user_id="UOTHER")
+    assert store.claim_delete(foreign, now=1_112)["state"] == "not_found"
+    result = store.claim_delete(deletion, owner="delete", now=1_113)
+    assert result["state"] == "claimed"
+    assert result["record"]["message_ts"] == "444.555"
+    assert result["record"]["thread_ts"] == thread
+    store.mark_deleted(request_id, owner="delete", now=1_114)
+    assert retry.claim_delete(deletion, now=1_115)["state"] == "deleted"
+    remaining = retry.list_shared_for_user(slack_user_id="UVERIFIED")
+    assert [r["request_id"] for r in remaining] == [original_id]
+    later = 1_115 + 91 * 86400
+    _, another = _issue(now=later, thread=None)
+    assert retry.claim(another, now=later)["state"] == "claimed"
+    assert retry.get(request_id) is None
+    assert not retry._binding(request_id).exists()
+
+
+def test_legacy_flex_binding_write_failure_cannot_reserve_a_post(legacy_flex, monkeypatch):
+    from roo.community import storage
+
+    database_path, _ = legacy_flex
+    store = PointsFlexShareStore(database_path)
+    _, confirmation = _issue(now=1_100)
+
+    def fail(*args):
+        raise OSError("unavailable")
+
+    with monkeypatch.context() as m:
+        m.setattr(storage, "save", fail)
+        with pytest.raises(OSError):
+            store.claim(confirmation, now=1_101)
+    assert store.get(confirmation.request_id) is None
+    assert store.claim(confirmation, now=1_102)["state"] == "claimed"
 
 
 def test_delete_lookup_is_owner_and_channel_scoped_and_newest_first(tmp_path):

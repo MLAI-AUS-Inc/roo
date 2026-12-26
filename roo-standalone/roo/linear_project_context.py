@@ -42,6 +42,8 @@ async def load_project_issue_inventory(client: Any, project_id: str) -> ProjectI
             return inventory
         if any(issue.get(key) is not None and not isinstance(issue[key], dict) for key in ("state", "assignee")):
             return inventory
+        if any(issue.get(key, project_id) != project_id for key in ("projectId", "project_id")):
+            return inventory
         scope = issue.get("project")
         if scope is not None and (not isinstance(scope, dict) or scope.get("id") != project_id):
             return inventory

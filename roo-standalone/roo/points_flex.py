@@ -466,6 +466,7 @@ class PointsFlexShareStore:
 
     def __init__(self, database_path: str | Path):
         self.database_path = Path(database_path)
+        self._has_thread_column = False
         self._initialised = False
         self._initialise_lock = threading.Lock()
 
@@ -487,6 +488,12 @@ class PointsFlexShareStore:
             if self._initialised:
                 return
             with self._connect() as connection:
+                # Existing installations must never be upgraded on first use.
+                columns = {r["name"] for r in connection.execute("PRAGMA table_info(points_flex_shares)")}
+                if columns:
+                    self._has_thread_column = "thread_ts" in columns
+                    self._initialised = True
+                    return
                 connection.execute(
                     """
                     CREATE TABLE IF NOT EXISTS points_flex_shares (
@@ -506,23 +513,6 @@ class PointsFlexShareStore:
                     )
                     """
                 )
-                columns = {
-                    row["name"]
-                    for row in connection.execute(
-                        "PRAGMA table_info(points_flex_shares)"
-                    ).fetchall()
-                }
-                if "thread_ts" not in columns:
-                    try:
-                        connection.execute(
-                            "ALTER TABLE points_flex_shares ADD COLUMN thread_ts TEXT"
-                        )
-                    except sqlite3.OperationalError as exc:
-                        # Separate Roo workers can discover the live schema at
-                        # the same time. The winner has already completed the
-                        # additive upgrade in this one acceptable error case.
-                        if "duplicate column name" not in str(exc).lower():
-                            raise
                 connection.execute(
                     """
                     CREATE INDEX IF NOT EXISTS points_flex_shares_expiry_idx
@@ -537,11 +527,42 @@ class PointsFlexShareStore:
                     )
                     """
                 )
+            self._has_thread_column = True
             self._initialised = True
 
-    @staticmethod
-    def _row(row: sqlite3.Row | None) -> Optional[dict[str, Any]]:
-        return dict(row) if row is not None else None
+    def _binding(self, request_id: str) -> Path:
+        name = hashlib.sha256(request_id.encode("utf-8")).hexdigest()
+        directory = self.database_path.with_name(self.database_path.name + ".flex-threads")
+        return directory / (name + ".json")
+
+    def _bind_thread(self, confirmation: PointsFlexConfirmation) -> None:
+        # Called only for a new legacy row while its BEGIN IMMEDIATE lock is
+        # held. Publish before commit. A crash can leave an orphan, never an
+        # authorised post. Replays may only reuse the identical destination.
+        from .community.storage import save
+
+        path = self._binding(confirmation.request_id)
+        path.parent.mkdir(mode=0o700, exist_ok=True)
+        if path.exists():
+            if json.loads(path.read_text()) != confirmation.thread_ts:
+                raise RuntimeError("points flex thread binding conflict")
+            return
+        save(path, confirmation.thread_ts)
+
+    def _row(self, row: sqlite3.Row | None) -> Optional[dict[str, Any]]:
+        if row is None:
+            return None
+        record = dict(row)
+        if "thread_ts" not in record:
+            try:
+                stamp = json.loads(self._binding(record["request_id"]).read_text())
+            except FileNotFoundError:
+                stamp = None  # Original shares predate thread routing.
+            else:
+                if not isinstance(stamp, str) or not _SLACK_MESSAGE_TS.fullmatch(stamp):
+                    raise RuntimeError("invalid points flex thread binding")
+            record["thread_ts"] = stamp
+        return record
 
     def claim(
         self,
@@ -560,34 +581,49 @@ class PointsFlexShareStore:
 
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
-            connection.execute(
-                """
+            prune = """
                 DELETE FROM points_flex_shares
                 WHERE updated_at < ?
                   AND (
                     (status IN ('pending', 'processing') AND expires_at <= ?)
                     OR (status = 'deleted' AND updated_at < ?)
                   )
-                """,
-                (current_time - 86400, current_time, current_time - 90 * 86400),
-            )
-            connection.execute(
                 """
-                INSERT OR IGNORE INTO points_flex_shares (
-                    request_id, slack_user_id, channel_id, thread_ts, expires_at, status,
-                    created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)
-                """,
-                (
-                    confirmation.request_id,
-                    confirmation.slack_user_id,
-                    confirmation.channel_id,
-                    confirmation.thread_ts,
-                    confirmation.expires_at,
-                    current_time,
-                    current_time,
-                ),
+            expiry = (current_time - 86400, current_time, current_time - 90 * 86400)
+            if self._has_thread_column:
+                connection.execute(prune, expiry)
+            else:
+                # Only expired or long-deleted requests may lose their binding.
+                # Finish pruning before a new request can claim the same ID.
+                expired = connection.execute(prune + " RETURNING request_id", expiry).fetchall()
+                for old in expired:
+                    self._binding(old["request_id"]).unlink(missing_ok=True)
+            values = (
+                confirmation.request_id, confirmation.slack_user_id, confirmation.channel_id,
+                confirmation.expires_at, current_time, current_time,
             )
+            if self._has_thread_column:
+                connection.execute(
+                    """
+                    INSERT OR IGNORE INTO points_flex_shares (
+                        request_id, slack_user_id, channel_id, expires_at, status,
+                        created_at, updated_at, thread_ts
+                    ) VALUES (?, ?, ?, ?, 'pending', ?, ?, ?)
+                    """,
+                    (*values, confirmation.thread_ts),
+                )
+            else:
+                inserted = connection.execute(
+                    """
+                    INSERT OR IGNORE INTO points_flex_shares (
+                        request_id, slack_user_id, channel_id, expires_at, status,
+                        created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, 'pending', ?, ?)
+                    """,
+                    values,
+                )
+                if inserted.rowcount == 1 and confirmation.thread_ts:
+                    self._bind_thread(confirmation)
             row = connection.execute(
                 "SELECT * FROM points_flex_shares WHERE request_id = ?",
                 (confirmation.request_id,),
@@ -596,7 +632,7 @@ class PointsFlexShareStore:
                 connection.rollback()
                 raise RuntimeError("points flex share state was not created")
 
-            stored = dict(row)
+            stored = self._row(row)
             if (
                 stored["slack_user_id"] != confirmation.slack_user_id
                 or stored["channel_id"] != confirmation.channel_id
@@ -641,7 +677,7 @@ class PointsFlexShareStore:
                 (confirmation.request_id,),
             ).fetchone()
             connection.commit()
-            return {"state": "claimed", "record": dict(claimed)}
+            return {"state": "claimed", "record": self._row(claimed)}
 
     def mark_shared(
         self,
@@ -671,7 +707,7 @@ class PointsFlexShareStore:
             connection.commit()
             if cursor.rowcount != 1 and (row is None or row["status"] != "shared"):
                 raise RuntimeError("points flex share claim was lost")
-            return dict(row)
+            return self._row(row)
 
     def release(
         self,
@@ -703,7 +739,7 @@ class PointsFlexShareStore:
             connection.commit()
             if row is None:
                 raise RuntimeError("points flex share state is missing")
-            return dict(row)
+            return self._row(row)
 
     def get(self, request_id: str) -> Optional[dict[str, Any]]:
         self._initialise()
@@ -738,7 +774,7 @@ class PointsFlexShareStore:
                 """,
                 (str(slack_user_id), str(channel_id), bounded_limit),
             ).fetchall()
-        return [dict(row) for row in rows]
+        return [self._row(row) for row in rows]
 
     def list_shared_for_user(
         self,
@@ -762,7 +798,7 @@ class PointsFlexShareStore:
                 """,
                 (str(slack_user_id), bounded_limit),
             ).fetchall()
-        return [dict(row) for row in rows]
+        return [self._row(row) for row in rows]
 
     def claim_delete(
         self,
@@ -786,7 +822,7 @@ class PointsFlexShareStore:
             if row is None:
                 connection.commit()
                 return {"state": "not_found", "record": None}
-            stored = dict(row)
+            stored = self._row(row)
             if (
                 stored["slack_user_id"] != deletion.slack_user_id
                 or stored["channel_id"] != deletion.channel_id
@@ -825,8 +861,8 @@ class PointsFlexShareStore:
             ).fetchone()
             connection.commit()
             if cursor.rowcount != 1:
-                return {"state": "deleting", "record": dict(claimed)}
-            return {"state": "claimed", "record": dict(claimed)}
+                return {"state": "deleting", "record": self._row(claimed)}
+            return {"state": "claimed", "record": self._row(claimed)}
 
     def mark_deleted(
         self,
@@ -855,7 +891,7 @@ class PointsFlexShareStore:
             connection.commit()
             if cursor.rowcount != 1 and (row is None or row["status"] != "deleted"):
                 raise RuntimeError("points flex delete claim was lost")
-            return dict(row)
+            return self._row(row)
 
     def release_delete(
         self,
@@ -887,7 +923,7 @@ class PointsFlexShareStore:
             connection.commit()
             if row is None:
                 raise RuntimeError("points flex share state is missing")
-            return dict(row)
+            return self._row(row)
 
 
 @lru_cache(maxsize=8)

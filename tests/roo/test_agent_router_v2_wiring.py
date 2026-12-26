@@ -22,8 +22,11 @@ from roo.skills.loader import Skill
 
 @pytest.fixture(autouse=True)
 def offline_bot_identity(monkeypatch):
-    # Unit tests must never call Slack auth.test, even on exception paths.
+    # Context rendering can look up metadata even on failure paths.
+    from roo.request_context import ChannelMetadata
+
     monkeypatch.setattr("roo.slack_client.get_bot_user_id", lambda: "U_ROO_TEST")
+    monkeypatch.setattr("roo.slack_client.get_channel_metadata", lambda _: ChannelMetadata())
 
 
 def _make_agent() -> RooAgent:
@@ -75,6 +78,34 @@ def test_v2_on_routes_via_router_and_passes_action_params(monkeypatch):
     assert result["skill_used"] == "mlai-points"
     assert captured["routed_text"] == "book me a coworking spot for friday"
     assert captured["param_overrides"] == {"action": "book_coworking", "date": "2026-06-13"}
+
+
+def test_room_grant_and_raw_snapshot_never_reach_generic_skill_arguments(monkeypatch):
+    from unittest.mock import AsyncMock
+    from roo.community.intake import Room
+    from roo.community.snapshot import Snapshot
+
+    agent = _make_agent()
+    agent._surface = "public"
+    settings = _on_settings()
+    settings.ROO_SURFACE = "public"
+    settings.ROO_ROOM_TEAM_ID = "T1"
+    settings.ROO_ROOM_CHANNEL_IDS = "C1"
+    settings.ROO_ROOM_ALL_PUBLIC = False
+    monkeypatch.setattr("roo.agent.get_settings", lambda: settings)
+    agent._route_v2 = AsyncMock(return_value=RouteDecision(skill="mlai-points", action="book_coworking"))
+    agent.skill_executor.execute = AsyncMock(return_value=SimpleNamespace(
+        message="ok", data=None, blocks=None, suppress_post=False,
+    ))
+    asyncio.run(agent.handle_mention(
+        "Please reserve a desk", "U1", channel_id="C1", thread_ts="2.0",
+        slack_team_id="T1", current_message_ts="2.0",
+        community_room=Room("T1", "C1", "demo", "UBOT"),
+        conversation_snapshot=Snapshot("T1", "C1", "2.0", "2.0", ()),
+    ))
+    agent.skill_executor.execute.assert_awaited_once()
+    kwargs = agent.skill_executor.execute.await_args.kwargs
+    assert "community_room" not in kwargs and "conversation_snapshot" not in kwargs
 
 
 def test_generic_booking_bypasses_model_and_books_coworking_today(monkeypatch):
@@ -136,6 +167,20 @@ def test_generic_booking_date_and_resource_boundaries(monkeypatch):
     assert agent._match_fast_path("book the meeting room at 1pm today") is None
     assert agent._match_fast_path("book the big room") is None
     assert agent._match_fast_path("book a photographer") is None
+
+
+@pytest.mark.parametrize("text", [
+    "don't book in <@UTHIAGO>", "book in @Thiago", "book in <@UTHIAGO>?",
+    "book <@UTHIAGO> a meeting room", "book <@UTHIAGO> and <@UOTHER>",
+    "book in <@UTHIAGO> tomorrow or Friday", "book in <@BOTHER>",
+    "check <@UTHIAGO>", "check in with <@UTHIAGO>", "check in @Thiago",
+    "don't check <@UTHIAGO> in", "check in <@UTHIAGO> for the meetup",
+    "check <@UTHIAGO> in?", "check in <@UTHIAGO> and a friend",
+    "check in <@UTHIAGO> today or tomorrow", "check in <@UTHIAGO> <@BOTHER>",
+    "check in <@uthiago>", "book <@Uthiago>",
+])
+def test_tagged_coworking_shortcut_requires_an_unambiguous_command(text):
+    assert _make_agent()._match_fast_path(text) is None
 
 
 def test_generic_booking_fast_path_preserves_tomorrow_and_iso_dates(monkeypatch):
@@ -302,50 +347,6 @@ def test_router_failures_never_execute_skills_or_general_chat(
     assert "hasn't been completed" in result["message"]
     assert result["data"]["reason_code"] == failure_reason
     assert failure_reason not in result["message"]
-
-def test_v2_on_content_factory_thread_post_fill(monkeypatch):
-    agent = _make_agent()
-    agent.remember_thread_context(
-        "content-factory",
-        "C123",
-        "1.2",
-        domain="birdpsychology.com.au",
-        workflow="write",
-        active_job_id="job-42",
-    )
-    captured = {}
-
-    class FakeExecutor:
-        async def execute(self, **kwargs):
-            captured.update(kwargs)
-            return SimpleNamespace(message="ok", data=None, blocks=None, suppress_post=False)
-
-    agent.skill_executor = FakeExecutor()
-
-    async def fake_route(self, text, thread_history, channel_id, thread_ts, event_files=None, *, request_context=None):
-        return RouteDecision(skill="content-factory", action="publish_pr", params={})
-
-    monkeypatch.setattr(RooAgent, "_route_v2", fake_route)
-    monkeypatch.setattr("roo.agent.get_settings", _on_settings)
-    monkeypatch.setattr("roo.agent.get_thread_messages", lambda channel, thread_ts: [])
-    monkeypatch.setattr("roo.slack_client.get_bot_user_id", lambda: "U090FV0GTT4")
-
-    result = asyncio.run(
-        agent.handle_mention(
-            text="<@U090FV0GTT4> publish it as a PR",
-            user_id="U123",
-            channel_id="C123",
-            thread_ts="1.2",
-        )
-    )
-
-    assert result["skill_used"] == "content-factory"
-    assert captured["param_overrides"] == {
-        "action": "publish_pr",
-        "domain": "birdpsychology.com.au",
-        "job_id": "job-42",
-    }
-
 
 @pytest.mark.parametrize("invalid_action", ["fly", None], ids=["unknown", "missing"])
 def test_two_invalid_router_actions_never_reach_skill_execution(

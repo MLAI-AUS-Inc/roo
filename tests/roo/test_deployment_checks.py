@@ -15,6 +15,7 @@ from roo.retired_feature_config import retire_feature_config
 @pytest.mark.parametrize("value, expected", [
     ('"victor-ai-applications, mlai-points,content-factory"', "mlai-points,content-factory"),
     ("victor-ai-applications", "[]"),
+    ("content-factory,github-integration,mlai-points", "content-factory,mlai-points"),
     ("victor-ai-applications,unknown-skill", "unknown-skill"),
     ("mlai-points,content-factory", "mlai-points,content-factory"),
     ("[]", "[]"),
@@ -27,6 +28,8 @@ def test_retired_feature_env_cleanup_preserves_skill_scope(tmp_path, value, expe
         "UNRELATED_CONFIG=synthetic-value\n"
         "VICTOR_AI_ROO_SIGNING_SECRET=synthetic-retired-secret\n"
         "OFFICE_MANAGER_ACTIONS_ENABLED=true\n"
+        "CONTENT_FACTORY_URL=https://content-factory.invalid\n"
+        "CONTENT_FACTORY_API_KEY=synthetic-retired-key\n"
         f"ROO_ENABLED_SKILLS={value}\n"
     )
     retire_feature_config(path)

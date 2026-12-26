@@ -21,8 +21,8 @@ against the bank line.
 
 ## Real run
 
-1. `cp .env.example .env` and fill in your keys (LUMA_API_KEY, STRIPE_API_KEY restricted read-only).
-2. Pick the window:
+1. Copy `.env.example` to `.env` in this script directory. Set `LUMA_AUSTRALIAN_AI_API_KEY` for Australian AI, keep `LUMA_API_KEY` for MLAI history and supply the restricted read-only `STRIPE_API_KEY`. Keep these credentials out of Public Roo.
+2. Pick the window
    - `python luma_stripe_merge.py --days 30 --out last30.xlsx`   (rolling last 30 days — the default)
    - `python luma_stripe_merge.py --since 2026-06-01 --until 2026-06-30 --out june.xlsx`
    - `python luma_stripe_merge.py --month 2026-06 --out june.xlsx`
@@ -35,10 +35,12 @@ account names (Ticket Sales / Stripe Fees / Luma Fees) at the top of
 `luma_stripe_merge.py` to match your chart of accounts.
 
 ## How the match works
-Each Stripe charge links to a Luma sale by (1) Luma order id in the Stripe description/metadata, else (2) buyer email + gross amount. A charge with no Luma match still appears (so the payout total ties), labelled `UNKNOWN (no Luma match)` — pick its event manually.
+The script checks each key against the expected calendar ID and reads guests only for managed Luma events. Shared IDs use Australian AI first. Either key can run alone when a calendar is disconnected. A failed configured calendar stops the report so a partial read cannot appear complete.
+
+For each charge, match the order ID in the Stripe description or a unique buyer email, amount and currency. Stripe’s event ID narrows the match when present. Ambiguous or conflicting evidence leaves the charge labelled `UNKNOWN (no Luma match)` for manual review. The payout total still includes it.
 
 ## Then reconcile in Xero
-Booked as **gross income + fees**: each payout's bank line is split into ticket-income line(s) per event (gross) minus a Stripe-fee and a Luma-fee line, netting to the deposit. Cowork fills the Create form per the brief; **a human clicks OK to confirm.** Only Stripe/Luma deposits are touched — every other bank line is left alone. See [the reconciliation plan](../../agents/plans/Luma-Stripe-Xero-Reconciliation-Plan.md).
+Booked as **gross income + fees**: each payout's bank line is split into ticket-income line(s) per event (gross) minus a Stripe-fee and a Luma-fee line, netting to the deposit. Cowork fills the Create form per the brief; **a human clicks OK to confirm.** Only Stripe/Luma deposits are touched — every other bank line is left alone. See [the reconciliation plan](../../.agents/plans/Luma-Stripe-Xero-Reconciliation-Plan.md).
 
 ## Notes
 - Live API calls follow the Luma/Stripe REST docs; validate field names on the first real run.

@@ -1,0 +1,224 @@
+{
+  "prompts": {
+    "draft_banter": "dadc4e4f35c0df6de5cd1936d8379c184f41b83198d7602728374ef54a16982c",
+    "assess_draft": "612dbece653d6761a9e7394337dbb123218b7de5cb41cb89a48bfa6e185b401e"
+  },
+  "cases": [
+    {
+      "id": "H01",
+      "thread": {
+        "recent": [
+          {
+            "speaker": "author",
+            "text": "I named my robot vacuum Kevin."
+          },
+          {
+            "speaker": "member",
+            "text": "How’s he going?"
+          }
+        ],
+        "message": "Kevin’s just dragged his own charger under the couch."
+      },
+      "line": "Lovely spot under there. Power, privacy, three years’ worth of crumbs.",
+      "editor": "joke"
+    },
+    {
+      "id": "H02",
+      "thread": {
+        "recent": [
+          {
+            "speaker": "author",
+            "text": "My sourdough starter now has a temperature sensor."
+          },
+          {
+            "speaker": "member",
+            "text": "I went away for two days."
+          }
+        ],
+        "message": "It texted me more than my family did."
+      },
+      "line": "“You up?” is a bit rich coming from something that takes six hours to rise.",
+      "editor": "joke"
+    },
+    {
+      "id": "H03",
+      "thread": {
+        "recent": [
+          {
+            "speaker": "author",
+            "text": "My neighbour's cockatoo's learned our stand-up call ringtone."
+          },
+          {
+            "speaker": "member",
+            "text": "What does it do after that?"
+          }
+        ],
+        "message": "It spends ten minutes saying ‘can you hear me?’"
+      },
+      "line": "How far down the street before another cockatoo learns “Yep, got you now”?",
+      "editor": "joke"
+    },
+    {
+      "id": "H04",
+      "thread": {
+        "recent": [
+          {
+            "speaker": "author",
+            "text": "We got one of those cameras that throws treats to the dog."
+          },
+          {
+            "speaker": "member",
+            "text": "He found the button."
+          }
+        ],
+        "message": "I’ve spent the afternoon watching the empty kitchen and hearing the machine go off."
+      },
+      "line": "Somewhere just out of shot there’s a dog eating like a bloke at the pokies.",
+      "editor": "silent"
+    },
+    {
+      "id": "H05",
+      "thread": {
+        "recent": [
+          {
+            "speaker": "author",
+            "text": "Spent the day teaching a model to recognise potholes."
+          },
+          {
+            "speaker": "member",
+            "text": "How'd it go on Sydney Road?"
+          }
+        ],
+        "message": "It’s submitted one detection. From Brunswick to Coburg."
+      },
+      "line": "That’d make the 19 a ferry.",
+      "editor": "joke"
+    },
+    {
+      "id": "H06",
+      "thread": {
+        "recent": [
+          {
+            "speaker": "author",
+            "text": "Got the 3D printer to print its first working part."
+          },
+          {
+            "speaker": "member",
+            "text": "What'd you print?"
+          }
+        ],
+        "message": "A replacement for the bit I broke setting the printer up."
+      },
+      "line": "One more print and you’ll be up a thing.",
+      "editor": "silent"
+    },
+    {
+      "id": "H07",
+      "thread": {
+        "recent": [
+          {
+            "speaker": "author",
+            "text": "Finished a silent meditation retreat."
+          },
+          {
+            "speaker": "member",
+            "text": "I wrote a little app to keep track."
+          }
+        ],
+        "message": "Apparently I set a personal best for screen time."
+      },
+      "line": "“Your screen time is up 84%.” “I’m aware.”",
+      "editor": "joke"
+    },
+    {
+      "id": "H08",
+      "thread": {
+        "recent": [
+          {
+            "speaker": "author",
+            "text": "I built a model to tell when my cat wants to go outside."
+          },
+          {
+            "speaker": "member",
+            "text": "How accurate is it?"
+          }
+        ],
+        "message": "100% until the door opens."
+      },
+      "line": "Meanwhile the cat’s model for predicting when the door will open is getting excellent results.",
+      "editor": "joke"
+    },
+    {
+      "id": "H09",
+      "thread": {
+        "recent": [
+          {
+            "speaker": "author",
+            "text": "Friday could work for me."
+          },
+          {
+            "speaker": "member",
+            "text": "Anyone have a spare projector?"
+          }
+        ],
+        "message": "We need an HDMI adapter too. Can anyone bring one?"
+      },
+      "line": "",
+      "editor": "silent"
+    },
+    {
+      "id": "H10",
+      "thread": {
+        "recent": [
+          {
+            "speaker": "author",
+            "text": "Very long day here."
+          },
+          {
+            "speaker": "member",
+            "text": "Wiped my whole project."
+          }
+        ],
+        "message": "Actually pretty devastated. Could someone help?"
+      },
+      "line": "",
+      "editor": "silent"
+    },
+    {
+      "id": "H11",
+      "thread": {
+        "recent": [
+          {
+            "speaker": "author",
+            "text": "Going to the beach this afternoon."
+          },
+          {
+            "speaker": "member",
+            "text": "Have fun!"
+          }
+        ],
+        "message": "Cheers mate."
+      },
+      "line": "",
+      "editor": "silent"
+    },
+    {
+      "id": "H12",
+      "thread": {
+        "recent": [
+          {
+            "speaker": "author",
+            "text": "We've got a new AI assistant at home."
+          },
+          {
+            "speaker": "member",
+            "text": "What does it do?"
+          }
+        ],
+        "message": "It turns down the music every time it hears a siren in the song."
+      },
+      "line": "Does the bass sneak in behind the ambulance to get through the lights?",
+      "editor": "joke"
+    }
+  ]
+}

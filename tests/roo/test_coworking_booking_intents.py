@@ -59,8 +59,9 @@ class FakeClient:
         self.balance_calls = []
 
     async def book_coworking(
-        self, slack_user_id, booking_date, channel_id, *, operation_id=None
+        self, slack_user_id, booking_date, channel_id, *, operation_id=None, admin_slack_user_id=None
     ):
+        self.admin_slack_user_id = admin_slack_user_id
         self.book_calls.append((slack_user_id, booking_date, channel_id))
         self.operation_ids.append(operation_id)
         if self.error is not None:
@@ -246,6 +247,8 @@ async def test_existing_booking_replay_uses_complete_result_and_private_link_gui
     assert channel_messages[0]["thread_ts"] == "111.222"
     assert channel_messages[0]["client_msg_id"]
     assert "`@Roo link`" not in channel_messages[0]["text"]
+    assert "Cost: 8 points" in channel_messages[0]["text"]
+    assert "balance" not in channel_messages[0]["text"].lower()
 
 
 @pytest.mark.asyncio
@@ -365,7 +368,7 @@ async def test_explicitly_linked_nonqualifying_retry_does_not_offer_relink(
 
 
 @pytest.mark.asyncio
-async def test_retry_dm_failure_never_exposes_link_guidance_publicly(
+async def test_retry_dm_failure_never_exposes_private_booking_details_publicly(
     tmp_path,
     monkeypatch,
 ):
@@ -399,6 +402,8 @@ async def test_retry_dm_failure_never_exposes_link_guidance_publicly(
     assert len(direct_messages) == 1
     assert len(channel_messages) == 1
     assert "`@Roo link`" not in channel_messages[0]["text"]
+    assert "Balance remaining: 16 points" in direct_messages[0]["text"]
+    assert "balance" not in channel_messages[0]["text"].lower()
     assert len(ephemeral_messages) == 1
     assert "private points details" in ephemeral_messages[0]["text"]
 
@@ -418,6 +423,7 @@ async def test_retry_dm_failure_never_exposes_link_guidance_publicly(
     assert store.get(intent["id"])["notification_status"] == "delivered"
     assert len(retry_dms) == 1
     assert "`@Roo link`" in retry_dms[0]["text"]
+    assert "Balance remaining: 16 points" in retry_dms[0]["text"]
     assert direct_messages[0]["client_msg_id"] == retry_dms[0]["client_msg_id"]
     assert retry_dms[0]["raise_on_error"] is True
     assert retry_channel_messages == []
@@ -532,7 +538,7 @@ async def test_terminal_rejection_notification_survives_slack_failure_and_restar
         ("UADMIN", "🛑 I couldn't check <@U123> in: "),
     ],
 )
-async def test_retried_booking_rejection_explains_points_shortfall(
+async def test_retried_booking_rejection_hides_exact_points_shortfall(
     tmp_path,
     monkeypatch,
     requested_by,
@@ -566,8 +572,8 @@ async def test_retried_booking_rejection_explains_points_shortfall(
     assert result["status"] == "blocked"
     assert store.get(intent["id"])["last_error"] == "insufficient_points:3:8"
     assert posts[0]["text"] == (
-        f"{opening}Not enough Roo Points: **3** available, **8** needed. "
-        "DM Roo `topup` to add more. No booking was created."
+        f"{opening}Not enough Roo Points. "
+        "DM Roo `points` to check your balance privately. No booking was created."
     )
 
 
@@ -1465,6 +1471,32 @@ async def test_retry_loop_failure_degrades_health_before_next_poll(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_admin_retry_preserves_actor_and_stops_on_revocation(monkeypatch):
+    from unittest.mock import AsyncMock, Mock
+
+    client = backend_module.MLAIBackendClient(base_url="https://backend.test", api_key="test")
+    store = Mock()
+    request = httpx.Request("POST", "https://backend.test/api/v1/points/coworking/book/")
+    send = AsyncMock(return_value=httpx.Response(
+        403, request=request, json={"code": "points_admin_required"},
+    ))
+    monkeypatch.setattr(client, "_request", send)
+    intent = {
+        "id": 7, "locked_by": "worker", "idempotency_key": "op", "booking_date": "2026-12-23",
+        "requested_by_slack_id": "UREMOVED", "slack_user_id": "UTARGET", "channel_id": "CROOM",
+    }
+    result = await coworking.process_coworking_booking_intent(intent, store=store, client=client, notify=False)
+    send.assert_awaited_once()
+    payload = send.await_args.kwargs["json"]
+    assert payload["admin_slack_user_id"] == "UREMOVED" and payload["slack_user_id"] == "UTARGET"
+    assert payload["operation_id"] == coworking.build_coworking_operation_id("op")
+    assert result["status"] == "blocked"
+    store.mark_blocked.assert_called_once()
+    store.mark_confirmed.assert_not_called()
+    store.mark_retryable_failure.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_admin_retry_notifies_target_privately_without_shared_channel_details(
     tmp_path,
     monkeypatch,
@@ -1485,6 +1517,7 @@ async def test_admin_retry_notifies_target_privately_without_shared_channel_deta
     )
 
     assert result["status"] == "confirmed"
+    assert client.admin_slack_user_id == "UADMIN"
     assert direct_messages[0]["user_id"] == "UTARGET"
     assert "`@Roo link`" in direct_messages[0]["text"]
     assert channel_messages == []

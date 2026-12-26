@@ -149,6 +149,7 @@ def build_agent():
     from roo.skills.loader import load_skills
 
     agent = object.__new__(RooAgent)
+    agent._surface = "public"
     with redirect_stdout(io.StringIO()):
         agent.skills = load_skills(REPO_ROOT / "skills")
     agent.skill_executor = None
@@ -170,7 +171,7 @@ def validate_cases(cases: List[RoutingCase], agent) -> None:
 
 def _clean(text: str) -> str:
     """Mirror RooAgent._clean_mention minus the bot-mention strip."""
-    from roo.content_intent import normalize_slack_text
+    from roo.slack_text import normalize_slack_text
 
     return " ".join(normalize_slack_text(text).split()).strip()
 
@@ -180,9 +181,6 @@ def _thread_context(case: RoutingCase) -> Optional[Dict[str, Any]]:
         return None
     return {
         "skill_name": case.thread.get("last_skill"),
-        "domain": case.thread.get("domain"),
-        "workflow": case.thread.get("workflow"),
-        "active_job_id": case.thread.get("job_id"),
         "updated_at": datetime.now(timezone.utc),
     }
 
@@ -207,7 +205,7 @@ async def _predict_v2_async(agent, case: RoutingCase) -> Prediction:
 
     decision = await router_v2.route(
         clean,
-        skills=agent.skills,
+        skills=agent._skills_for_slack_context(channel_id=None, channel_name=case.channel),
         channel_name=case.channel,
         thread_history=[],
         thread_hint=_thread_context(case),
@@ -235,7 +233,7 @@ def score(case: RoutingCase, prediction: Prediction) -> CaseResult:
         verdict = "misroute"
 
     action_verdict = None
-    if verdict == "correct" and case.expect_action and prediction.action:
+    if verdict == "correct" and case.expect_action:
         action_verdict = "correct" if prediction.action == case.expect_action else "wrong"
 
     # params subset check folds into the action verdict reporting

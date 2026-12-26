@@ -923,3 +923,145 @@ def test_retired_coworking_slash_command_only_gives_mention_guidance(tmp_path, m
     assert response.json()['response_type'] == 'ephemeral'
     assert '@Roo coworking-today' in response.json()['text']
     backend.assert_not_called()
+
+
+@pytest.mark.parametrize("command,threaded,admin,outcome,day", [
+    ("book in <@UTHIAGO>", True, {"role": "committee"}, "booked", "2026-12-22"),
+    ("book <@UTHIAGO>", False, {"role": "admin"}, "booked", "2026-12-22"),
+    ("book <@UTHIAGO>", False, {"role": "committee"}, "booked", "2026-12-22"),
+    ("book <@UTHIAGO>", True, {"role": "committee"}, "booked", "2026-12-22"),
+    ("book in <@UTHIAGO>", True, {"role": "admin"}, "booked", "2026-12-22"),
+    ("check in <@UTHIAGO>", True, {"role": "committee"}, "booked", "2026-12-22"),
+    ("Check <@UTHIAGO|Thiago> in tomorrow!", False, {"role": "admin"}, "booked", "2026-12-23"),
+    ("please check <@UTHIAGO> in for coworking", True, {"role": "admin"}, "booked", "2026-12-22"),
+    ("Book <@UTHIAGO> on 2026-12-23 please", True, {"role": "committee"}, "booked", "2026-12-23"),
+    ("check in <@UTHIAGO>", True, {"role": "committee", "is_active": False}, "denied", None),
+    ("check <@UTHIAGO> in", False, None, "denied", None),
+    ("book <@UTHIAGO|Thiago> in tomorrow", True, {"role": "portfolio_lead"}, "booked", "2026-12-23"),
+    ("book in <@UTHIAGO>", True, None, "denied", None),
+    ("book in <@UTHIAGO>", True, {"role": "admin", "is_active": False}, "denied", None),
+    ("book in <@UTHIAGO>", True, {"role": "admin", "slack_user_id": "UROOT"}, "denied", None),
+    ("book <@UTHIAGO>", False, {"role": "partner"}, "denied", None),
+    ("book in <@UTHIAGO>", True, {"role": "committee"}, "shortfall", "2026-12-22"),
+])
+def test_signed_tagged_coworking_booking(tmp_path, monkeypatch, command, threaded, admin, outcome, day):
+    """Exercise the actual Slack receipt, routing, Points client and reply formatters."""
+    from datetime import date
+    from unittest.mock import AsyncMock, Mock
+
+    import httpx
+    from roo import agent, config, router
+    from roo.backend_identity import get_backend_actor_context
+    from roo.clients.mlai_backend import MLAIBackendClient
+    from roo.coworking_booking_intents import build_coworking_operation_id
+    from roo.llm import ToolCall
+    from roo.request_context import ChannelMetadata
+    from roo.skills.executors import mlai_points
+
+    configured = _settings(tmp_path, MLAI_BACKEND_URL="http://127.0.0.1:8001", ROO_API_KEY="test")
+    monkeypatch.setattr(config, "_settings", configured)
+    monkeypatch.setitem(main_module.app.dependency_overrides, get_settings, lambda: configured)
+    monkeypatch.setattr(main_module, "get_agent", agent.RooAgent)
+    monkeypatch.setattr(slack_client_module, "get_bot_user_id", lambda: "UROO")
+    monkeypatch.setattr(slack_client_module, "get_channel_metadata", lambda _: ChannelMetadata(
+        status="available", name="cowork-and-chill-melbourne"))
+    monkeypatch.setattr("roo.utils.get_current_date", lambda: date(2026, 12, 22))
+    root = "1797922000.000001"
+    history = [
+        {"ts": root, "user": "UROOT", "text": "<@UROO> book <@UTHIAGO>"},
+        {"ts": "1797922001.000001", "user": "UROO", "text": "They need to book themselves."},
+        {"ts": "1797922002.000001", "user": "UROOT", "text": "<@UREPLY> why!"},
+    ]
+    monkeypatch.setattr(agent, "get_thread_messages", lambda *_: history if threaded else [])
+    model = AsyncMock(return_value=ToolCall(name="respond_in_chat", arguments={}))
+    monkeypatch.setattr(router, "chat_tools", model)
+    monkeypatch.setattr(agent.RooAgent, "_general_response", AsyncMock(return_value="Chat fallback"))
+    scheduled, requests = [], []
+    post, dm = Mock(return_value={"ok": True}), Mock(return_value={"ok": True})
+    monkeypatch.setattr(main_module, "start_slack_action", scheduled.append)
+    monkeypatch.setattr(main_module, "post_message", post)
+    monkeypatch.setattr(mlai_points, "send_dm", dm)
+    actor = "UREPLY" if threaded else "UROOT"
+    booking = {
+        "id": "00000000-0000-4000-8000-000000000001", "date": day,
+        "status": "booked", "points_cost": 8, "standard_points_cost": 8,
+        "monthly_update_discount_applied": False, "founder_tools_account_linked": False,
+        "founder_tools_connection_type": None, "founder_tools_explicitly_linked": False,
+    }
+    store = Mock()
+    store.record_intent.return_value = {"id": 1}
+    store.reserve_for_processing.return_value = {"id": 1, "locked_by": "test", "idempotency_key": "op"}
+    store.reserve_notification.side_effect = lambda *a, **kw: {
+        **store.record_intent.call_args.kwargs, "id": 1, "notification_locked_by": "test",
+        "status": "confirmed", "backend_result_json": json.dumps(booking),
+    }
+    monkeypatch.setattr(mlai_points, "get_coworking_intent_store", lambda: store)
+
+    async def backend(self, method, path, **kwargs):
+        requests.append((method, path, kwargs, get_backend_actor_context()))
+        status = 200
+        if path.endswith(f"/admins/{actor}/"):
+            status = 200 if admin else 404
+            data = {"slack_user_id": actor, "is_active": True, **(admin or {})}
+        elif path.endswith("/coworking/book/"):
+            data = booking
+            if outcome == "shortfall":
+                status, data = 400, {"error": "Insufficient balance: 3 < 8 required"}
+        elif path.endswith("/coworking/my-bookings/"):
+            data = [booking]
+        elif path.endswith("/users/UTHIAGO/balance/"):
+            data = {"balance": 137}
+        else:
+            pytest.fail(f"Unexpected backend call {path}")
+        return httpx.Response(status, json=data, request=httpx.Request(method, path))
+
+    monkeypatch.setattr(MLAIBackendClient, "_request", backend)
+    event = {"type": "app_mention", "channel": "CCOWORK", "channel_type": "channel",
+             "text": f"<@UROO> {command} ", "user": actor, "ts": root}
+    if threaded:
+        event.update(thread_ts=root, ts="1797922003.000001")
+    body = json.dumps({"type": "event_callback", "event_id": "EvBooking",
+                       "team_id": "TMLAI", "event": event}).encode()
+    headers = _signed_headers(configured.SLACK_SIGNING_SECRET, int(time.time()), body, "application/json")
+    client = TestClient(main_module.app)
+    assert client.post("/slack/events", content=body, headers=headers).status_code == 503
+    assert client.post("/slack/events", content=body, headers=headers).status_code == 503
+    asyncio.run(scheduled.pop())
+    assert client.post("/slack/events", content=body, headers=headers).status_code == 200
+    assert not scheduled
+    model.assert_not_awaited()
+    assert requests[0][:2] == ("GET", f"/api/v1/points/admins/{actor}/")
+    assert requests[0][2]["params"] == {"purpose": "coworking_checkin", "slack_team_id": "TMLAI"}
+    assert all(ctx.acting_slack_user_id == actor and ctx.event_id == "EvBooking"
+               for _, _, _, ctx in requests)
+    post.assert_called_once()
+    reply = post.call_args.kwargs
+    assert reply["thread_ts"] == root and reply["channel"] == "CCOWORK"
+    assert "137" not in reply["text"]
+    if outcome == "denied":
+        assert "full Points Admin" in reply["text"]
+        if (admin or {}).get("role") != "partner":
+            assert "admins, committee members and portfolio leads" in reply["text"]
+        assert len(requests) == 1
+        store.record_intent.assert_not_called()
+        store.record_batch_intent.assert_not_called()
+        dm.assert_not_called()
+        return
+
+    store.record_intent.assert_called_once_with(
+        slack_user_id="UTHIAGO", requested_by_slack_id=actor, booking_date=day,
+        channel_id="CCOWORK", thread_ts=root,
+    )
+    assert [path for method, path, *_ in requests if method == "POST"] == ["/api/v1/points/coworking/book/"]
+    payload = requests[1][2]["json"]
+    assert payload["admin_slack_user_id"] == actor
+    assert payload["slack_user_id"] == "UTHIAGO" and payload["date"] == day
+    assert payload["operation_id"] == build_coworking_operation_id("op")
+    if outcome == "shortfall":
+        assert "Not enough Roo Points" in reply["text"]
+        assert "3" not in reply["text"] and "8" not in reply["text"]
+        dm.assert_not_called()
+    else:
+        assert f"Checked <@UTHIAGO> in for **{day}**" in reply["text"]
+        dm.assert_called_once()
+        assert dm.call_args.args[0] == "UTHIAGO" and "137" in dm.call_args.args[1]

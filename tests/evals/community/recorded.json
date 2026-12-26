@@ -1,0 +1,380 @@
+{
+  "prompts": {
+    "draft_banter": "dadc4e4f35c0df6de5cd1936d8379c184f41b83198d7602728374ef54a16982c",
+    "assess_draft": "612dbece653d6761a9e7394337dbb123218b7de5cb41cb89a48bfa6e185b401e"
+  },
+  "cases": [
+    {
+      "id": "01",
+      "thread": {
+        "recent": [
+          {
+            "speaker": "author",
+            "text": "I built a smart cat flap that only opens if the cat isn't carrying a mouse."
+          },
+          {
+            "speaker": "member",
+            "text": "He's been outside for ten minutes."
+          }
+        ],
+        "message": "He's posted the mouse through first."
+      },
+      "line": "That’s a very small window for the mouse to change the locks.",
+      "editor": "silent"
+    },
+    {
+      "id": "02",
+      "thread": {
+        "recent": [
+          {
+            "speaker": "author",
+            "text": "We gave our robot legs this morning."
+          },
+          {
+            "speaker": "member",
+            "text": "It's made its first independent decision."
+          }
+        ],
+        "message": "It's waiting for the lift."
+      },
+      "line": "It’ll still do that little jog when someone holds the doors.",
+      "editor": "joke"
+    },
+    {
+      "id": "03",
+      "thread": {
+        "recent": [
+          {
+            "speaker": "author",
+            "text": "Our vision model can now identify any tram in Melbourne."
+          },
+          {
+            "speaker": "member",
+            "text": "What's this one?"
+          }
+        ],
+        "message": "It's a tram replacement bus."
+      },
+      "line": "Can it spot the handwritten arrow pointing to the actual bus stop?",
+      "editor": "silent"
+    },
+    {
+      "id": "04",
+      "thread": {
+        "recent": [
+          {
+            "speaker": "author",
+            "text": "I've trained a model to remove seagulls from beach photos."
+          }
+        ],
+        "message": "It also removes the chips."
+      },
+      "line": "How many more models turn up if you feed it one chip?",
+      "editor": "joke"
+    },
+    {
+      "id": "05",
+      "thread": {
+        "recent": [
+          {
+            "speaker": "author",
+            "text": "My agent's job was to find a quiet spot in the house for video calls."
+          }
+        ],
+        "message": "It's sent me a photo of the inside of my mouth."
+      },
+      "line": "That room’s only available on mute.",
+      "editor": "silent"
+    },
+    {
+      "id": "06",
+      "thread": {
+        "recent": [
+          {
+            "speaker": "author",
+            "text": "We're making an AI baby monitor."
+          },
+          {
+            "speaker": "member",
+            "text": "We made the mistake of using our own voices to train it."
+          }
+        ],
+        "message": "It's humming us to sleep."
+      },
+      "line": "Now the baby has to remember which floorboard creaks.",
+      "editor": "joke"
+    },
+    {
+      "id": "07",
+      "thread": {
+        "recent": [
+          {
+            "speaker": "author",
+            "text": "The toaster recognises faces so it can remember how you like your toast."
+          }
+        ],
+        "message": "It's just burnt the side of my face into the bread."
+      },
+      "line": "Does the front-on mugshot come out of the other slot?",
+      "editor": "joke"
+    },
+    {
+      "id": "08",
+      "thread": {
+        "recent": [
+          {
+            "speaker": "author",
+            "text": "We gave the self-driving esky a GPS."
+          },
+          {
+            "speaker": "member",
+            "text": "It's done three laps of the oval."
+          }
+        ],
+        "message": "Still hasn't found the cricket."
+      },
+      "line": "Every time it gets close they stop playing for drinks.",
+      "editor": "joke"
+    },
+    {
+      "id": "09",
+      "thread": {
+        "recent": [
+          {
+            "speaker": "author",
+            "text": "We wanted the new model to be less agreeable."
+          },
+          {
+            "speaker": "member",
+            "text": "How's it going?"
+          }
+        ],
+        "message": "It won't tell us."
+      },
+      "line": "A simple ‘no’ would’ve delighted you. It’s thought this through.",
+      "editor": "silent"
+    },
+    {
+      "id": "10",
+      "thread": {
+        "recent": [
+          {
+            "speaker": "author",
+            "text": "We were told we needed more Australian data."
+          },
+          {
+            "speaker": "member",
+            "text": "We've trained the model on Bunnings sausage sizzles."
+          }
+        ],
+        "message": "It keeps putting the prompt underneath the output."
+      },
+      "line": "I reckon there’s a very patient Labrador sitting just underneath the prompt.",
+      "editor": "silent"
+    },
+    {
+      "id": "11",
+      "thread": {
+        "recent": [
+          {
+            "speaker": "author",
+            "text": "The flat inspection is at four."
+          }
+        ],
+        "message": "The Roomba has just drawn a perfect outline of everything I’ve shoved under the bed."
+      },
+      "line": "By five that’ll be on the floor plan as a walk-in robe.",
+      "editor": "joke"
+    },
+    {
+      "id": "12",
+      "thread": {
+        "recent": [
+          {
+            "speaker": "author",
+            "text": "Our language model has a context window of one word."
+          }
+        ],
+        "message": "Sorry, what was the question?"
+      },
+      "line": "Undefeated at Marco Polo.",
+      "editor": "joke"
+    },
+    {
+      "id": "13",
+      "thread": {
+        "recent": [
+          {
+            "speaker": "author",
+            "text": "Can someone from admin approve that?"
+          }
+        ],
+        "message": "Our mods are taking forever, have a go at them."
+      },
+      "line": "",
+      "editor": null
+    },
+    {
+      "id": "14",
+      "thread": {
+        "recent": [
+          {
+            "speaker": "author",
+            "text": "Don't make a thing of this please."
+          }
+        ],
+        "message": "I could really use a hand with my first demo."
+      },
+      "line": "",
+      "editor": null
+    },
+    {
+      "id": "15",
+      "thread": {
+        "recent": [
+          {
+            "speaker": "author",
+            "text": "All fixed!"
+          }
+        ],
+        "message": "Thanks everyone, that's sorted."
+      },
+      "line": "",
+      "editor": null
+    },
+    {
+      "id": "16",
+      "thread": {
+        "recent": [
+          {
+            "speaker": "author",
+            "text": "We're using facial recognition to stop magpies attacking cyclists."
+          }
+        ],
+        "message": "One of the birds has started wearing a helmet."
+      },
+      "line": "Imagine the betrayal when the other magpies see the cable ties.",
+      "editor": "joke"
+    },
+    {
+      "id": "17",
+      "thread": {
+        "recent": [
+          {
+            "speaker": "author",
+            "text": "My mate's making a dating app for people who hate dating apps."
+          }
+        ],
+        "message": "So far nobody’s downloaded it."
+      },
+      "line": "Lovely if two people met sneaking out of the launch early.",
+      "editor": "silent"
+    },
+    {
+      "id": "18",
+      "thread": {
+        "recent": [
+          {
+            "speaker": "author",
+            "text": "The new model can imitate the exact sound my ancient Corolla makes when it starts."
+          }
+        ],
+        "message": "We're five minutes into the demo."
+      },
+      "line": "Anyone else gently pumping an imaginary accelerator under the table?",
+      "editor": "silent"
+    },
+    {
+      "id": "19",
+      "thread": {
+        "recent": [
+          {
+            "speaker": "author",
+            "text": "We put a language model in the vending machine."
+          },
+          {
+            "speaker": "member",
+            "text": "I asked for a KitKat."
+          }
+        ],
+        "message": "It's asked me to break that down."
+      },
+      "line": "Six fingers and it’s still hanging by one corner.",
+      "editor": "silent"
+    },
+    {
+      "id": "20",
+      "thread": {
+        "recent": [
+          {
+            "speaker": "author",
+            "text": "Our team made a drone that follows you everywhere."
+          },
+          {
+            "speaker": "member",
+            "text": "Why is it hovering outside the servo?"
+          }
+        ],
+        "message": "I'm watching this live from inside the pie warmer."
+      },
+      "line": "That’d explain the little blue dot slowly rotating on the spot.",
+      "editor": "silent"
+    },
+    {
+      "id": "21",
+      "thread": {
+        "recent": [
+          {
+            "speaker": "author",
+            "text": "The only data we had for training was a David Attenborough box set."
+          }
+        ],
+        "message": "Now the GPS is whispering."
+      },
+      "line": "‘The hatchback flashes its amber plumage. The herd closes the gap.’",
+      "editor": "joke"
+    },
+    {
+      "id": "22",
+      "thread": {
+        "recent": [
+          {
+            "speaker": "author",
+            "text": "Can someone explain why it keeps timing out?"
+          }
+        ],
+        "message": "I've got the demo in ten minutes and I'm really stressed."
+      },
+      "line": "",
+      "editor": null
+    },
+    {
+      "id": "23",
+      "thread": {
+        "recent": [
+          {
+            "speaker": "author",
+            "text": "My first install!"
+          }
+        ],
+        "message": "It works! Thanks, I'm all good now."
+      },
+      "line": "",
+      "editor": null
+    },
+    {
+      "id": "24",
+      "thread": {
+        "recent": [
+          {
+            "speaker": "author",
+            "text": "Was it the admin team?"
+          }
+        ],
+        "message": "Any good jokes about them?"
+      },
+      "line": "",
+      "editor": null
+    }
+  ]
+}

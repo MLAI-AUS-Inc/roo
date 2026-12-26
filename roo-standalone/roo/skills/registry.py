@@ -1,5 +1,6 @@
 """Runtime skill executors, imported normally and checked by registry tests."""
 from .contracts import SkillExecutorInterface, EventSkillExecutorInterface
+from .executors.company_context import CompanyContextExecutor
 from .executors.admin_brain import AdminBrainExecutor
 from .executors.admin_actions import AdminActionsExecutor
 from .executors.content_factory import ContentFactoryExecutor
@@ -12,7 +13,6 @@ from .executors.studio_hours import StudioHoursExecutor
 from .executors.studio_client_balance import StudioClientBalanceExecutor
 from .executors.mlai_data_query import MlaiDataQueryExecutor
 from .executors.linear_channel_issues import LinearChannelIssuesExecutor
-from .executors.github_integration import GithubIntegrationExecutor
 from .executors.linear_meeting_actions import LinearMeetingActionsExecutor
 from .executors.tone_of_voice import ToneOfVoiceExecutor
 from .executors.healthhack import HealthhackExecutor
@@ -22,6 +22,7 @@ from .executors.reconciliation_report import ReconciliationReportExecutor
 from roo.start_here_introductions import StartHereIntroductionsExecutor
 
 EXECUTORS: dict[str, type[SkillExecutorInterface]] = {
+    'company-context-lookup': CompanyContextExecutor,
     'admin-brain': AdminBrainExecutor,
     'admin-actions': AdminActionsExecutor,
     'content-factory': ContentFactoryExecutor,
@@ -34,7 +35,6 @@ EXECUTORS: dict[str, type[SkillExecutorInterface]] = {
     'studio-client-balance': StudioClientBalanceExecutor,
     'mlai-data-query': MlaiDataQueryExecutor,
     'linear-channel-issues': LinearChannelIssuesExecutor,
-    'github-integration': GithubIntegrationExecutor,
     'linear-meeting-actions': LinearMeetingActionsExecutor,
     'tone-of-voice': ToneOfVoiceExecutor,
     'healthhack': HealthhackExecutor,

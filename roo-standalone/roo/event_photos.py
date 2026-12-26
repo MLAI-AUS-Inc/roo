@@ -366,7 +366,7 @@ def notification_text(awards: list[dict]) -> str:
         poster = award["slack_user_id"] == award["root_author_slack_id"]
         action = "sharing an MLAI event photo" if poster else "engaging with the social post"
         lines.append(
-            f"<@{award['slack_user_id']}> earned {award['points_awarded']} points for {action}."
+            f"{link_love.recipient_label(award)} earned {award['points_awarded']} points for {action}."
         )
     if any(award["slack_user_id"] == award["root_author_slack_id"] for award in awards):
         lines.append("Reply here after liking, commenting or sharing to earn 2 points.")
@@ -488,9 +488,10 @@ def _reviewed_caption(route: dict | None, text: str) -> bool:
     return route["kind"] == "mlai_recap" and route["caption"] == _caption_digest(text)
 
 
-async def _record_reply(rewards: EventPhotoRewards, channel: str, root: dict, post: str, reply: dict) -> None:
+async def _record_reply(rewards: EventPhotoRewards, channel: str, root: dict, post: str, reply: dict,
+                        *, verified_chat=False) -> None:
     ts = str(reply.get("ts") or "")
-    if (not is_member_message(reply) or reply.get("thread_ts") != root["ts"]
+    if (not (verified_chat or is_member_message(reply)) or reply.get("thread_ts") != root["ts"]
             or reply["user"] == root["user"] or not _SLACK_TS.fullmatch(ts)
             or float(ts) <= float(root["ts"])
             or link_love.is_link_love_root_expired(root["ts"], now=float(ts))):
@@ -577,15 +578,34 @@ async def handle_message(event: dict, settings, team: str, *, preview_update: bo
 
     if not thread:
         return bool(route and route["kind"] != "promotion")
+    await _support_reply(rewards, channel, root_ts, route, event)
+    return True
+
+
+async def handle_chat_support(event, settings, team):
+    """Only the reward resolver may supply a canonical public Chat supporter."""
+    channel, root_ts = event["channel"], event["thread_ts"]
+    if (not in_channel(settings, team, channel) or event.get("_link_love_root_author") is not False
+            or not event["user"].startswith("profile:") or root_ts == event["ts"]):
+        return
+    rewards = rewards_for(settings)
+    key = root_ts.replace(".", "_")
+    if not await asyncio.to_thread(rewards.threads.read, key):
+        return
+    route = await asyncio.to_thread(rewards.routes.read, key)
+    await _support_reply(rewards, channel, root_ts, route, event, verified_chat=True)
+
+
+async def _support_reply(rewards, channel, root_ts, route, event, *, verified_chat=False):
     root = await asyncio.to_thread(slack_client.get_message, channel, root_ts, raise_on_error=True)
     if not root or root.get("ts") != root_ts or not is_member_message(root):
-        return True
+        return
     root_text = str(root.get("text") or "")
-    if not _reviewed_caption(route, root_text) or root["user"] == event["user"]:
-        return True
+    if (not _reviewed_caption(route, root_text)
+            or root["user"] in (event["user"], event.get("_link_love_actor_slack_id"))):
+        return
     if post := await _photo_id(root_text):
-        await _record_reply(rewards, channel, root, post, event)
-    return True
+        await _record_reply(rewards, channel, root, post, event, verified_chat=verified_chat)
 
 
 async def handle_preview_change(event: dict, settings, team: str) -> None:

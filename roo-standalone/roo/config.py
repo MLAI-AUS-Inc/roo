@@ -7,6 +7,8 @@ import hmac
 import re
 from typing import ClassVar, Literal, Optional
 from urllib.parse import urlparse
+from uuid import UUID
+from zoneinfo import ZoneInfo
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -49,9 +51,9 @@ class Settings(BaseSettings):
     PUBLIC_DEFAULT_SKILLS: ClassVar[frozenset[str]] = frozenset(
         {
             "committee-candidate-emails",
+            "company-context-lookup",
             "connect-users",
             "content-factory",
-            "github-integration",
             "healthhack",
             "linear-meeting-actions",
             "linear-channel-issues",
@@ -97,6 +99,15 @@ class Settings(BaseSettings):
     SLACK_MODERATOR_USER_ID: str = ""
     SLACK_MODERATOR_TEAM_ID: str = ""
 
+    # Signed committee mentions only. The dedicated Notion credential is a
+    # file on the public app's private volume, outside the shared environment.
+    COMMITTEE_AGENDA_ENABLED: bool = False
+    COMMITTEE_AGENDA_SLACK_TEAM_ID: str = ""
+    COMMITTEE_AGENDA_SLACK_CHANNEL_ID: str = ""
+    COMMITTEE_AGENDA_SLACK_USER_IDS: str = ""
+    COMMITTEE_AGENDA_DATA_SOURCE_ID: str = ""
+    COMMITTEE_AGENDA_DIR: str = "data/committee-agenda"
+
     # Exact, signed timesheet commands enqueue work without Linear credentials.
     TIMESHEET_COMMANDS_ENABLED: bool = False
     TIMESHEET_SLACK_TEAM_ID: str = ""
@@ -113,6 +124,31 @@ class Settings(BaseSettings):
     STUDIO_CLIENT_BALANCE_ENABLED: bool = False
     STUDIO_REPORTS_SLACK_TEAM_ID: str = ""
     STUDIO_REPORTS_QUEUE_DIR: str = "/app/studio-reports/queue"
+
+    # Style only for general Community Roo replies. No additional events or tools.
+    ROO_COMMUNITY_PERSONALITY_ENABLED: bool = False
+    ROO_COMMUNITY_OPENAI_MODEL: str = ""
+    ROO_COMMUNITY_PREFERENCES_FILE: str = ""
+    # Public room observation, retention and speaking are separate capabilities.
+    ROO_ROOM_TEAM_ID: str = ""
+    ROO_ROOM_CHANNEL_IDS: str = ""
+    ROO_ROOM_ALL_PUBLIC: bool = False
+    ROO_ROOM_STATE_DIR: str = "data/community"
+    ROO_ROOM_HISTORY_ENABLED: bool = False
+    ROO_ROOM_RETENTION_DAYS: int = 30
+    ROO_ROOM_REFERENCES_ENABLED: bool = False
+    ROO_ROOM_CONTRIBUTIONS_ENABLED: bool = False
+    ROO_ROOM_MODEL: str = ""
+    ROO_MEME_MODE: Literal["off", "ratings", "rewards"] = "off"
+    ROO_ROOM_MANAGERS: str = ""
+    ROO_NATIVE_GRANTS: str = ""
+    ROO_NATIVE_EVENT_KEY: Optional[str] = None
+    PROACTIVE_TASKS_ENABLED: bool = False
+    PROACTIVE_EVENT_BACKEND_ORIGIN: str = ""
+    PROACTIVE_TASK_API_KEY: Optional[str] = None
+    PROACTIVE_EVENT_TEAM_ID: str = ""
+    PROACTIVE_EVENT_CHANNEL_IDS: str = ""
+    PROACTIVE_TASK_BOT_USER_ID: str = ""
 
     # Context-aware channel replies. Disabled by default and restricted to an
     # explicit channel allowlist before any untagged message can be considered.
@@ -137,8 +173,6 @@ class Settings(BaseSettings):
     ANTHROPIC_API_KEY: Optional[str] = None
     
     # External Services
-    CONTENT_FACTORY_URL: Optional[str] = None
-    CONTENT_FACTORY_API_KEY: Optional[str] = None
     MLAI_BACKEND_URL: Optional[str] = None
     MLAI_API_KEY: Optional[str] = None
     ROO_API_KEY: Optional[str] = None
@@ -161,6 +195,10 @@ class Settings(BaseSettings):
     ROO_ENABLED_SKILLS: str = ""
     ROO_ALLOWED_CHANNEL_IDS: str = ""
     ROO_ALLOWED_DM_USER_IDS: str = ""
+    # Public read-only evidence service. Never an Admin brain credential.
+    COMPANY_CONTEXT_URL: str = ""
+    COMPANY_CONTEXT_READ_API_KEY: str = ""
+    COMPANY_CONTEXT_TIMEOUT_SECONDS: float = Field(default=15.0, ge=1, le=60)
     ORG_BRAIN_ENABLED: bool = False
     ORG_BRAIN_ACTIONS_ENABLED: bool = False
     ORG_BRAIN_API_KEY: Optional[str] = None
@@ -209,7 +247,10 @@ class Settings(BaseSettings):
     LINEAR_MEETING_EXTRACTION_CHUNK_MAX_CHARS: int = 8000
     LINEAR_MEETING_EXTRACTION_RECOVERY_MAX_CHARS: int = 4000
     LINEAR_MEETING_EXTRACTION_RECOVERY_DEPTH: int = 2
-    LINEAR_MEETING_ASTRA_PROJECTS: str = ""
+    LINEAR_MEETING_CONTEXT_PREVIEW_PROJECTS: str = ""
+    LINEAR_MEETING_CONTEXT_PROJECTS: str = ""
+    LINEAR_PROJECT_SOURCES_JSON: str = "[]"
+    LINEAR_PROJECT_NOTION_READ_TOKEN: Optional[str] = None
     LINEAR_TASK_SIZING_MODE: Optional[str] = None
     LINEAR_TASK_SIZING_AUTO_CREATE_MIN_CONFIDENCE: Optional[float] = None
     LINEAR_TASK_SIZING_CONTEXT_MAX_CHARS: Optional[int] = None
@@ -245,6 +286,7 @@ class Settings(BaseSettings):
     EVENT_PHOTO_SLACK_TEAM_ID: str = ""
     EVENT_PHOTO_SLACK_CHANNEL_ID: str = ""
     EVENT_PHOTO_NATIVE_ROUTE_ENABLED: bool = False
+    LUMA_LEGACY_SYNC_ENABLED: bool = True
     EVENT_PHOTO_DATA_DIR: str = "data/event_photo_rewards"
 
     BOOST_LINK_LOVE_ENABLED: bool = True
@@ -355,6 +397,10 @@ class Settings(BaseSettings):
         return self._split_configured_values(self.ROO_CONTEXTUAL_CHANNEL_IDS)
 
     @property
+    def committee_agenda_users(self) -> frozenset[str]:
+        return self._split_configured_values(self.COMMITTEE_AGENDA_SLACK_USER_IDS)
+
+    @property
     def implicit_action_allowlist(self) -> frozenset[str]:
         allowed = set(self._split_configured_values(self.ROO_IMPLICIT_ACTION_ALLOWLIST))
         if not self.FOUNDER_ACCOUNT_LINK_ENABLED:
@@ -400,7 +446,27 @@ class Settings(BaseSettings):
         )
 
     @model_validator(mode="after")
+    def validate_committee_agenda(self):
+        if not self.COMMITTEE_AGENDA_ENABLED:
+            return self
+        if (self.ROO_SURFACE != "public"
+                or not re.fullmatch(r"T[A-Z0-9]+", self.COMMITTEE_AGENDA_SLACK_TEAM_ID)
+                or not re.fullmatch(r"C[A-Z0-9]+", self.COMMITTEE_AGENDA_SLACK_CHANNEL_ID)
+                or not self.committee_agenda_users
+                or any(not re.fullmatch(r"[UW][A-Z0-9]+", user) for user in self.committee_agenda_users)
+                or not self.COMMITTEE_AGENDA_DIR.strip()):
+            raise ValueError("Committee agenda requires Public Roo, one team and channel, users and private storage")
+        try:
+            UUID(self.COMMITTEE_AGENDA_DATA_SOURCE_ID)
+            ZoneInfo(self.TIMEZONE)
+        except (ValueError, KeyError):
+            raise ValueError("Committee agenda requires a Notion data source UUID and valid timezone") from None
+        return self
+
+    @model_validator(mode="after")
     def validate_contextual_responses(self):
+        if self.COMPANY_CONTEXT_URL and backend_authority(self.COMPANY_CONTEXT_URL) is None:
+            raise ValueError("COMPANY_CONTEXT_URL must be an HTTP(S) root URL without credentials")
         internal_admin = bool(
             self.ROO_SURFACE == "admin" and self.ROO_ADMIN_INTERNAL_ONLY
         )
@@ -424,6 +490,46 @@ class Settings(BaseSettings):
             raise ValueError("SLACK_RECEIPTS_DB_PATH is required")
         if not str(self.SLACK_CONTEXTUAL_STATE_DB_PATH or "").strip():
             raise ValueError("SLACK_CONTEXTUAL_STATE_DB_PATH is required")
+        rooms = self._split_configured_values(self.ROO_ROOM_CHANNEL_IDS)
+        if not 1 <= self.ROO_ROOM_RETENTION_DAYS <= 90 or not self.ROO_ROOM_STATE_DIR.strip():
+            raise ValueError("Supply a private room state directory and 1 to 90 retention days")
+        if rooms or self.ROO_ROOM_ALL_PUBLIC:
+            if not re.fullmatch(r"T[A-Z0-9]+", self.ROO_ROOM_TEAM_ID) or any(
+                not re.fullmatch(r"C[A-Z0-9]+", channel) for channel in rooms
+            ):
+                raise ValueError("Room observation requires a workspace and public channel IDs")
+        if self.ROO_SURFACE != "public" and any((
+                rooms, self.ROO_ROOM_ALL_PUBLIC, self.ROO_ROOM_HISTORY_ENABLED,
+                self.ROO_ROOM_REFERENCES_ENABLED, self.ROO_ROOM_CONTRIBUTIONS_ENABLED,
+                self.ROO_MEME_MODE != "off",
+                self.ROO_NATIVE_GRANTS, self.ROO_NATIVE_EVENT_KEY, self.PROACTIVE_TASKS_ENABLED,
+                self.PROACTIVE_TASK_API_KEY)):
+            raise ValueError("Community conversation and task capabilities belong to Public Roo")
+        reserved_keys = (self.ROO_API_KEY, self.INTERNAL_MENTION_API_KEY, self.ROO_PRIVATE_COMMAND_API_KEY,
+                         self.SLACK_SIGNING_SECRET, self.SLACK_BOT_TOKEN)
+        if self.ROO_NATIVE_GRANTS or self.ROO_NATIVE_EVENT_KEY:
+            if (not self.ROO_NATIVE_EVENT_KEY or not re.fullmatch(r"[!-~]{32,512}", self.ROO_NATIVE_EVENT_KEY)
+                    or self.ROO_NATIVE_EVENT_KEY in reserved_keys or not self.ROO_API_KEY or not self.MLAI_BACKEND_URL):
+                raise ValueError("Native rooms require a separate event key and backend credentials")
+            from .community.native import NativeGrant, NativeService, NativeUnavailable
+            import json
+            try:
+                NativeService(base_url=self.MLAI_BACKEND_URL, credential=self.ROO_API_KEY)
+                grants = [NativeGrant(**data) for data in json.loads(self.ROO_NATIVE_GRANTS)]
+                if (not grants or len({grant.room for grant in grants}) != len(grants)
+                        or len({(g.installation_id, g.channel_id) for g in grants}) != len(grants)):
+                    raise ValueError()
+            except (TypeError, ValueError, NativeUnavailable, RecursionError):
+                raise ValueError("Supply distinct public Chat rooms with valid grants and an HTTPS backend") from None
+        if self.PROACTIVE_TASKS_ENABLED:
+            from .proactive.config import root_url
+            if (not self.PROACTIVE_TASK_API_KEY or not re.fullmatch(r"[!-~]{32,512}", self.PROACTIVE_TASK_API_KEY)
+                    or self.PROACTIVE_TASK_API_KEY in (*reserved_keys, self.ROO_NATIVE_EVENT_KEY)
+                    or any(not re.fullmatch(r"C[A-Z0-9]+", c.strip()) for c in self.PROACTIVE_EVENT_CHANNEL_IDS.split(","))
+                    or not re.fullmatch(r"[UW][A-Z0-9]+", self.PROACTIVE_TASK_BOT_USER_ID)
+                    or not re.fullmatch(r"T[A-Z0-9]+", self.PROACTIVE_EVENT_TEAM_ID)):
+                raise ValueError("Hermes admission needs its own credential, origin, team, bot and channels")
+            root_url(self.PROACTIVE_EVENT_BACKEND_ORIGIN)
         if not 1 <= self.COWORKING_INTENT_RETENTION_DAYS <= 365:
             raise ValueError(
                 "COWORKING_INTENT_RETENTION_DAYS must be between 1 and 365"
@@ -999,7 +1105,7 @@ def validate_llm_roles(settings: Settings) -> list[str]:
         check_model("responder", "LLM_MODEL", responder, (settings.LLM_MODEL or "").strip())
 
     # Vision and specialists use the OpenAI endpoint.
-    from .linear_inference import LINEAR_PROJECT_REASONING_MODEL, LINEAR_SKILL_MODEL
+    from .linear_inference import LINEAR_SKILL_MODEL
 
     vision_model = settings.OPENAI_VISION_MODEL.strip()
     if not vision_model:
@@ -1016,7 +1122,6 @@ def validate_llm_roles(settings: Settings) -> list[str]:
     for setting, model in (
         ("ROO_POINTS_CLAIM_MODEL", (settings.ROO_POINTS_CLAIM_MODEL or "").strip()),
         ("LINEAR_SKILL_MODEL", LINEAR_SKILL_MODEL),
-        ("LINEAR_PROJECT_REASONING_MODEL", LINEAR_PROJECT_REASONING_MODEL),
     ):
         check_model("specialist", setting, "openai", model)
     if not settings.OPENAI_API_KEY:

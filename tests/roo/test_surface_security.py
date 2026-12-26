@@ -33,6 +33,7 @@ def test_public_surface_preserves_reviewed_public_skills_and_has_no_private_skil
     configured = settings()
 
     assert configured.ROO_SURFACE == "public"
+    assert configured.ROO_COMMUNITY_PERSONALITY_ENABLED is False
     assert "mlai-points" in configured.enabled_skill_names
     assert "content-factory" in configured.enabled_skill_names
     assert "linear-channel-issues" in configured.enabled_skill_names
@@ -451,9 +452,9 @@ def test_disallowed_skill_client_is_not_imported(tmp_path):
 @pytest.mark.parametrize(
     "path",
     (
+        "/api/community-event",
         "/api/sim-patient",
         "/api/diagnosis-check",
-        "/api/callbacks/content-factory",
     ),
 )
 def test_admin_surface_hides_public_only_http_capabilities(path):

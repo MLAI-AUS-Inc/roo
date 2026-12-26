@@ -223,7 +223,8 @@ def member_response(context, profile, name, alias=""):
 
 
 @pytest.mark.asyncio
-async def test_tag_from_chat_awards_mixed_thread_once_per_account(runtime, monkeypatch):
+async def test_tag_from_chat_awards_mixed_thread_once_per_account(runtime, monkeypatch, tmp_path):
+    monkeypatch.setattr(main.get_settings(), "SLACK_RECEIPTS_DB_PATH", str(tmp_path / "receipts.db"))
     rt = runtime
     rt.slack.conversations_replies.return_value = page(
         reply("UROOT", ROOT), reply("UBRIDGE", "1800000001.000001", bot_id="BBRIDGE"),
@@ -257,6 +258,8 @@ async def test_tag_from_chat_awards_mixed_thread_once_per_account(runtime, monke
     rt.backend.award_points.side_effect = credit
     result = await run(rt, bot_id="BBRIDGE", user="UBRIDGE", text="untrusted transport text")
     assert "Chat &lt;only&gt;" in result and "Linked person" in result and "<@UNATIVE>" in result
+    rt.post.reset_mock()
+    assert await run(rt, bot_id="BBRIDGE", user="UBRIDGE", _slack_event_id="ETWO") is None
     calls = rt.backend.award_points.await_args_list
     assert len(calls) == 3
     assert {c.kwargs.get("target_profile_id") or c.args[1] for c in calls} == {CHAT, LINKED, "UNATIVE"}

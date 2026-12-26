@@ -4,22 +4,34 @@ Roo is MLAI's Slack-facing AI agent service. The active FastAPI application,
 tests, skills, runtime configuration, and Docker files live under
 [`roo-standalone/`](roo-standalone/).
 
-Roo integrates with Slack, `mlai-backend`, Linear, content services, and
-configured AI providers. It supports separate public and administrative
-surfaces; their credentials and permissions must remain isolated.
+Roo integrates with Slack, `mlai-backend`, Linear and configured AI providers.
+It supports separate public and administrative surfaces; their credentials and
+permissions must remain isolated. [Articles and websites](docs/articles-and-websites.md)
+are in MLAI Chat.
 
 See [verified MLAI Chat DMs](docs/mlai-chat-dms.md) for private message routing,
 points authorization, and the backend-first deployment order.
+
+Approved members can [add committee agenda items](docs/committee-agenda.md)
+by tagging Roo in a configured Slack channel. The optional Notion connection
+adds to a dated meeting note or creates it and verifies the saved item.
 
 For the wider platform map, start with
 [`mlai-engineering`](https://github.com/MLAI-AUS-Inc/mlai-engineering). AI
 coding agents must read [`.agents/AGENTS.md`](.agents/AGENTS.md). Repository
 quality work is recorded in the [improvement log](IMPROVEMENT_LOG.md).
 
+See [Community Roo conversations](docs/community-conversations.md) for the
+Slack and MLAI Chat readers, room controls, model-led responses, private
+Hermes reviews and verification steps. The [initial cloud review](docs/community-roo-cloud-review.md)
+and [offline prototype](plans/2026-12-13-text-first-community-roo.md)
+record earlier design work. The new capabilities start disabled.
+
 ## Repository layout
 
 ```text
 roo/
+├── company-context/         # Shared company knowledge service and curator portal
 ├── tests/                   # Application tests, bridge tests, and evals
 ├── infra/                   # Dockerfile, Compose files, and NGINX
 ├── roo-standalone/
@@ -58,6 +70,13 @@ reviewed invoice/payment evidence, are described in the
 
 The [30 September company-brain review](docs/company-brain/2026-09-30-review-and-plan.md) preserves a dated, aggregate-only inspection and a proposed delivery plan. It is historical context and does not authorize changes to either runtime.
 
+[Company Context Brain](company-context/README.md) is the shared company-knowledge
+service: admin-curated public context for Roo today, with a vision for more data
+sources, permission tiers and access from other AI agents through MCP. See its
+[operations guide](docs/company-context-operations.md) and
+[design plan](plans/company-context-brain.md). It is distinct from the existing
+Admin organizational-memory integration.
+
 ## Requirements
 
 - Python 3.11
@@ -78,7 +97,7 @@ pip install -r requirements.txt
 test -f .env || cp .env.example .env
 ```
 
-OpenAI routing, Linear inference and tone rewriting use GPT-6.2 Sol. Short text replies and event copy use GPT-6 Luna. Vision extraction and the simulated patient use GPT-6.1 Terra. The router uses the Responses API for GPT-6 function calls.
+Linear inference and meeting image extraction use GPT-6.3 Astra for all projects. See [meeting context](docs/linear-project-sources.md) for project previews, source controls and rollback. OpenAI routing and tone rewriting use GPT-6.2 Sol. Short text replies and event copy use GPT-6 Luna. Other vision extraction and the simulated patient use GPT-6.1 Terra. The router uses the Responses API for GPT-6 function calls.
 
 At least one supported model provider must be configured for live model calls.
 Slack and backend credentials are only required for features that call those
@@ -96,7 +115,7 @@ uvicorn roo.main:app --reload
 For offline and live model evaluations, see the [eval guide](tests/EVALS.md)
 and run `./tests/run_evals.sh --help` from the repository root.
 
-Import [the local Postman collection](postman/Roo-Local.postman_collection.json).
+Import [the local Postman collection](postman/roo-dev-local.postman_collection.json).
 Set its `mention_api_key` variable locally to `INTERNAL_MENTION_API_KEY` from
 `roo-standalone/.env`. It includes readiness, greeting, custom prompt, and authentication
 checks; the collection contains no credentials.
@@ -307,10 +326,12 @@ Slack authority, workspace validation and the backend-first rollout.
 See [skill development and validation](docs/skill-development.md) for the
 metadata-only linter, structured load reports, and explicit executor registry.
 
-The general chat fallback system prompt lives in
-[`roo-standalone/roo/prompts/system_prompt.md`](roo-standalone/roo/prompts/system_prompt.md).
-Roo fills `{skill_list}` from the available skills. It supplies attributed Slack
-history and channel metadata in a separate user message.
+Questions without an action skill use [public Company Context](company-context/README.md).
+The [grounding prompt](roo-standalone/roo/company_context.py) selects exact passages
+from admin-published sources. Missing evidence produces an abstention; service
+failure produces an unavailable reply. There is no general-knowledge or private
+Admin brain fallback, and Slack history is not submitted as company evidence.
+The former general-chat prompt is retained only as historical reference.
 
 When response policy allows an outage reply, router failures return
 `data.outcome="unavailable"` with one safe `data.reason_code`: `provider_timeout`, `provider_transport_error`,
@@ -324,17 +345,17 @@ contract.
 Valid `respond_in_chat` calls may supply `reason_code="general_chat"` or
 `"unsupported_capability"`. Missing, unknown and non-string codes become
 `general_chat`; legacy free-text reasons are ignored. The capability hint adds
-fixed renderer guidance and `data.fallback_reason="unsupported_capability"`,
-without marking the task unavailable or enabling any skill. Ordinary chat keeps
-its existing `data=None` contract. The hint cannot bypass Admin routing or
-implicit-response suppression.
+`data.fallback_reason="unsupported_capability"`, without marking the task
+unavailable or enabling any skill. Both codes use the same Company Context
+grounding rules. Ordinary grounded answers keep the existing `data=None`
+contract. The hint cannot bypass implicit-response suppression.
 
 This is an interim routing hint, not a verified `unsupported` TaskOutcome.
 A deterministic task disposition needs an agreed capability/applicability
 decision and an F02-compatible outcome contract to distinguish capability limits,
 permissions, missing input and live availability; an outcome enum alone cannot
-verify that distinction. General chat rendering can itself fail and retains its existing
-failure reply. Durable task identity and authorised retry semantics remain
+verify that distinction. Company Context failures return the knowledge-unavailable
+reply. Durable task identity and authorised retry semantics remain
 separate, unfinished F03 work; these error codes do not provide them.
 
 Runtime skills are directories under `roo-standalone/skills`. Inspect the
@@ -408,13 +429,22 @@ default). Roo announces awards in the thread after the points service confirms
 them.
 
 Roo classifies a member’s top-level post using GPT-6 Luna, their Slack caption,
-and event titles and dates from [MLAI’s public Luma calendar](https://luma.com/mlai_au).
-It reads up to 40 events that ended in the past 60 days and caches the calendar for
-10 minutes. Every top-level post takes exactly one of two paths:
+and public listings from [Australian AI](https://luma.com/australian-ai) and
+[MLAI](https://luma.com/mlai_au). The public iCalendar feeds use no API keys.
+Roo verifies each calendar name, caches each successful read for 10 minutes
+and retries a failed source independently. For shared event UIDs, Australian AI
+takes priority. Of events that ended in the last 60 days, Roo prioritises those
+with MLAI host or title evidence when picking up to 40 for the classifier.
 
-- **Reward path.** A recap the model matches to an MLAI-hosted event (Luma host MLAI,
-  or MLAI in the event title) that ended in the last 60 days on MLAI's Luma calendar
-  opens one Points Admin review. Naming MLAI without a calendar match is not enough.
+Keep `LUMA_LEGACY_SYNC_ENABLED=true` (the default) until the final older
+MLAI event has cleared its 60-day reward window. Set this repository variable
+to `false` and redeploy Public Roo to stop reading the older feed. Attendee
+reports and ticket discounts use mlai-backend's calendar settings separately.
+
+Each top-level post follows one of two paths.
+
+- **Reward path.** A recap matching an MLAI-hosted event (Luma host MLAI or MLAI
+  in the event title) opens one Points Admin review. Naming MLAI without a calendar match is not enough.
   A Slack link preview counts only if it also names MLAI or the event. It is never charged.
 - **Paid path.** Everything else is charged as a boost (8 Roo points, 4 with an
   approved monthly update; thread replies are free). That includes posts asking for

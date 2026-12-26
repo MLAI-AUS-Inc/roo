@@ -183,7 +183,7 @@ def test_unknown_field_warns_without_disabling_valid_skill(tmp_path, capsys):
     assert 'require_auth' in report.entries[0].warnings[0]
 
 
-@pytest.mark.parametrize('name', sorted(set(EXECUTORS) - {'studio-invoices', 'studio-hours', 'studio-client-balance'}))
+@pytest.mark.parametrize('name', sorted(set(EXECUTORS) - {'content-factory', 'studio-invoices', 'studio-hours', 'studio-client-balance'}))
 def test_registry_dispatch_preserves_actor_and_rich_result(name, monkeypatch):
     executor = SkillExecutor()
     expected = '_execute_' + name.replace('-', '_')

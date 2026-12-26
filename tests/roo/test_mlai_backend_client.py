@@ -15,7 +15,6 @@ backend_module = importlib.import_module("roo.clients.mlai_backend")
 MLAIBackendClient = backend_module.MLAIBackendClient
 MLAIBackendUnavailableError = backend_module.MLAIBackendUnavailableError
 BackendIdentityError = backend_module.BackendIdentityError
-CONTENT_FACTORY_REQUEST_SOURCE = backend_module.CONTENT_FACTORY_REQUEST_SOURCE
 
 
 @pytest.fixture(autouse=True)
@@ -197,10 +196,10 @@ async def test_transport_errors_log_endpoint_and_exception_type(monkeypatch, cap
     )
 
     with pytest.raises(MLAIBackendUnavailableError):
-        await client.get_integration("U123", domain="mlai.au")
+        await client.get_data_catalog("U123")
 
     output = capsys.readouterr().out
-    assert "endpoint=/api/v1/integrations/github/U123/" in output
+    assert "endpoint=/api/v1/data/catalog/" in output
     assert "exc_type=ReadTimeout" in output
     assert "request_id=" in output
 
@@ -232,7 +231,7 @@ async def test_circuit_breaker_probes_readiness_before_main_request(monkeypatch)
     )
 
     with pytest.raises(MLAIBackendUnavailableError):
-        await client.get_integration("U123", domain="mlai.au")
+        await client.get_data_catalog("U123")
 
     assert calls == ["/healthz/ready"]
 
@@ -373,45 +372,6 @@ async def test_admit_boost_post_separates_native_mirror_pending(monkeypatch, bod
 
 
 @pytest.mark.asyncio
-async def test_trigger_repo_scan_sends_request_source(monkeypatch):
-    captured = {}
-
-    async def fake_request(method, endpoint, **kwargs):
-        captured["method"] = method
-        captured["endpoint"] = endpoint
-        captured["json"] = kwargs["json"]
-        request = httpx.Request(method, f"https://backend.test{endpoint}")
-        return httpx.Response(
-            202,
-            request=request,
-            json={"status": "scan_initiated", "message": "Scan queued successfully."},
-        )
-
-    client = MLAIBackendClient(
-        base_url="https://backend.test",
-        api_key="roo-api-key",
-        internal_api_key="roo-api-key",
-    )
-    monkeypatch.setattr(client, "_request", fake_request)
-
-    result = await client.trigger_repo_scan(
-        "U123",
-        slack_channel_id="C123",
-        slack_thread_ts="111.222",
-        domain="mlai.au",
-    )
-
-    assert captured["method"] == "POST"
-    assert captured["endpoint"] == "/api/v1/integrations/github/scan"
-    assert captured["json"]["slack_user_id"] == "U123"
-    assert captured["json"]["domain"] == "mlai.au"
-    assert captured["json"]["slack_channel_id"] == "C123"
-    assert captured["json"]["slack_thread_ts"] == "111.222"
-    assert captured["json"]["request_source"] == CONTENT_FACTORY_REQUEST_SOURCE
-    assert result["status"] == "scan_initiated"
-
-
-@pytest.mark.asyncio
 async def test_get_coworking_report_uses_canonical_endpoint(monkeypatch):
     captured = {}
 
@@ -529,6 +489,35 @@ async def test_book_coworking_many_uses_canonical_endpoint_and_deduped_payload(m
     assert captured["json"]["slack_channel_id"] == "C123"
     assert captured["json"]["current_time"]
     assert captured["json"]["operation_id"] == "00000000-0000-4000-8000-000000000098"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("profile_matches", [True, False])
+async def test_mixed_coworking_batch_does_not_send_legacy_target_list(monkeypatch, profile_matches):
+    profile_id = "00000000-0000-4000-8000-000000000097"
+    response_body = valid_coworking_batch_result()
+    response_body["results"][1].pop("slack_user_id")
+    response_body["results"][1]["profile_id"] = profile_id if profile_matches else (
+        "00000000-0000-4000-8000-000000000096"
+    )
+
+    async def fake_request(method, endpoint, **kwargs):
+        assert kwargs["json"]["target_user_keys"] == ["U1", f"profile:{profile_id}"]
+        assert "target_slack_user_ids" not in kwargs["json"]
+        request = httpx.Request(method, f"https://backend.test{endpoint}")
+        return httpx.Response(201, request=request, json=response_body)
+
+    client = MLAIBackendClient(base_url="https://backend.test", api_key="roo-api-key")
+    monkeypatch.setattr(client, "_request", fake_request)
+    call = client.book_coworking_many(
+        admin_slack_user_id="UADMIN", target_slack_user_ids=["U1"],
+        target_profile_ids=(profile_id,), booking_date="2026-07-04",
+    )
+    if profile_matches:
+        assert await call == response_body
+    else:
+        with pytest.raises(MLAIBackendUnavailableError, match="contradictory coworking batch row"):
+            await call
 
 
 def valid_coworking_batch_result():
@@ -1319,96 +1308,6 @@ async def test_is_admin_includes_committee_member(monkeypatch):
     monkeypatch.setattr(client, "get_admin_details", fake_get_admin_details)
 
     assert await client.is_admin("UCOMMITTEE") is True
-
-
-@pytest.mark.asyncio
-async def test_trigger_repo_scan_includes_requested_by_when_provided(monkeypatch):
-    captured = {}
-
-    async def fake_request(method, endpoint, **kwargs):
-        captured["json"] = kwargs["json"]
-        request = httpx.Request(method, f"https://backend.test{endpoint}")
-        return httpx.Response(
-            202,
-            request=request,
-            json={"status": "scan_initiated", "message": "Scan queued successfully."},
-        )
-
-    client = MLAIBackendClient(
-        base_url="https://backend.test",
-        api_key="roo-api-key",
-        internal_api_key="roo-api-key",
-    )
-    monkeypatch.setattr(client, "_request", fake_request)
-
-    await client.trigger_repo_scan(
-        "U0AQV5X9G0J",
-        slack_channel_id="C123",
-        slack_thread_ts="111.222",
-        domain="studynash.co",
-        requested_by_slack_user_id="U05QPB483K9",
-    )
-
-    assert captured["json"]["slack_user_id"] == "U0AQV5X9G0J"
-    assert captured["json"]["requested_by_slack_user_id"] == "U05QPB483K9"
-
-
-@pytest.mark.asyncio
-async def test_confirm_article_topic_raises_backend_unavailable_on_503(monkeypatch):
-    async def fake_request(method, endpoint, **kwargs):
-        request = httpx.Request(method, f"https://backend.test{endpoint}")
-        return httpx.Response(
-            503,
-            request=request,
-            json={
-                "status": "backend_unavailable",
-                "error_code": "CONTENT_FACTORY_UNAVAILABLE",
-                "message": "Content Factory is unavailable right now.",
-            },
-        )
-
-    client = MLAIBackendClient(
-        base_url="https://backend.test",
-        api_key="roo-api-key",
-        internal_api_key="roo-api-key",
-    )
-    monkeypatch.setattr(client, "_request", fake_request)
-
-    with pytest.raises(MLAIBackendUnavailableError, match="Content Factory is unavailable right now."):
-        await client.confirm_article_topic(
-            job_id="job-123",
-            slack_user_id="U123",
-            confirmed_keyword="ai agents",
-            expected_cost_points=12,
-        )
-
-
-@pytest.mark.asyncio
-async def test_confirm_article_topic_includes_requested_by_when_provided(monkeypatch):
-    captured = {}
-
-    async def fake_request(method, endpoint, **kwargs):
-        captured["json"] = kwargs["json"]
-        request = httpx.Request(method, f"https://backend.test{endpoint}")
-        return httpx.Response(200, request=request, json={"status": "confirmed"})
-
-    client = MLAIBackendClient(
-        base_url="https://backend.test",
-        api_key="roo-api-key",
-        internal_api_key="roo-api-key",
-    )
-    monkeypatch.setattr(client, "_request", fake_request)
-
-    await client.confirm_article_topic(
-        job_id="job-123",
-        slack_user_id="U0AQV5X9G0J",
-        confirmed_keyword="ai agents",
-            expected_cost_points=12,
-        requested_by_slack_user_id="U05QPB483K9",
-    )
-
-    assert captured["json"]["slack_user_id"] == "U0AQV5X9G0J"
-    assert captured["json"]["requested_by_slack_user_id"] == "U05QPB483K9"
 
 
 @pytest.mark.asyncio

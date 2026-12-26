@@ -117,9 +117,10 @@ async def test_unknown_rejections_use_safe_fallback(error, delivery):
 
 
 @pytest.mark.asyncio
-async def test_balance_rejection_shows_the_shortfall(delivery):
+async def test_balance_rejection_keeps_the_shortfall_private(delivery):
     result = await award(AwardBackend({"UTARGET": http_error(payload={"error": "Insufficient balance: 88 < 100 required"})}))
-    assert "Not enough Roo Points: **88** available, **100** needed." in result
+    assert "Not enough Roo Points." in result
+    assert "88" not in result and "100" not in result
     assert delivery == []
 
 

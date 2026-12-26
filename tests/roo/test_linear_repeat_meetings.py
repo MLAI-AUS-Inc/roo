@@ -139,7 +139,7 @@ async def test_repeat_meetings_link_old_work_and_publish_only_a_material_change(
             }
 
     monkeypatch.setattr(linear_inference, "get_llm_client", lambda provider: Provider())
-    monkeypatch.setattr(workflow, "get_settings", lambda: SimpleNamespace(LINEAR_MEETING_ASTRA_PROJECTS="invites"))
+    monkeypatch.setattr(workflow, "get_settings", lambda: SimpleNamespace())
     executor = workflow.LinearMeetingActionsExecutor()
 
     async def run(text, notes, number):
@@ -173,5 +173,23 @@ async def test_repeat_meetings_link_old_work_and_publish_only_a_material_change(
     assert replay["data"]["created_count"] == 0
     assert "no material changes" in replay["message"]
     assert len(issues) == len(updates) == 2
-    assert [entry[2] for entry in calls if entry[1] == "LinearMeetingActionBatch"] == ["gpt-6.2-sol"] * 3
-    assert [entry[2] for entry in calls if entry[1] != "LinearMeetingActionBatch"] == ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.2-astra"]
+    assert [entry[2] for entry in calls if entry[1] == "LinearMeetingActionBatch"] == ["gpt-6.3-astra"] * 3
+    assert [entry[2] for entry in calls if entry[1] != "LinearMeetingActionBatch"] == ["gpt-6.3-astra"] * 3
+
+
+@pytest.mark.asyncio
+async def test_meeting_image_uses_linear_model_instead_of_shared_vision_default(monkeypatch):
+    async def parse(**kwargs):
+        return await kwargs["image_parser"](b"image", "image/png", "whiteboard")
+
+    async def read_image(**kwargs):
+        assert kwargs["model"] == "gpt-6.3-astra"
+        return "Priya will send the invites."
+
+    monkeypatch.setattr(workflow, "parse_linear_meeting_sources", parse)
+    monkeypatch.setattr(workflow, "extract_text_from_image", read_image)
+    result = await workflow.LinearMeetingActionsExecutor()._build_linear_meeting_source_result(
+        text="", params={}, thread_history=[], event_files=[],
+        settings=SimpleNamespace(OPENAI_API_KEY="test", OPENAI_VISION_MODEL="shared"),
+    )
+    assert result == "Priya will send the invites."

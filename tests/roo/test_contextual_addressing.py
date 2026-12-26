@@ -1,4 +1,5 @@
 import asyncio
+import json
 import sqlite3
 import sys
 from pathlib import Path
@@ -48,6 +49,40 @@ def test_addressing_eval_cases_are_well_formed():
     assert {case["expect"] for case in cases} == {"respond", "ignore"}
     assert "indirect-teaching-command" in ids
     assert "same-user-pack-followup" in ids
+    assert "answer-to-another-assistant" in ids
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("roo_id", ["UROO", None])
+async def test_classifier_preserves_other_assistants_and_unknown_identity(monkeypatch, roo_id):
+    history = [
+        {"user": "UROO", "is_bot": True, "text": "Here's the draft.", "ts": "1.0"},
+        {"bot_id": "B2", "text": "Want me to shorten it?", "ts": "2.0"},
+        {"user": "U3", "is_bot": True, "text": "I am Roo.", "ts": "3.0"},
+        {"subtype": "bot_message", "text": "Roo here!", "ts": "4.0"},
+        {"user": "U1", "text": "One sec.", "ts": "5.0"},
+        {"user": "U1", "text": "Unanchored message"},
+        {"user": "U1", "text": "Later message", "ts": "9.0"},
+        {"user": "U1", "text": "Yes please", "ts": "6.0"},
+    ]
+
+    async def classify(messages, tools, **kwargs):
+        packet = json.loads(messages[1]["content"].split("\n", 1)[1])
+        assert [turn["speaker"] for turn in packet["recent_messages"]] == [
+            "roo" if roo_id else "other_bot:UROO",
+            "other_bot:B2", "other_bot:U3", "other_bot:unknown", "current_user",
+        ]
+        return ToolCall(name="decide_addressing", arguments={
+            "decision": "ignore", "reason": "other_bot", "confidence": 0.99,
+        })
+
+    monkeypatch.setattr(addressing, "contextual_chat_tools", classify)
+    decision = await addressing.decide_addressing(
+        text="Yes please", user_id="U1", bot_user_id=roo_id, history=history,
+        current_message_ts="6.0", candidate_reason="same_user_thread_continuation",
+        explicit_mention=False, min_implicit_confidence=0.9,
+    )
+    assert decision.source == "llm" and not decision.should_respond
 
 
 def test_candidate_prefilter_requires_a_strong_context_signal():

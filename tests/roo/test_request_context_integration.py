@@ -230,7 +230,7 @@ def test_channel_priority_policy_survives_without_raw_metadata_in_system(monkeyp
     assert "CHANNEL_SENTINEL" not in seen["system"]
 
 
-def test_public_admin_relay_receives_context_without_replacing_actor_authority(monkeypatch):
+def test_public_request_cannot_select_retired_admin_skill(monkeypatch):
     from roo.skills.loader import Skill
     value = agent()
     value.skills = [Skill("admin-brain", "Read-only Admin route", "", Path("."))]
@@ -241,13 +241,14 @@ def test_public_admin_relay_receives_context_without_replacing_actor_authority(m
     async def relay(**kwargs):
         seen.update(kwargs)
         return {"message": "Unavailable", "skill_used": "admin-brain"}
+    monkeypatch.setattr("roo.company_context.grounded_response", AsyncMock(return_value="Published answer"))
     monkeypatch.setattr(value, "_route_v2", route)
     monkeypatch.setattr(value, "_execute_unified_admin_brain", relay)
     monkeypatch.setattr("roo.agent.get_thread_messages", lambda *args: [])
     monkeypatch.setattr("roo.slack_client.get_bot_user_id", lambda: "UBOT")
     asyncio.run(value.handle_mention("Read memory", "U1", channel_id="C1", thread_ts="100.000001",
                                     request_context=ctx))
-    assert seen.get("request_context") is ctx
+    assert not seen
 
 
 def test_legacy_admin_relay_retains_bounded_denial_response(monkeypatch):

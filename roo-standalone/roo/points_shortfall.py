@@ -1,9 +1,7 @@
-"""Explain a Roo Points shortfall using the backend's own numbers.
+"""Format a Roo Points shortfall for its audience.
 
-MLAI backend rejects a debit with ``Insufficient balance: 4 < 8 required`` (whole
-points) or ``Insufficient microroo balance: 4000000 < 8000000 required``. Members
-need those numbers to know what to do, so Roo shows them instead of a vague
-"not enough points" line.
+Only private messages to the member may include available and required amounts.
+Shared replies can use the same notice for whole points and microroo.
 """
 
 import re
@@ -12,6 +10,7 @@ from typing import Optional
 
 MICROROO_PER_POINT = Decimal(1_000_000)
 FAILURE_CODE_PREFIX = "insufficient_points:"
+SHORTFALL_NOTICE = "Not enough Roo Points. DM Roo `points` to check your balance privately."
 
 _SHORTFALL = re.compile(
     r"insufficient\s+(?P<micro>microroo\s+)?balance:\s*"
@@ -44,7 +43,7 @@ def format_points_shortfall(available: str, needed: str) -> str:
     )
 
 
-def public_points_error(detail: str) -> str:
+def private_points_error(detail: str) -> str:
     """Rewrite a backend shortfall with its numbers; leave other details as is."""
     shortfall = parse_points_shortfall(detail)
     if shortfall is None:
@@ -60,7 +59,7 @@ def shortfall_failure_code(detail: str) -> Optional[str]:
     return f"{FAILURE_CODE_PREFIX}{shortfall[0]}:{shortfall[1]}"
 
 
-def shortfall_from_failure_code(code: str) -> Optional[str]:
+def shortfall_from_failure_code(code: str, *, include_amounts: bool = True) -> Optional[str]:
     """Render the reason stored by ``shortfall_failure_code``."""
     code = str(code or "")
     if not code.startswith(FAILURE_CODE_PREFIX):
@@ -68,4 +67,4 @@ def shortfall_from_failure_code(code: str) -> Optional[str]:
     parts = code[len(FAILURE_CODE_PREFIX):].split(":")
     if len(parts) != 2 or not all(re.fullmatch(r"\d+(?:\.\d+)?", p) for p in parts):
         return None
-    return format_points_shortfall(*parts)
+    return format_points_shortfall(*parts) if include_amounts else SHORTFALL_NOTICE

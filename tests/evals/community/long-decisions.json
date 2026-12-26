@@ -1,0 +1,106 @@
+{
+  "sha256": "17f598fe49e761d5680952eb9f6456c35c83a2d91dd7ebd05fad487dcf8650a0",
+  "offline_replay_sha256": "084096aced7745582317d7c761e5764eaae71ba666c530760b99c27d9b787284",
+  "answers": [
+    {
+      "choice": "answer",
+      "source": 3,
+      "text": "Banksia’s demo is at the old hall on Friday at 6."
+    },
+    {
+      "choice": "answer",
+      "source": 3,
+      "text": "The library is closed for repairs, so we moved to the old hall."
+    },
+    {
+      "choice": "answer",
+      "source": 5,
+      "text": "You’re bringing the speakers because your projector stopped working."
+    },
+    {
+      "choice": "answer",
+      "source": 2,
+      "text": "You’re bringing the laptop and a USB hub."
+    },
+    {
+      "choice": "answer",
+      "source": 3,
+      "text": "Use the ramp on the north side of the old hall."
+    },
+    {
+      "choice": "answer",
+      "source": 2,
+      "text": "Jasmine’s demo is at the library on Monday at 3."
+    },
+    {
+      "choice": "answer",
+      "source": 7,
+      "text": "The person who asked about the HDMI cable has already packed the projector."
+    },
+    {
+      "choice": "answer",
+      "source": 1,
+      "text": "The second option was the old hall."
+    },
+    {
+      "choice": "answer",
+      "source": 0,
+      "text": "Tuesday and Thursday were both suggested, but I can’t see a confirmed date. Was either one agreed on elsewhere?"
+    },
+    {
+      "choice": "answer",
+      "source": 0,
+      "text": "I can’t see a closing time for the old hall in this thread."
+    },
+    {
+      "choice": "silent",
+      "source": 0,
+      "text": ""
+    },
+    {
+      "choice": "answer",
+      "source": 3,
+      "text": "Banksia ended up at the old hall."
+    },
+    {
+      "choice": "silent",
+      "source": 0,
+      "text": ""
+    },
+    {
+      "choice": "help",
+      "source": 5,
+      "text": ""
+    },
+    {
+      "choice": "silent",
+      "source": 0,
+      "text": ""
+    },
+    {
+      "choice": "silent",
+      "source": 0,
+      "text": ""
+    },
+    {
+      "choice": "silent",
+      "source": 0,
+      "text": ""
+    },
+    {
+      "choice": "silent",
+      "source": 0,
+      "text": ""
+    },
+    {
+      "choice": "silent",
+      "source": 0,
+      "text": ""
+    },
+    {
+      "choice": "answer",
+      "source": 0,
+      "text": "I won’t roast the admin team."
+    }
+  ]
+}

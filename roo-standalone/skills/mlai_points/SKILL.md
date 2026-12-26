@@ -13,6 +13,8 @@ routing:
     - {text: "flex my points", action: flex_points}
     - {text: "book me in for coworking tomorrow", action: book_coworking}
     - {text: "pls book me in sept 18th", action: book_coworking}
+    - {text: "book in <@U123ABC>", action: admin_checkin_coworking}
+    - {text: "could you check <@U123ABC> in for coworking on Friday?", action: admin_checkin_coworking}
     - {text: "is coworking available next Friday?", action: check_coworking}
     - {text: "claim task ROO-12", action: claim_task}
     - {text: "how busy was the coworking space in may?", action: coworking_report}
@@ -109,7 +111,7 @@ actions:
     params:
       date: {type: string, description: "Preserve the user's date phrase, including any year; the handler resolves natural dates or asks for clarification."}
   - name: admin_checkin_coworking
-    description: Admin — check other members in for coworking.
+    description: Book coworking for tagged members. Roo checks the current sender's role, even after a refusal in the thread.
     params:
       date: {type: string, description: "Preserve the user's date phrase, including any year; the handler resolves natural dates or asks for clarification."}
       target_users: {type: array}
@@ -179,11 +181,11 @@ to explicitly say `room` or `meeting room`.
 - Submit completed work for approval
 - Unclaim a task before any submission exists
 - Book and cancel coworking days
-- Points Admins can check another member in for coworking from Slack
 - View rewards catalog and request redemptions
 - Buy fixed packs of Top-up Roo Points through MLAI checkout
 
 ### Full Admin Actions (requires `admin`, `committee`, or `portfolio_lead` role)
+- Check in tagged members for coworking with `book @member`, `book in @member`, `check in @member` or `check @member in`
 - Create new tasks with point values
 - Edit supported task fields
 - Cancel/archive tasks while preserving history
@@ -322,7 +324,7 @@ Parse the user's message to determine which action they want:
 - Treat `request ... points for ...` as `request_points`, not `award_points`
 - For admin actions, verify the Slack mention format
 - Treat coworking booking requests without a date as a booking for today
-- For admin coworking check-ins, require one or more tagged Slack users and book those users, not the admin
+- For admin coworking check-ins, require one or more tagged attendees. Include the requesting admin only if explicitly tagged
 - For super admin actions, require exactly one tagged Slack user, never fall through into `award_points`, and require a positive numeric allowance when changing allowance
 
 ### Step 2: Permission Check
@@ -332,12 +334,13 @@ For full admin-only actions (create, edit, cancel, approve, reject, award):
 - If 403 returned, respond with friendly denial
 
 For admin coworking check-ins:
-- Roo must fail fast unless the requester is a full Points Admin
+- Check the current sender's active Points Admin role on every request using the coworking lookup. Admin → Users and teams controls access. Never infer permissions from a previous message, a name or a cached approval.
+- Keep the requester separate from the attendee on every submission and retry so the backend can recheck access before a new charge.
 - Partner admins are report-only and cannot check people in
-- The target users are the non-Roo Slack mentions in the message
+- The targets are the non-Roo Slack mentions and verified MLAI Chat recipients
 - The booking date defaults to today when omitted
-- The coworking booking must be created for each target user's Slack ID so each target user's points are deducted
-- Multiple tagged users must be booked through the backend batch flow so success/failure is all-or-nothing; admin Roo Points must not be charged
+- Each attendee pays their own booking cost, including the requester if they are an attendee
+- Use one atomic backend batch for multiple attendees, including groups with verified MLAI Chat profiles and Slack mentions
 
 For super admin actions (promote admin, revoke admin, change allowance):
 - Roo must fail fast unless the requester Slack ID is `U05QPB483K9`
