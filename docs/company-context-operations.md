@@ -197,6 +197,46 @@ The portal remains bound to `127.0.0.1:8090`; exposing a public HTTPS hostname i
 separate from deploying the service. Backups and broader production acceptance
 checks must be completed before onboarding company data.
 
+### Public HTTPS portal
+
+The optional [Company Context ingress Compose file](../infra/docker-compose.company-context-ingress.yml)
+adds a dedicated NGINX container on port 443. It proxies to `company-context:8010`
+over the private Compose network; the existing Public Roo NGINX on port 80 is
+unaffected. The portal's direct host binding stays on `127.0.0.1:8090`.
+
+Before starting ingress, choose a hostname and have its DNS `A` record point to
+the Droplet's public IPv4 address. DigitalOcean's normal Droplet IPv4 stays
+assigned for the Droplet's lifetime; use a Reserved IP if the address must move
+to a replacement Droplet. Make port 443 reachable through the Droplet firewall.
+Provision a trusted TLS certificate for the hostname in a host directory as
+`fullchain.pem` and `privkey.pem`, with renewal handled by the certificate
+provider. Do not put private keys in the repository. Set these values in the
+Company Context production environment:
+
+```dotenv
+CONTEXT_PUBLIC_HOST=context.mlai.au
+CONTEXT_PUBLIC_URL=https://context.mlai.au
+CONTEXT_TLS_CERT_DIR=/srv/roo-company-context/tls
+```
+
+Set `CONTEXT_AUTH_ISSUER` to the backend's configured OAuth issuer and register
+`https://context.mlai.au/auth/callback` as the exact client callback. Start the
+already approved Company Context service first, then enable ingress using both
+Compose files:
+
+```bash
+docker compose --env-file context.env \
+  -f infra/docker-compose.company-context.yml \
+  -f infra/docker-compose.company-context-ingress.yml \
+  up -d context-ingress
+```
+
+NGINX rejects a different Host, limits requests under `/auth/`, and omits access
+logs so authorization codes and OAuth state do not appear in proxy logs. Verify
+the certificate, portal page, login redirect and callback after DNS resolves.
+The Company Context service's normal deploy leaves this optional ingress
+container running; certificate renewal must reload NGINX.
+
 ## Recovery and limits
 
 Back up both named volumes off-VM, encrypted. A consistent backup needs the service

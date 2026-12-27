@@ -34,3 +34,6 @@ The separate [Company Context service](../company-context/README.md) uses
 `docker-compose.company-context.yml`, its own PostgreSQL database and persistent
 registry. Deploy it before cutting Public Roo over. Its Hindsight schema requires
 specific approval; API startup migrations are disabled.
+The optional `docker-compose.company-context-ingress.yml` exposes its curator
+portal on HTTPS after DNS and TLS certificates are provisioned. See the
+[operations guide](../docs/company-context-operations.md#public-https-portal).

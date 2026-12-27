@@ -1,0 +1,18 @@
+name: roo-company-context
+
+services:
+  context-ingress:
+    image: nginx:1.28.3-alpine
+    environment:
+      CONTEXT_PUBLIC_HOST: ${CONTEXT_PUBLIC_HOST:?Set the portal hostname}
+    ports:
+      - "443:443"
+    volumes:
+      - ./nginx/company-context.conf.template:/etc/nginx/templates/company-context.conf.template:ro
+      - ./nginx/company-context-proxy.conf:/etc/nginx/context-proxy.conf:ro
+      - ${CONTEXT_TLS_CERT_DIR:?Set the TLS certificate directory}:/etc/nginx/context-certs:ro
+    depends_on:
+      company-context:
+        condition: service_healthy
+    restart: unless-stopped
+

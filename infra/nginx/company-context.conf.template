@@ -1,0 +1,33 @@
+limit_req_zone $binary_remote_addr zone=context_auth:10m rate=5r/s;
+resolver 127.0.0.11 valid=10s ipv6=off;
+
+upstream company_context {
+    zone company_context 64k;
+    server company-context:8010 resolve;
+    keepalive 16;
+}
+
+server {
+    listen 443 ssl;
+    server_name ${CONTEXT_PUBLIC_HOST};
+    if ($host != ${CONTEXT_PUBLIC_HOST}) { return 421; }
+
+    ssl_certificate /etc/nginx/context-certs/fullchain.pem;
+    ssl_certificate_key /etc/nginx/context-certs/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    server_tokens off;
+    client_max_body_size 128k;
+
+    # Authorization callbacks carry short-lived codes and state in the query.
+    access_log off;
+
+    location /auth/ {
+        limit_req zone=context_auth burst=15 nodelay;
+        include /etc/nginx/context-proxy.conf;
+    }
+
+    location / {
+        include /etc/nginx/context-proxy.conf;
+    }
+}
+
