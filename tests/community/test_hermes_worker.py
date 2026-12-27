@@ -185,6 +185,36 @@ def client_with_task(sample):
                            complete=AsyncMock(), fail=AsyncMock())
 
 
+class SilentBackend(httpx.AsyncBaseTransport):
+    """Never answers and, like AnyIO 4.2, leaves a second cancellation counted."""
+
+    async def handle_async_request(self, request):
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            asyncio.current_task().cancel()
+            raise
+
+
+@pytest.mark.asyncio
+async def test_slow_backend_answer_is_an_error_and_not_a_cancellation(tmp_path, monkeypatch):
+    monkeypatch.setattr("roo.proactive.client.REQUEST_SECONDS", 0.05)
+    async with httpx.AsyncClient(transport=SilentBackend()) as transport:
+        client = BackendClient(config(tmp_path), transport)
+        result = await asyncio.gather(asyncio.create_task(client.claim()), return_exceptions=True)
+    assert isinstance(result[0], BackendError) and result[0].status == 503
+
+
+@pytest.mark.asyncio
+async def test_stopping_the_controller_still_cancels_a_waiting_request(tmp_path):
+    async with httpx.AsyncClient(transport=SilentBackend()) as transport:
+        claim = asyncio.create_task(BackendClient(config(tmp_path), transport).claim())
+        await asyncio.sleep(0.05)
+        claim.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await claim
+
+
 @pytest.mark.asyncio
 async def test_completion_stops_container_before_text_only_submit(tmp_path):
     cfg, sample = config(tmp_path), task()

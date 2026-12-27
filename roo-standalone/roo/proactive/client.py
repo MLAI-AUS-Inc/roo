@@ -12,6 +12,7 @@ import httpx
 
 from .config import WorkerConfig
 
+REQUEST_SECONDS = 20
 
 class BackendError(RuntimeError):
     def __init__(self, code="backend_unavailable", *, status=503):
@@ -80,11 +81,12 @@ class BackendClient:
         self.base = config.backend_origin + "/api/v1/agent-runtime/internal"
 
     async def _post(self, suffix, payload):
+        deadline = asyncio.timeout(REQUEST_SECONDS)
         try:
-            async with asyncio.timeout(20), self.client.stream(
+            async with deadline, self.client.stream(
                 "POST", self.base + suffix, json=payload,
                 headers={"Authorization": "Bearer " + self.config.worker_key, "Accept-Encoding": "identity"},
-                follow_redirects=False, timeout=20,
+                follow_redirects=False, timeout=REQUEST_SECONDS,
             ) as response:
                 if response.status_code not in {200, 201, 202}:
                     raise BackendError("backend_rejected", status=response.status_code)
@@ -100,6 +102,12 @@ class BackendClient:
                     raise BackendError("invalid_backend_response", status=502)
                 return result
         except (httpx.HTTPError, ValueError, TimeoutError, RecursionError):
+            raise BackendError() from None
+        except asyncio.CancelledError:
+            # AnyIO 4.2 leaves its own cancellation counted on the task, so our
+            # expired deadline surfaces as a bare cancellation, not TimeoutError.
+            if not deadline.expired():
+                raise
             raise BackendError() from None
 
     async def claim(self):
