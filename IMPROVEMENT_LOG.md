@@ -4,6 +4,13 @@ A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
 
+## 2026-12-27
+
+- Removed the retired MLAI Quests handler, its disabled Slack event hook and
+  the old reward guide. The active introduction and points flows are unchanged.
+  Verified the event router's Python syntax tree is identical, all 245 targeted
+  offline tests passed and the public skill linter found no errors.
+
 ## 2026-12-26
 
 - Took the older article and website flow out of Slack: research, writing,
