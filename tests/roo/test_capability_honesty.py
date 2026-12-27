@@ -149,6 +149,7 @@ def test_live_agenda_reply_discloses_missing_capability(
         model=DEFAULT_CONFIGS[LLMProvider.OPENAI]["model"],
     )
     monkeypatch.setattr("roo.llm._default_client", client)
+    monkeypatch.setattr("roo.llm._router_client", client)
     result = run_case(agenda_agent, monkeypatch, text, history)
     reply = result["message"]
     print(f"\nUSER: {text}\nROO: {reply}")

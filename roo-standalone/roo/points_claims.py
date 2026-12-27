@@ -164,7 +164,12 @@ async def read_claim(settings, text: str, catalogue: dict, *, pending: Optional[
     else:
         messages.append({"role": "user", "content": text[:1000]})
     timeout = float(getattr(settings, "ROO_POINTS_CLAIM_TIMEOUT_SECONDS", 4.0) or 4.0)
-    model = getattr(settings, "ROO_POINTS_CLAIM_MODEL", "") or getattr(settings, "ROUTER_MODEL", None)
+    model = (getattr(settings, "ROO_POINTS_CLAIM_MODEL", "") or "").strip()
+    if not model:
+        if getattr(settings, "ROUTER_PROVIDER", "openai").strip().lower() == "openai":
+            model = getattr(settings, "ROUTER_MODEL", None)
+        else:
+            model = "gpt-6.2-sol"
     started = time.monotonic()
     try:
         client = get_llm_client("openai")

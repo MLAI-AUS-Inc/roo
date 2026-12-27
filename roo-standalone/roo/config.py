@@ -88,7 +88,7 @@ class Settings(BaseSettings):
     # Tagged "@Roo points for ..." claims that ask only for what is missing.
     # Needs the manual-time settings above. Off until the Slack pilot.
     ROO_POINTS_CLAIMS_ENABLED: bool = False
-    ROO_POINTS_CLAIM_MODEL: str = ""  # Empty uses ROUTER_MODEL.
+    ROO_POINTS_CLAIM_MODEL: str = ""  # Empty uses the OpenAI router model or the OpenAI default.
     ROO_POINTS_CLAIM_TIMEOUT_SECONDS: float = 4.0
     SLACK_REQUEST_MAX_AGE_SECONDS: int = 300
     SLACK_RECEIPT_TTL_SECONDS: int = 10 * 60
@@ -226,9 +226,20 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = "INFO"
     SKILLS_DIR: str = "skills"
     TIMEZONE: str = "Australia/Melbourne"
-    # Used by router v2 and the legacy LLM fallback. Override via ROUTER_MODEL
+    # Used by router v2 and contextual addressing. Override via ROUTER_MODEL
     # in .env; re-run `scripts/run_routing_eval.py --mode v2` after any change.
     ROUTER_MODEL: str = "gpt-6.2-sol"
+    # Tool-calling client for the router and contextual addressing. Independent
+    # of which other keys exist, so adding GOOGLE_API_KEY cannot reroute it.
+    ROUTER_PROVIDER: str = "openai"
+    ROUTER_TIMEOUT_SECONDS: float = Field(default=15.0, gt=0, allow_inf_nan=False)
+    ROUTER_MAX_RETRIES: int = Field(default=0, ge=0, le=2)
+    # Optional explicit responder (default client) provider/model; unset keeps
+    # the key-precedence default.
+    LLM_PROVIDER: Optional[str] = None
+    LLM_MODEL: Optional[str] = None
+    LLM_TIMEOUT_SECONDS: float = Field(default=60.0, gt=0, allow_inf_nan=False)
+    LLM_MAX_RETRIES: int = Field(default=1, ge=0, le=2)
     LINEAR_MEETING_AUTO_CREATE_MIN_CONFIDENCE: float = 0.85
     LINEAR_MEETING_UNCERTAIN_MIN_CONFIDENCE: float = 0.65
     LINEAR_MEETING_EXTRACTION_CONCURRENCY: int = 3
@@ -970,7 +981,9 @@ class Settings(BaseSettings):
 
     @property
     def default_llm_provider(self) -> str:
-        """Determine default LLM provider based on available keys."""
+        """Explicit LLM_PROVIDER, else the first available key."""
+        if self.LLM_PROVIDER:
+            return self.LLM_PROVIDER.strip().lower()
         if self.GOOGLE_API_KEY:
             return "gemini"
         if self.OPENAI_API_KEY:
@@ -990,6 +1003,135 @@ def get_settings() -> Settings:
     if _settings is None:
         _settings = Settings()
     return _settings
+
+
+_PROVIDER_KEYS = {"openai": "OPENAI_API_KEY", "gemini": "GOOGLE_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
+# Only OpenAIClient (OpenAI, and Gemini via its compatibility layer) implements chat_tools.
+_TOOL_CALLING_PROVIDERS = {"openai", "gemini"}
+
+
+def _model_matches(provider: str, model: str) -> bool:
+    """Check model families and known incompatibilities without contacting providers."""
+    slug = model.strip().lower()
+    if slug.startswith("ft:"):
+        fine_tune = slug.split(":", 2)
+        if provider != "openai" or len(fine_tune) != 3 or not fine_tune[2]:
+            return False
+        slug = fine_tune[1]
+    if provider == "gemini":
+        return slug.startswith("gemini-") and not re.search(
+            r"-(embedding|image|nano-banana|tts|live|native-audio|computer-use|decision)(-|$)", slug
+        )
+    if provider == "anthropic":
+        return slug.startswith("claude-") and slug not in {
+            "claude-3-5-sonnet-20240620",
+            "claude-3-5-sonnet-20241022",
+        }
+    return (
+        bool(re.match(r"^(gpt-[456]|o[134])(?:[.o-]|$)", slug))
+        and slug not in {"o1-preview", "o1-mini"}
+        and not re.search(r"-(audio|realtime|transcribe|tts|image|instruct|search-preview|pro)(-|$)", slug)
+    )
+
+
+def _supports_openai_image_input(model: str) -> bool:
+    slug = model.strip().lower().removeprefix("ft:").partition(":")[0]
+    return bool(re.match(
+        r"^(?:gpt-(?:4o|4\.1|[56])(?:[.-]|$)|(?:o1|o3|o4-mini)(?:-\d{4}-\d{2}-\d{2})?$)",
+        slug,
+    ))
+
+
+def contextual_llm_provider(settings: Settings, model: Optional[str] = None) -> str:
+    """Keep explicit contextual model overrides on their compatible endpoint."""
+    model = (model or settings.ROO_CONTEXTUAL_MODEL or "").strip()
+    if model:
+        for provider in ("openai", "gemini"):
+            if _model_matches(provider, model):
+                return provider
+    return settings.ROUTER_PROVIDER.strip().lower()
+
+
+def validate_llm_roles(settings: Settings) -> list[str]:
+    """Check each inference role's provider/key/model pairing without network calls.
+
+    Raises ValueError listing every incompatible pairing; returns non-fatal warnings.
+    """
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    def has_key(provider: str) -> bool:
+        return bool(getattr(settings, _PROVIDER_KEYS[provider], None))
+
+    def check_model(role: str, setting: str, provider: str, model: Optional[str]) -> None:
+        if model and not _model_matches(provider, model):
+            errors.append(f"{role}: {setting}={model!r} is incompatible with the {provider} endpoint")
+
+    router = (settings.ROUTER_PROVIDER or "").strip().lower()
+    if not settings.ROUTER_MODEL.strip():
+        errors.append("router: ROUTER_MODEL must not be blank")
+    if router not in _TOOL_CALLING_PROVIDERS:
+        errors.append(
+            f"router: ROUTER_PROVIDER={router!r} must be one of "
+            f"{sorted(_TOOL_CALLING_PROVIDERS)} (tool calling)"
+        )
+    else:
+        if not has_key(router):
+            errors.append(f"router: ROUTER_PROVIDER={router} needs {_PROVIDER_KEYS[router]}")
+        check_model("router", "ROUTER_MODEL", router, settings.ROUTER_MODEL)
+    contextual_model = (settings.ROO_CONTEXTUAL_MODEL or "").strip()
+    if contextual_model:
+        contextual_provider = contextual_llm_provider(settings)
+        if contextual_provider in _TOOL_CALLING_PROVIDERS:
+            check_model("contextual addressing", "ROO_CONTEXTUAL_MODEL", contextual_provider, contextual_model)
+            if contextual_provider != router and not has_key(contextual_provider):
+                errors.append(
+                    f"contextual addressing: ROO_CONTEXTUAL_MODEL needs {_PROVIDER_KEYS[contextual_provider]}"
+                )
+
+    responder: Optional[str]
+    if settings.LLM_PROVIDER:
+        responder = settings.LLM_PROVIDER.strip().lower()
+        if responder not in _PROVIDER_KEYS:
+            errors.append(f"responder: LLM_PROVIDER={responder!r} must be one of {sorted(_PROVIDER_KEYS)}")
+            responder = None
+        elif not has_key(responder):
+            errors.append(f"responder: LLM_PROVIDER={responder} needs {_PROVIDER_KEYS[responder]}")
+    else:
+        responder = next((p for p in ("gemini", "openai", "anthropic") if has_key(p)), None)
+        if responder is None and settings.LLM_MODEL:
+            errors.append("responder: LLM_MODEL is set but no LLM API key is configured")
+    if responder:
+        check_model("responder", "LLM_MODEL", responder, (settings.LLM_MODEL or "").strip())
+
+    # Vision and specialists use the OpenAI endpoint.
+    from .linear_inference import LINEAR_SKILL_MODEL
+
+    vision_model = settings.OPENAI_VISION_MODEL.strip()
+    if not vision_model:
+        errors.append("vision: OPENAI_VISION_MODEL must not be blank")
+    elif not _model_matches("openai", vision_model) or not _supports_openai_image_input(vision_model):
+        errors.append(f"vision: OPENAI_VISION_MODEL={vision_model!r} must support image input on OpenAI")
+
+    sim_patient_model = settings.SIM_PATIENT_MODEL.strip()
+    if not sim_patient_model:
+        errors.append("specialist: SIM_PATIENT_MODEL must not be blank")
+    else:
+        check_model("specialist", "SIM_PATIENT_MODEL", "openai", sim_patient_model)
+
+    for setting, model in (
+        ("ROO_POINTS_CLAIM_MODEL", (settings.ROO_POINTS_CLAIM_MODEL or "").strip()),
+        ("LINEAR_SKILL_MODEL", LINEAR_SKILL_MODEL),
+    ):
+        check_model("specialist", setting, "openai", model)
+    if not settings.OPENAI_API_KEY:
+        warnings.append(
+            "OPENAI_API_KEY missing: vision, sim patient, ward, Linear and hackathon specialists are unavailable"
+        )
+
+    if errors:
+        raise ValueError("Incompatible LLM configuration: " + "; ".join(errors))
+    return warnings
 
 
 def validate_runtime_security(settings: Settings) -> None:

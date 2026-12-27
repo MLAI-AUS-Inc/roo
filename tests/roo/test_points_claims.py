@@ -387,3 +387,24 @@ async def test_tick_from_a_non_admin_or_on_another_message_stays_quiet(env):
         assert await tick(env, "9.1", user="UMEMBER") is True
         assert await tick(env, "7.7") is False
     slack.chat_postMessage.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "provider, router_model, claim_model, expected_model",
+    [
+        ("openai", "gpt-router", "", "gpt-router"),
+        ("gemini", "gemini-2.5-flash", "", "gpt-6.2-sol"),
+        ("gemini", "gemini-2.5-flash", "gpt-custom", "gpt-custom"),
+    ],
+)
+async def test_claim_reader_keeps_an_openai_model(provider, router_model, claim_model, expected_model):
+    settings = SimpleNamespace(
+        ROUTER_PROVIDER=provider, ROUTER_MODEL=router_model, ROO_POINTS_CLAIM_MODEL=claim_model,
+    )
+    parse = AsyncMock(return_value=reading())
+    with patch("roo.llm.get_llm_client", return_value=SimpleNamespace(responses_parse=parse)) as factory:
+        assert await points_claims.read_claim(settings, "I staffed the door", CATALOGUE) is not None
+
+    factory.assert_called_once_with("openai")
+    assert parse.await_args.kwargs["model"] == expected_model
