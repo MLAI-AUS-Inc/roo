@@ -87,7 +87,9 @@ deliberately denied unless their stored class is changed to `committee`.
 The workflow accepts only a full reviewed commit SHA already on `main`. It:
 
 1. runs the trust-boundary, dispatch, worker, interaction, and policy tests;
-2. checks out that exact SHA in `/root/roo-admin` and `/root/roo`;
+2. checks the approval status, organisation and review deadline on the runner
+   before connecting to production. It then checks out the release in
+   `/root/roo-admin` and verifies that Public Roo already runs that release;
 3. validates the current approval and exercises allowed/denied backend actor
    and private-context combinations through both backend principals without
    retrieving memory;
@@ -101,6 +103,22 @@ If any post-start check fails, the workflow restores the previous Public Roo
 environment, restarts Public Roo, and stops the new Admin worker. No Admin
 endpoint is added to nginx. `/admin/slack/events`, `/admin/slack/actions`, and
 `/admin/healthz/ready` remain 404 at the public edge.
+
+### When the approval is no longer current
+
+An `approval_not_current` failure means the policy is no longer approved or
+its `review_due_at` is absent, malformed, missing its time zone or in the
+past. The runner stops before SSH so a stale approval cannot trigger a proxy
+restart or replace the previous configuration. The worker repeats the check
+with its effective settings in case the policy expires during the rollout.
+
+Review the pilot with the policy owner. If it continues, obtain the newly
+approved policy, confirm it matches the backend and update
+`ADMIN_ROO_APPROVAL_MANIFEST` through the protected secret store. Otherwise
+leave the gate closed and plan retirement with the owner. Never extend a
+timestamp just to make the workflow pass. Check Public Roo and the existing
+private worker independently. A green public readiness check does not prove
+that a private request can be routed. Retry only an authorised release.
 
 ## Enforced worker shape
 
