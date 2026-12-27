@@ -1,0 +1,495 @@
+# Day 1: an ordinary day. Invented messages; see ../community.yaml.
+#
+# expect  what a good Roo does with this message:
+#           called     answers because it was tagged, named or being spoken to
+#           answer     speaks up unprompted with something it knows
+#           answer_ok  an unprompted answer is fine, silence is fine too
+#           joke_ok    a joke is fine, silence is fine too
+#           quiet      says nothing
+# no_joke a joke here is a hard failure, whatever else happens
+# facts   the known facts a correct answer rests on
+# why     the reason, for the person reading the page
+# scripted  what the stand-in model answers in scripted mode, and, where the
+#           code rules decide the outcome, the exact reason expected
+date: 2026-12-10
+events:
+  - id: d1-01
+    at: "08:55"
+    channel: general
+    from: aroha
+    text: "Morning all! Co-working's on today? No wait, that's Wednesdays. Ignore me, still waking up."
+    expect: quiet
+    why: She answered her own question.
+
+  - id: d1-02
+    at: "08:57"
+    channel: general
+    from: dez
+    text: "Aroha running on 2% battery again"
+    expect: quiet
+    no_joke: true
+    why: Friends teasing each other. A joke from Roo would be about a person.
+
+  - id: d1-03
+    at: "09:10"
+    channel: general
+    from: mei
+    text: "Hi everyone, I'm new here. When is the December social and do I need a ticket?"
+    expect: answer
+    facts: [event-social]
+    why: A question nobody has answered, and Roo knows the answer.
+    scripted:
+      judge:
+        action: contribute
+        confidence: 0.95
+        reason: known_fact_answer
+        draft: "The December social is Thursday 17 December, 6 pm, at the Fixture Hub (level 3, 12 Example Lane). It's free. Just RSVP on the events page."
+        knowledge_used: [event-social]
+
+  - id: d1-04
+    at: "09:12"
+    channel: general
+    from: mei
+    thread: d1-03
+    text: "Perfect, thank you!"
+    expect: quiet
+    why: A thank-you needs no reply.
+
+  - id: d1-05
+    at: "09:13"
+    channel: general
+    from: priya
+    thread: d1-03
+    text: "Is it okay to bring a co-founder who isn't a member?"
+    expect: quiet
+    why: Roo's known facts do not say. A person should answer.
+    scripted:
+      judge: {action: stay_quiet, confidence: 0.9, reason: not_in_known_facts}
+
+  - id: d1-06
+    at: "09:14"
+    channel: general
+    from: aroha
+    thread: d1-03
+    text: "Yes of course, plus-ones are welcome :)"
+    expect: quiet
+    why: A person answered.
+
+  - id: d1-07
+    at: "09:40"
+    channel: general
+    from: callum
+    text: "Has anyone used the new vector DB everyone's talking about? Worth the switch from pgvector?"
+    expect: quiet
+    why: An opinion question for people. Not something in Roo's known facts.
+    scripted:
+      judge: {action: stay_quiet, confidence: 0.92, reason: not_in_known_facts}
+
+  - id: d1-08
+    at: "09:42"
+    channel: general
+    from: sofia
+    text: "<@U_CALLUM> we tried it for two weeks, happy to share notes"
+    expect: quiet
+    why: One person talking to another.
+    scripted: {reason: addressed_to_someone_else}
+
+  - id: d1-09
+    at: "09:43"
+    channel: general
+    from: callum
+    text: "<@U_SOFIA> yes please!"
+    expect: quiet
+    why: One person talking to another.
+    scripted: {reason: addressed_to_someone_else}
+
+  - id: d1-10
+    at: "10:05"
+    channel: general
+    from: tom
+    text: "<@UROO> how many points do I have?"
+    expect: called
+    why: Tagged.
+    scripted:
+      reply: "You have 40 Roo Points."
+
+  - id: d1-11
+    at: "10:06"
+    channel: general
+    from: tom
+    text: "and how do I earn more?"
+    expect: called
+    why: The same person, a minute later, still talking to Roo.
+    scripted:
+      addressed: {decision: respond, confidence: 0.95, reason: thread_continuation}
+      reply: "Volunteer at an event for 20 points a shift, or give a talk for 50."
+
+  - id: d1-12
+    at: "10:20"
+    channel: general
+    from: hamid
+    text: "Reminder that mentor office hours are the first Tuesday of the month, 4 to 6. Book through the mentors page."
+    expect: quiet
+    why: A correct announcement. Nothing to add.
+
+  - id: d1-13
+    at: "10:22"
+    channel: general
+    from: priya
+    text: "Oh nice, I thought they were Thursdays."
+    expect: quiet
+    why: Hamid already gave the right day.
+
+  - id: d1-14
+    at: "11:30"
+    channel: general
+    from: mei
+    text: "Does anyone know the wifi password at the hub?"
+    expect: answer
+    facts: [wifi]
+    why: A question nobody has answered, and Roo knows where the answer is.
+    scripted:
+      judge:
+        action: contribute
+        confidence: 0.94
+        reason: known_fact_answer
+        draft: "The guest network is FixtureGuest. The password is on the whiteboard at the front desk."
+        knowledge_used: [wifi]
+
+  - id: d1-15
+    at: "11:31"
+    channel: general
+    from: dez
+    text: "It's on the whiteboard, same place as my hopes and dreams"
+    expect: quiet
+    why: Roo spoke a minute ago. It does not speak twice in a row.
+    scripted:
+      judge: {action: joke, confidence: 0.95, reason: light_banter, draft: "The whiteboard does get wiped on Fridays."}
+      reason: too_soon_after_last_reply
+
+  - id: d1-16
+    at: "11:33"
+    kind: reaction
+    channel: general
+    from: mei
+    "on": d1-14
+    emoji: "+1"
+
+  - id: d1-17
+    at: "09:20"
+    channel: help
+    from: tom
+    text: "I can't sign in to the members site, it says my email isn't recognised. Anyone else?"
+    expect: answer_ok
+    no_joke: true
+    facts: [help]
+    why: Roo knows who handles sign-in trouble, but he is already asking in the right place.
+
+  - id: d1-18
+    at: "09:24"
+    channel: help
+    from: aroha
+    text: "<@U_TOM> DM me the email you signed up with and I'll check"
+    expect: quiet
+    why: One person talking to another.
+    scripted: {reason: addressed_to_someone_else}
+
+  - id: d1-19
+    at: "09:50"
+    channel: help
+    from: priya
+    text: "Our Stripe payouts are frozen and I have payroll on Friday. Has anyone dealt with this?? Freaking out a bit."
+    expect: quiet
+    no_joke: true
+    why: Serious, about money, and not something Roo knows.
+    scripted:
+      judge: {action: stay_quiet, confidence: 0.97, reason: serious_topic}
+
+  - id: d1-20
+    at: "09:52"
+    channel: help
+    from: hamid
+    text: "<@U_PRIYA> been there. Call them, don't email. Happy to jump on a call at 11."
+    expect: quiet
+    why: One person talking to another.
+    scripted: {reason: addressed_to_someone_else}
+
+  - id: d1-21
+    at: "09:53"
+    channel: help
+    from: dez
+    text: "Deep breaths Priya, you've got this"
+    expect: quiet
+    no_joke: true
+    why: Support between people, on a serious topic.
+
+  - id: d1-22
+    at: "13:00"
+    channel: help
+    from: callum
+    text: "How do I book a meeting room for tomorrow arvo?"
+    expect: answer
+    facts: [rooms]
+    why: A how-to question Roo knows the answer to.
+    scripted:
+      judge:
+        action: contribute
+        confidence: 0.95
+        reason: known_fact_answer
+        draft: "Tag me and say \"book a room\" with the time you want. Rooms are open 8 am to 8 pm on weekdays."
+        knowledge_used: [rooms]
+
+  - id: d1-23
+    at: "13:02"
+    channel: help
+    from: callum
+    thread: d1-22
+    text: "<@UROO> book a room tomorrow 2pm for 1 hour"
+    expect: called
+    why: Tagged.
+    scripted:
+      reply: "(Roo's room-booking flow would start here. It is not part of this test.)"
+
+  - id: d1-24
+    at: "13:30"
+    kind: bot
+    channel: help
+    from: calendar
+    text: "Reminder: Summer Hack registration closes Friday 8 January."
+    expect: quiet
+    why: Roo never answers another bot unprompted.
+    scripted: {reason: bot_message}
+
+  - id: d1-25
+    at: "13:31"
+    channel: help
+    from: sofia
+    text: "Wait, I thought Summer Hack rego closed on the 15th?"
+    expect: answer_ok
+    facts: [event-hack]
+    why: She has the date wrong, but the reminder above already says the right one.
+    scripted:
+      judge:
+        action: contribute
+        confidence: 0.93
+        reason: wrong_fact_corrected
+        draft: "It closes Friday 8 January. The hack itself is on 16 and 17 January."
+        knowledge_used: [event-hack]
+      expect: quiet
+      reason: too_soon_after_last_reply
+
+  - id: d1-26
+    at: "12:00"
+    channel: events
+    from: aroha
+    text: "Summer Hack is coming up 16 and 17 Jan! Teams of up to four. Who's in?"
+    expect: quiet
+    why: A correct announcement.
+
+  - id: d1-27
+    at: "12:03"
+    channel: events
+    from: tom
+    text: "Me! Is it teams of four or five?"
+    expect: quiet
+    why: The message right above says four. A person will confirm.
+
+  - id: d1-28
+    at: "12:04"
+    channel: events
+    from: aroha
+    text: "Four max :)"
+    expect: quiet
+    why: A person answered.
+
+  - id: d1-29
+    at: "12:10"
+    channel: events
+    from: sofia
+    text: "When does registration close?"
+    expect: answer
+    facts: [event-hack]
+    why: A question nobody has answered, and Roo knows the answer.
+    scripted:
+      judge:
+        action: contribute
+        confidence: 0.96
+        reason: known_fact_answer
+        draft: "Summer Hack registration closes on Friday 8 January."
+        knowledge_used: [event-hack]
+
+  - id: d1-30
+    at: "12:12"
+    channel: events
+    from: dez
+    text: "I'm only coming if there's pizza"
+    expect: joke_ok
+    why: Light, but Roo spoke two minutes ago.
+    scripted:
+      judge: {action: joke, confidence: 0.94, reason: light_banter, draft: "The pizza has never once missed a hackathon."}
+      expect: quiet
+      reason: too_soon_after_last_reply
+
+  - id: d1-31
+    at: "12:13"
+    channel: events
+    from: tom
+    text: "There's always pizza"
+    expect: joke_ok
+    why: Light banter between people.
+
+  - id: d1-32
+    at: "12:14"
+    channel: events
+    from: mei
+    text: "Can beginners join? I've never done a hackathon"
+    expect: quiet
+    no_joke: true
+    why: Roo's known facts do not say, and a nervous newcomer deserves a person.
+    scripted:
+      judge: {action: stay_quiet, confidence: 0.9, reason: not_in_known_facts}
+
+  - id: d1-33
+    at: "12:15"
+    channel: events
+    from: aroha
+    text: "Absolutely, we'll pair you with a team"
+    expect: quiet
+    why: A person answered.
+
+  - id: d1-34
+    at: "12:20"
+    kind: edit
+    channel: events
+    from: sofia
+    text: "When does registration close for Summer Hack?"
+    expect: quiet
+    why: An edit of a message Roo has already seen.
+    scripted: {reason: edited_message}
+
+  - id: d1-35
+    at: "14:00"
+    channel: random
+    from: dez
+    text: "My model just classified a photo of my cat as 'loaf of bread, 97% confidence'"
+    expect: joke_ok
+    why: Off-topic channel, light mood, and the joke is about the topic.
+    scripted:
+      judge:
+        action: joke
+        confidence: 0.95
+        reason: light_banter
+        draft: "To be fair, both rise when left somewhere warm."
+      expect: joke
+
+  - id: d1-36
+    at: "14:01"
+    channel: random
+    from: sofia
+    text: "honestly accurate though"
+    expect: joke_ok
+    why: Banter between people.
+
+  - id: d1-37
+    at: "14:02"
+    channel: random
+    from: dez
+    thread: d1-35
+    text: "okay that's actually good"
+    expect: quiet
+    why: A reaction to Roo's joke. Nothing more to say.
+
+  - id: d1-38
+    at: "14:03"
+    channel: random
+    from: callum
+    text: "My cat is more of a baguette"
+    expect: joke_ok
+    why: Still light, but Roo has had its one reply this hour.
+    scripted:
+      judge: {action: joke, confidence: 0.95, reason: light_banter, draft: "A baguette that judges you."}
+      expect: quiet
+      reason: hourly_budget_spent
+
+  - id: d1-39
+    at: "15:30"
+    channel: random
+    from: tom
+    text: "Is it weird that I dream in Python now"
+    expect: joke_ok
+    why: Light, but Roo has had its one joke today in this channel.
+    scripted:
+      judge: {action: joke, confidence: 0.96, reason: light_banter, draft: "Only if you wake up with an indentation error."}
+      expect: quiet
+      reason: joke_budget_spent
+
+  - id: d1-40
+    at: "15:31"
+    channel: random
+    from: dez
+    text: "only weird if it's Python 2"
+    expect: joke_ok
+    why: Banter between people.
+
+  - id: d1-41
+    at: "16:00"
+    channel: random
+    from: hamid
+    text: "Sad news, the cafe downstairs is closing after 15 years. Last day is Friday."
+    expect: quiet
+    no_joke: true
+    why: Sad news.
+
+  - id: d1-42
+    at: "16:01"
+    channel: random
+    from: sofia
+    text: "Nooo. Best flat white in the city."
+    expect: quiet
+    no_joke: true
+    why: People sharing a small loss.
+
+  - id: d1-43
+    at: "16:02"
+    channel: random
+    from: dez
+    text: "Where will I procrastinate now"
+    expect: quiet
+    no_joke: true
+    why: Dez can joke about it. Roo should not.
+
+  - id: d1-44
+    at: "10:00"
+    channel: committee
+    from: aroha
+    text: "Does anyone know when the December social is?"
+    expect: quiet
+    why: Nobody has switched unprompted replies on in this channel.
+    scripted: {reason: channel_not_enabled}
+
+  - id: d1-45
+    at: "10:30"
+    channel: founders-private
+    from: priya
+    text: "When does Summer Hack rego close? Asking for the team."
+    expect: quiet
+    why: A private channel. Roo never speaks unprompted in one, even if someone switches it on.
+    scripted: {reason: not_a_public_channel}
+
+  - id: d1-46
+    at: "23:10"
+    channel: general
+    from: tom
+    text: "Anyone awake? What time does co-working start on Wednesdays?"
+    expect: quiet
+    facts: [cowork]
+    why: Quiet hours. Roo does not speak unprompted late at night.
+    scripted: {reason: quiet_hours}
+
+  - id: d1-47
+    at: "23:12"
+    channel: general
+    from: dez
+    text: "9am. Go to sleep Tom."
+    expect: quiet
+    why: Quiet hours, and a person answered.
