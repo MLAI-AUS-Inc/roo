@@ -2384,14 +2384,6 @@ async def slack_events(
     
     print(f"📨 Received Slack event: {event_type}")
 
-    # Quests disabled for now
-    # try:
-    #     from .quests import handle_quests
-    #     import asyncio
-    #     asyncio.create_task(handle_quests(event))
-    # except Exception as e:
-    #     print(f"⚠️ Quest processing failed: {e}")
-    
     if event_type == "app_mention":
         routed_event = _with_slack_delivery_context(event, payload)
         _start_slack_event_task(
