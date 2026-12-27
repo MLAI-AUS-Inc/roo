@@ -1,6 +1,12 @@
+import json
+import os
+import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+import pytest
+import yaml
 
 sys.path.insert(0, str((Path(__file__).resolve().parents[2] / "roo-standalone")))
 
@@ -149,3 +155,55 @@ def test_actor_bound_public_channel_scope_is_valid():
 
     assert report["ready"]
     assert report["blockers"] == []
+
+
+def _run_deploy_preflight(raw_manifest):
+    workflow = Path(__file__).resolve().parents[2] / ".github/workflows/deploy-admin-production.yml"
+    steps = yaml.safe_load(workflow.read_text())["jobs"]["deploy"]["steps"]
+    preflight = steps[0]
+    assert set(preflight["env"]) == {"ADMIN_ROO_APPROVAL_MANIFEST"}
+    assert preflight["env"]["ADMIN_ROO_APPROVAL_MANIFEST"] == "${{ secrets.ADMIN_ROO_APPROVAL_MANIFEST }}"
+    remote = next(step["with"]["script"] for step in steps if "script" in step.get("with", {}))
+    for gate in ("check_admin_pilot_config", "check_admin_pilot_access", "check_unified_admin_route"):
+        assert remote.index(f"{gate}.py") < remote.index("admin_started=1")
+    # Run the actual local step with a synthetic policy, never the SSH step.
+    result = subprocess.run(
+        ["bash", "-ec", preflight["run"]],
+        env={"PATH": os.environ["PATH"], "ADMIN_ROO_APPROVAL_MANIFEST": raw_manifest},
+        capture_output=True, text=True, timeout=10,
+    )
+    assert "UADMIN123" not in result.stdout + result.stderr
+    assert "GADMIN123" not in result.stdout + result.stderr
+    return result
+
+
+@pytest.mark.parametrize(
+    "status,due",
+    [
+        ("approved", "2999-01-01T00:00:00Z"),
+        ("approved", "2999-01-01T00:00:00+11:00"),
+        ("approved", "2000-01-01T00:00:00Z"),
+        ("approved", "2999-01-01T00:00:00"),
+        ("approved", "invalid"),
+        ("approved", None),
+        ("approved", 1234),
+        ("revoked", "2999-01-01T00:00:00Z"),
+    ],
+)
+def test_runner_checks_currency_before_ssh_like_worker(status, due):
+    now = datetime.now(timezone.utc)
+    manifest = dict(approval_manifest(now), approval_status=status, review_due_at=due)
+    report = admin_pilot_config_report(
+        configured_settings(), manifest, organization_domain="mlai.au", now=now,
+    )
+    result = _run_deploy_preflight(json.dumps(manifest))
+    assert (result.returncode == 0) == report["ready"]
+    if not report["ready"]:
+        assert "approval_not_current" in result.stderr
+
+
+@pytest.mark.parametrize("raw", ['{"user":"UADMIN123"', '[]', '{"organization_domain":"other.test"}'])
+def test_runner_rejects_unreadable_or_wrong_organisation_before_ssh(raw):
+    result = _run_deploy_preflight(raw)
+    assert result.returncode != 0
+    assert "Admin deployment blocked" in result.stderr

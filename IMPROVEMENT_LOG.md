@@ -4,6 +4,14 @@ A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
 
+## 2026-12-27
+
+- Check the Admin pilot approval on the runner before SSH so a stale policy
+  cannot replace the public proxy or overwrite the current configuration.
+  Keep the existing worker, identity and route checks. Verified all 251
+  offline Admin and workflow regression tests, actionlint and git diff checks.
+  No approval, secret or production change was made.
+
 ## 2026-12-26
 
 - Took the older article and website flow out of Slack: research, writing,

@@ -78,13 +78,49 @@ jobs:
     env:
       RELEASE_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.release_sha || github.event.workflow_run.head_sha }}
     steps:
+      # Reject stale approval before touching either host checkout, creating
+      # env files or replacing the public proxy. The live gates still run.
+      - name: Check Admin pilot approval before SSH
+        env:
+          ADMIN_ROO_APPROVAL_MANIFEST: ${{ secrets.ADMIN_ROO_APPROVAL_MANIFEST }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from datetime import datetime, timezone
+
+          try:
+              manifest = json.loads(os.environ["ADMIN_ROO_APPROVAL_MANIFEST"])
+          except json.JSONDecodeError:
+              raise SystemExit("Admin deployment blocked: approval_manifest_unreadable") from None
+          if not isinstance(manifest, dict) or manifest.get("organization_domain") != "mlai.au":
+              raise SystemExit("Admin deployment blocked: approval_organization_mismatch")
+
+          # No repository checkout in this secrets-bearing job. Match the
+          # worker's admin_pilot_config_report and reject missing time zones.
+          due = manifest.get("review_due_at")
+          try:
+              review = datetime.fromisoformat(due.strip().replace("Z", "+00:00")) if isinstance(due, str) else None
+          except ValueError:
+              review = None
+          if (
+              manifest.get("approval_status") != "approved"
+              or review is None
+              or review.tzinfo is None
+              or review <= datetime.now(timezone.utc)
+          ):
+              raise SystemExit(
+                  "Admin deployment blocked: approval_not_current. "
+                  "Review the pilot with its owner before retrying. See docs/admin-roo-deployment.md."
+              )
+          PY
+
       - name: Validate internal Admin production secrets
         env:
           ADMIN_ROO_ORG_BRAIN_API_KEY: ${{ secrets.ADMIN_ROO_ORG_BRAIN_API_KEY }}
           ROO_ADMIN_ROUTER_API_KEY: ${{ secrets.ROO_ADMIN_ROUTER_API_KEY }}
           ROO_ADMIN_DISPATCH_SECRET: ${{ secrets.ROO_ADMIN_DISPATCH_SECRET }}
           ADMIN_ROO_SLACK_TEAM_ID: ${{ secrets.ADMIN_ROO_SLACK_TEAM_ID }}
-          ADMIN_ROO_APPROVAL_MANIFEST: ${{ secrets.ADMIN_ROO_APPROVAL_MANIFEST }}
         run: |
           set -eu
           printf '%s' "$ADMIN_ROO_ORG_BRAIN_API_KEY" \
@@ -96,16 +132,6 @@ jobs:
           test "$ROO_ADMIN_DISPATCH_SECRET" != "$ROO_ADMIN_ROUTER_API_KEY"
           test "${#ROO_ADMIN_DISPATCH_SECRET}" -ge 32
           printf '%s' "$ADMIN_ROO_SLACK_TEAM_ID" | grep -Eq '^T[A-Z0-9]+$'
-          python - <<'PY'
-          import json
-          import os
-
-          manifest = json.loads(os.environ["ADMIN_ROO_APPROVAL_MANIFEST"])
-          if not isinstance(manifest, dict):
-              raise SystemExit("ADMIN_ROO_APPROVAL_MANIFEST must be a JSON object")
-          if manifest.get("organization_domain") != "mlai.au":
-              raise SystemExit("Admin production approval must target mlai.au")
-          PY
 
       - name: Encode approval for single-line SSH transport
         env:
