@@ -21,10 +21,10 @@ def test_compose_keeps_admin_provider_and_database_authority_separate():
 
 
 def test_deployment_uses_managed_runtime_and_preserves_database():
-    workflow = yaml.safe_load((ROOT / '.github/workflows/company-context.yml').read_text())
+    workflow = yaml.safe_load((ROOT / '.github/workflows/deploy-company-context.yml').read_text())
     deploy = workflow['jobs']['deploy']
     assert deploy['environment'] == 'company-context-production'
-    assert deploy['concurrency']['group'] == 'roo-production-deploy'
+    assert workflow['concurrency']['group'] == 'company-context-production-deploy'
     script = deploy['steps'][0]['with']['script']
     assert 'git checkout --detach "$RELEASE_SHA"' in script
     assert 'bash company-context/scripts/deploy.sh' in script
@@ -34,8 +34,40 @@ def test_deployment_uses_managed_runtime_and_preserves_database():
     assert 'down -v' not in bootstrap and '--remove-orphans' not in bootstrap
     old = yaml.safe_load((ROOT / '.github/workflows/deploy-admin-production.yml').read_text())
     triggers = old.get('on', old.get(True))
-    assert triggers['workflow_run']['workflows'] == ['Deploy to Digital Ocean']
+    assert triggers['workflow_run']['workflows'] == ['Deploy Roo']
     assert 'workflow_dispatch' in triggers
-    public = (ROOT / '.github/workflows/deploy.yml').read_text()
+    public = (ROOT / '.github/workflows/deploy-roo.yml').read_text()
+    public += (ROOT / 'infra/deploy-roo.sh').read_text()
     assert 'upsert_env "ROO_UNIFIED_ADMIN_ROUTING_ENABLED" "false"' not in public
     assert 'upsert_env "COMPANY_CONTEXT_URL"' not in public
+
+
+def test_main_push_deploy_paths_are_service_specific():
+    workflows = ROOT / '.github/workflows'
+    context = yaml.safe_load((workflows / 'deploy-company-context.yml').read_text())
+    roo = yaml.safe_load((workflows / 'deploy-roo.yml').read_text())
+    context_push = context[True]['push']
+    roo_push = roo[True]['push']
+    assert context_push['branches'] == roo_push['branches'] == ['main']
+    assert set(context_push['paths']) == {
+        'company-context/**', 'infra/docker-compose.company-context.yml',
+        '.github/workflows/deploy-company-context.yml',
+    }
+    assert {'roo-standalone/**', 'infra/Dockerfile', 'infra/docker-compose.yml',
+            'infra/deploy-roo.sh', 'infra/nginx/roo.conf', '.github/workflows/deploy-roo.yml'} <= set(roo_push['paths'])
+    assert set(roo_push['paths']).isdisjoint(context_push['paths'])
+
+    pr = yaml.safe_load((workflows / 'verify-pull-request.yml').read_text())
+    assert set(pr[True]) == {'pull_request'}
+    assert pr['permissions'] == {'contents': 'read'}
+    assert set(pr['jobs']) == {'changes', 'roo', 'company-context'}
+    for name, workflow in [('roo', roo), ('company-context', context)]:
+        assert set(workflow[True]) == {'push', 'workflow_dispatch'}
+        deploy = workflow['jobs']['deploy']
+        assert deploy['needs'] == 'checks'
+        assert deploy['if'] == "github.ref == 'refs/heads/main'"
+        path = workflow['jobs']['checks']['uses']
+        assert path == pr['jobs'][name]['uses'] == f'./.github/workflows/checks-{name}.yml'
+        checks = (ROOT / path).read_text()
+        assert set(yaml.safe_load(checks)[True]) == {'workflow_call'}
+        assert 'secrets.' not in checks and 'ssh-action' not in checks

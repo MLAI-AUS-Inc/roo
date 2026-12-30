@@ -1,0 +1,33 @@
+name: Company Context checks
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix company-context/frontend --no-audit --no-fund
+      - run: npm --prefix company-context/frontend run build
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r company-context/requirements.txt pytest pytest-asyncio pyyaml
+      - run: python -m pytest company-context/tests -q
+      - name: Validate isolated Compose without starting a database
+        env:
+          CONTEXT_AUTH_BACKEND_URL: https://backend.test
+          CONTEXT_PUBLIC_URL: https://context.test
+          HINDSIGHT_API_DATABASE_URL: postgresql://context:test@postgres/context
+          HINDSIGHT_API_LLM_API_KEY: test
+          POSTGRES_PASSWORD: test
+        run: docker compose -f infra/docker-compose.company-context.yml config --quiet
+      - run: bash -n company-context/scripts/deploy.sh
+      - run: docker build -t company-context:${{ github.sha }} company-context

@@ -166,11 +166,23 @@ Hindsight publish no host ports. The portal binds to `127.0.0.1:8090`. Use an SS
 tunnel for the initial portal. A public HTTPS hostname and an ingress rate limit
 must be provisioned before exposing the API directly to the internet.
 
-[Company Context CI/deploy](../.github/workflows/company-context.yml) tests and
-builds on service changes. Deployment is an explicit manual dispatch from main,
-protected by the `company-context-production` GitHub environment. It uses the
-existing `DO_HOST`, `DO_USERNAME`, `DO_SSH_KEY` secrets and the shared production
-concurrency group. Hindsight applies its schema updates on startup to the dedicated Company Context database.
+[Deploy Company Context](../.github/workflows/deploy-company-context.yml) deploys
+after checks pass on pushes to `main` that change `company-context/`, its Compose
+file or its workflow. A manual run from `main` also deploys after checks pass.
+Deployments use the `company-context-production` GitHub environment, the existing
+`DO_HOST`, `DO_USERNAME` and `DO_SSH_KEY` secrets, and a Company Context concurrency
+group. Hindsight applies its schema updates on startup to its dedicated database.
+
+[Roo deploys](../.github/workflows/deploy-roo.yml) on pushes to `main` that change
+`roo-standalone/`, its deployment infrastructure or its workflow. A push touching
+both services can deploy both after their respective checks pass.
+Admin production listens for successful push runs of `Deploy Roo`. Manual `diagnostics_only`
+runs inspect the live service without deploying.
+
+The [Roo release script](../infra/deploy-roo.sh) validates secrets, feature flags
+and rollout scopes before changing the VM. It captures the previous release for
+rollback and checks readiness and public route restrictions after restart.
+Once a schema migration starts, failure leaves Roo stopped for forward recovery.
 
 The independent workflow deploys only `roo-company-context`. Existing Public Roo
 and Admin Brain deployments remain enabled and are not switched over by this

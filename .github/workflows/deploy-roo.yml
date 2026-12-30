@@ -1,0 +1,143 @@
+# Admin production follows this workflow by name on successful pushes.
+name: Deploy Roo
+
+on:
+  workflow_dispatch:
+    inputs:
+      diagnostics_only:
+        description: Inspect the live Roo rollout without redeploying
+        required: false
+        type: boolean
+        default: false
+  push:
+    branches:
+      - main
+    paths:
+      - 'roo-standalone/**'
+      - 'infra/Dockerfile'
+      - 'infra/deploy-roo.sh'
+      - 'infra/docker-compose.yml'
+      - 'infra/docker-compose.admin.yml'
+      - 'infra/docker-compose.bridge.yml'
+      - 'infra/nginx/roo.conf'
+      - 'infra/nginx/roo-proxy.conf'
+      - '.github/workflows/deploy-roo.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: roo-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    if: ${{ !inputs.diagnostics_only }}
+    uses: ./.github/workflows/checks-roo.yml
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate required Roo security secrets
+        env:
+          RELEASE_SHA: ${{ github.sha }}
+          SIM_PATIENT_API_KEY: ${{ secrets.SIM_PATIENT_API_KEY }}
+          SIM_PATIENT_SAFETY_SALT: ${{ secrets.SIM_PATIENT_SAFETY_SALT }}
+          ROO_API_KEY: ${{ secrets.ROO_API_KEY }}
+        run: |
+          set -eu
+          if [ "${#SIM_PATIENT_API_KEY}" -lt 32 ]; then
+            echo "SIM_PATIENT_API_KEY is missing or shorter than 32 characters" >&2
+            exit 1
+          fi
+          if [ "${#SIM_PATIENT_SAFETY_SALT}" -lt 32 ]; then
+            echo "SIM_PATIENT_SAFETY_SALT is missing or shorter than 32 characters" >&2
+            exit 1
+          fi
+          if [ "${#ROO_API_KEY}" -lt 32 ]; then
+            echo "ROO_API_KEY is missing or shorter than 32 characters" >&2
+            exit 1
+          fi
+          if [ "$SIM_PATIENT_API_KEY" = "$SIM_PATIENT_SAFETY_SALT" ] || [ "$SIM_PATIENT_API_KEY" = "$ROO_API_KEY" ] || [ "$SIM_PATIENT_SAFETY_SALT" = "$ROO_API_KEY" ]; then
+            echo "Roo service credentials must be distinct" >&2
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Deploy via SSH
+        uses: appleboy/ssh-action@v1.2.2
+        env:
+          RELEASE_SHA: ${{ github.sha }}
+          SIM_PATIENT_API_KEY: ${{ secrets.SIM_PATIENT_API_KEY }}
+          SIM_PATIENT_SAFETY_SALT: ${{ secrets.SIM_PATIENT_SAFETY_SALT }}
+          ROO_API_KEY: ${{ secrets.ROO_API_KEY }}
+          ROO_PUBLIC_HOST: ${{ secrets.DO_HOST }}
+          ROO_PRIVATE_COMMAND_API_KEY: ${{ secrets.ROO_PRIVATE_COMMAND_API_KEY }}
+          ROO_PRIVATE_BASE_URL: ${{ vars.ROO_PRIVATE_BASE_URL }}
+          MEETING_ROOM_BOOKING_ENABLED: ${{ vars.MEETING_ROOM_BOOKING_ENABLED || 'false' }}
+          LINEAR_MEETING_CONTEXT_PREVIEW_PROJECTS: ${{ vars.LINEAR_MEETING_CONTEXT_PREVIEW_PROJECTS }}
+          LINEAR_MEETING_CONTEXT_PROJECTS: ${{ vars.LINEAR_MEETING_CONTEXT_PROJECTS }}
+          LINEAR_CHANNEL_ISSUE_WRITES_ENABLED: ${{ vars.LINEAR_CHANNEL_ISSUE_WRITES_ENABLED || 'false' }}
+          FOUNDER_ACCOUNT_LINK_ENABLED: ${{ vars.FOUNDER_ACCOUNT_LINK_ENABLED || 'false' }}
+          EVENT_PHOTO_SLACK_TEAM_ID: ${{ vars.EVENT_PHOTO_SLACK_TEAM_ID }}
+          EVENT_PHOTO_SLACK_CHANNEL_ID: ${{ vars.EVENT_PHOTO_SLACK_CHANNEL_ID }}
+          EVENT_PHOTO_NATIVE_ROUTE_ENABLED: ${{ vars.EVENT_PHOTO_NATIVE_ROUTE_ENABLED }}
+          LUMA_LEGACY_SYNC_ENABLED: ${{ vars.LUMA_LEGACY_SYNC_ENABLED || 'true' }}
+          BADGE_SLACK_ACTIONS_ENABLED: ${{ vars.BADGE_SLACK_ACTIONS_ENABLED }}
+          ROO_POINTS_CLAIMS_ENABLED: ${{ vars.ROO_POINTS_CLAIMS_ENABLED }}
+          BADGE_NOMINATIONS_ENABLED: ${{ vars.BADGE_NOMINATIONS_ENABLED }}
+          BADGE_ACTION_SIGNING_SECRET: ${{ secrets.BADGE_ACTION_SIGNING_SECRET }}
+          ROO_MANUAL_TIME_SLACK_WORKSPACE_ID: ${{ vars.ROO_MANUAL_TIME_SLACK_WORKSPACE_ID }}
+          ROO_MANUAL_TIME_SLACK_REVIEW_CHANNEL_ID: ${{ vars.ROO_MANUAL_TIME_SLACK_REVIEW_CHANNEL_ID }}
+          POINTS_SUPER_ADMIN_SLACK_ID: ${{ vars.POINTS_SUPER_ADMIN_SLACK_ID }}
+          POINTS_SUPER_ADMIN_SLACK_TEAM_ID: ${{ vars.POINTS_SUPER_ADMIN_SLACK_TEAM_ID }}
+          COWORKING_REPORT_SLACK_TEAM_ID: ${{ vars.COWORKING_REPORT_SLACK_TEAM_ID }}
+          COWORKING_REPORT_SLACK_CHANNEL_ID: ${{ vars.COWORKING_REPORT_SLACK_CHANNEL_ID }}
+          ROO_HERMES_ROLLOUT: ${{ vars.ROO_HERMES_ROLLOUT || 'off' }}
+          ROO_AGENDA_GRANT: ${{ secrets.ROO_AGENDA_GRANT || '' }}
+          ROO_AGENDA_BOOTSTRAP: ${{ secrets.ROO_AGENDA_BOOTSTRAP || '' }}
+          PROACTIVE_TASK_API_KEY: ${{ secrets.PROACTIVE_TASK_API_KEY || '' }}
+          ROO_MEME_MODE: ${{ vars.ROO_MEME_MODE || 'off' }}
+          ROO_ROOM_ROLLOUT: ${{ vars.ROO_ROOM_ROLLOUT || 'off' }}
+          COWORKING_INTENTS_V3_MIGRATION_APPROVED: ${{ vars.COWORKING_INTENTS_V3_MIGRATION_APPROVED || 'false' }}
+        with:
+          host: ${{ secrets.DO_HOST }}
+          username: ${{ secrets.DO_USERNAME }}
+          key: ${{ secrets.DO_SSH_KEY }}
+          envs: SIM_PATIENT_API_KEY,SIM_PATIENT_SAFETY_SALT,POINTS_SUPER_ADMIN_SLACK_ID,POINTS_SUPER_ADMIN_SLACK_TEAM_ID,ROO_API_KEY,ROO_PUBLIC_HOST,ROO_PRIVATE_BASE_URL,ROO_PRIVATE_COMMAND_API_KEY,MEETING_ROOM_BOOKING_ENABLED,LINEAR_CHANNEL_ISSUE_WRITES_ENABLED,LINEAR_MEETING_CONTEXT_PREVIEW_PROJECTS,LINEAR_MEETING_CONTEXT_PROJECTS,FOUNDER_ACCOUNT_LINK_ENABLED,COWORKING_REPORT_SLACK_TEAM_ID,COWORKING_REPORT_SLACK_CHANNEL_ID,COWORKING_INTENTS_V3_MIGRATION_APPROVED,ROO_MANUAL_TIME_SLACK_WORKSPACE_ID,ROO_MANUAL_TIME_SLACK_REVIEW_CHANNEL_ID,BADGE_SLACK_ACTIONS_ENABLED,ROO_POINTS_CLAIMS_ENABLED,BADGE_NOMINATIONS_ENABLED,BADGE_ACTION_SIGNING_SECRET,EVENT_PHOTO_SLACK_TEAM_ID,EVENT_PHOTO_SLACK_CHANNEL_ID,EVENT_PHOTO_NATIVE_ROUTE_ENABLED,LUMA_LEGACY_SYNC_ENABLED,RELEASE_SHA,ROO_ROOM_ROLLOUT,ROO_MEME_MODE,ROO_HERMES_ROLLOUT,PROACTIVE_TASK_API_KEY,ROO_AGENDA_GRANT,ROO_AGENDA_BOOTSTRAP
+          script_path: infra/deploy-roo.sh
+
+  rollout-diagnostics:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.diagnostics_only == true }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Inspect live Roo rollout
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.DO_HOST }}
+          username: ${{ secrets.DO_USERNAME }}
+          key: ${{ secrets.DO_SSH_KEY }}
+          script: |
+            set -eu
+            cd /root/roo/roo-standalone
+
+            docker compose --env-file .env -f ../infra/docker-compose.yml ps
+            docker compose --env-file .env -f ../infra/docker-compose.yml exec -T roo python -c '
+            from roo.config import get_settings
+            settings = get_settings()
+            print({
+                "topup_enabled": settings.ROO_POINTS_TOPUP_ENABLED,
+                "buttons_enabled": settings.ROO_POINTS_TOPUP_BUTTONS_ENABLED,
+                "checkout_hosts": sorted(settings.roo_points_stripe_checkout_hosts),
+            })
+            '
+
+            # Public workflow logs may contain only fixed counters, even on errors.
+            set -o pipefail
+            docker compose --env-file .env -f ../infra/docker-compose.yml logs \
+              --no-color --no-log-prefix --since=30m --tail=10000 roo \
+              | python3 roo/community/diagnostics.py

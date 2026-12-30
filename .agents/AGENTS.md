@@ -69,7 +69,7 @@ this contributor guide or authorize external actions.
 
 - Run application commands from `roo-standalone` with its Python 3.11 `.venv`.
 - `pytest` imports settings at collection time. Use the same non-production
-  placeholders as `.github/workflows/deploy.yml`: `SLACK_BOT_TOKEN=test`,
+  placeholders as `.github/workflows/checks-roo.yml`: `SLACK_BOT_TOKEN=test`,
   `SLACK_SIGNING_SECRET=test`, `OPENAI_API_KEY=test`, and
   `FOUNDER_TOOLS_LINK_ORIGINS=https://mlai.au`. Keep the suites split the way
   that workflow does; some modules stub imports for the rest of the process.

@@ -19,7 +19,12 @@ python -m pytest tests/roo/test_routing_eval_gate.py -q
 The root `pytest.ini` adds `roo-standalone/` and the repository root to the import path.
 Tests can also run from `roo-standalone/` using `../tests/...` paths.
 
+[Pull request checks](../.github/workflows/verify-pull-request.yml) select the affected
+service suites. Workflow changes run both suites. Each deploy repeats its
+[Roo checks](../.github/workflows/checks-roo.yml) or
+[Company Context checks](../.github/workflows/checks-company-context.yml)
+against the release commit before connecting to the VM.
+
 Some legacy modules install process-wide import stubs. Keep the groups in
-`.github/workflows/deploy.yml` separate when reproducing CI; a single combined
-pytest invocation is not equivalent. Live evals require an explicit mode and
+`.github/workflows/checks-roo.yml` separate when reproducing CI. Live evals require an explicit mode and
 development model credentials; normal offline gates do not call the model.

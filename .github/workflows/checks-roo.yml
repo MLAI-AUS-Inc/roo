@@ -1,0 +1,232 @@
+name: Roo checks
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  request-context-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: roo-standalone/requirements.txt
+      - name: Install Roo dependencies for deployment-runtime checks
+        run: python -m pip install -r roo-standalone/requirements.txt
+      - name: Run schema-free request context and reply regressions
+        working-directory: roo-standalone
+        env:
+          DEBUG: "false"
+          PYTHONUTF8: "1"
+          SLACK_BOT_TOKEN: test
+          SLACK_SIGNING_SECRET: test
+          OPENAI_API_KEY: test
+          FOUNDER_TOOLS_LINK_ORIGINS: https://mlai.au
+        run: |
+          python -m pytest ../tests/roo/test_request_context_contract.py ../tests/roo/test_request_context_integration.py ../tests/roo/test_request_context_executors.py -q
+          python -m pytest ../tests/community -q
+          python -m pytest ../tests/roo/test_conversation_snapshot.py ../tests/roo/test_room_integration.py -q
+          python ../tests/evals/community/replay.py > /dev/null
+          python ../tests/evals/community/replay.py --held-out > /dev/null
+          python -m pytest ../tests/roo/test_community_chat_trial.py -q
+          python -m pytest ../tests/roo/test_community_thread_history.py -q
+          python -m pytest ../tests/roo/test_conversation_replies.py -q
+          python -m pytest ../tests/roo/test_committee_agenda.py ../tests/roo/test_agenda_release.py -q
+          python -m pytest ../tests/roo/test_prompt_trust_boundaries.py -q
+          python -m pytest ../tests/roo/test_company_context.py -q
+          python -m pytest ../tests/roo/test_capability_honesty.py::test_agenda_reply_screen_accepts_curly_apostrophe_disclosure ../tests/roo/test_capability_honesty.py::test_agenda_reply_screen_rejects_observed_unsupported_redirects ../tests/roo/test_capability_honesty.py::test_unverified_agenda_success_is_not_delivered -q
+
+  security-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out release candidate
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: roo-standalone/requirements.txt
+
+      - name: Install Roo dependencies
+        run: python -m pip install -r roo-standalone/requirements.txt
+
+      - name: Validate skill configuration without importing clients
+        working-directory: roo-standalone
+        run: python -m roo.skills.lint --public-defaults
+
+      - name: Run Health Hack security and AI regressions
+        working-directory: roo-standalone
+        env:
+          SLACK_BOT_TOKEN: test
+          SLACK_SIGNING_SECRET: test
+          OPENAI_API_KEY: test
+          FOUNDER_TOOLS_LINK_ORIGINS: https://mlai.au
+        run: |
+          python -m pytest ../tests/roo/test_skill_loading_contract.py -q
+          python -m pytest ../tests/roo/test_skill_execution_behaviors.py ../tests/roo/test_skill_executor_classes.py -q
+          # Offline approval checks only; live model tests run locally with --live.
+          python -m pytest ../tests/roo/test_live_skill_smoke.py::test_reaction_approval_uses_event_actor_and_backend_result -q
+          # Several legacy suites install import-time module stubs. Keep the
+          # surface boundary gate isolated so collection order cannot weaken it.
+          python -m pytest ../tests/roo/test_surface_security.py -q
+          python -m pytest ../tests/roo/test_deployment_checks.py -q
+          python -m pytest \
+            ../tests/roo/test_linear_meeting_actions.py \
+            ../tests/roo/test_linear_meeting_sources.py \
+            ../tests/roo/test_linear_project_brief.py \
+            ../tests/roo/test_linear_project_sources.py \
+            ../tests/roo/test_linear_meeting_context.py \
+            ../tests/roo/test_linear_project_context.py \
+            ../tests/roo/test_linear_project_reconciliation.py \
+            ../tests/roo/test_linear_project_update.py \
+            ../tests/roo/test_linear_repeat_meetings.py \
+            -q
+          python -m pytest ../tests/roo/test_bridge_mentions.py -q
+          python -m pytest ../tests/roo/test_internal_mentions.py -q
+          python -m pytest ../tests/roo/test_chat_dm_routing.py -q
+          python -m pytest ../tests/roo/test_chat_post_triggers.py -q
+          python -m pytest ../tests/roo/test_chat_link_love.py ../tests/roo/test_link_love.py ../tests/roo/test_event_photos.py ../tests/roo/test_boost_intent.py -q
+          python -m pytest ../tests/roo/test_luma_events.py ../tests/roo/test_luma_reconciliation.py -q
+          python -m pytest ../tests/roo/test_boost_moderation.py ../tests/roo/test_slack_moderation.py -q
+          # Chat card handling must run with real client imports.
+          python -m pytest ../tests/roo/test_chat_actions.py ../tests/roo/test_moved_to_chat.py -q
+          python -m pytest ../tests/roo/test_chat_points_awards.py -q
+          python -m pytest ../tests/roo/test_slack_award_results.py ../tests/roo/test_thread_awards.py -q
+          # Chart rendering and binary uploads run offline, isolated from legacy stubs.
+          python -m pytest ../tests/roo/test_coworking_charts.py ../tests/roo/test_slack_file_upload.py -q
+          # Signed receipts use the real skill loader. Keep them isolated from
+          # test_points_requests, which installs module stubs at import time.
+          python -m pytest ../tests/roo/test_signed_slack_workflows.py -q
+          # Run all points tests so a change in test names cannot drop coverage.
+          python -m pytest ../tests/roo/test_points_requests.py -q
+          python -m pytest ../tests/roo/test_points_confirmation_delivery.py -q
+          # Meeting-room schema tests need the real skill parser, so keep them
+          # isolated from legacy suites that stub the frontmatter module.
+          python -m pytest \
+            ../tests/roo/test_meeting_room_booking.py \
+            ../tests/roo/test_meeting_room_clarifications.py \
+            ../tests/roo/test_meeting_room_actions.py \
+            -q
+          python -m pytest \
+            ../tests/roo/test_slack_security.py \
+            ../tests/roo/test_manual_time.py \
+            ../tests/roo/test_points_claims.py \
+            ../tests/roo/test_internal_mentions.py \
+            ../tests/roo/test_coworking_dates.py \
+            ../tests/roo/test_coworking_committee_coverage.py \
+            ../tests/roo/test_backend_identity.py \
+            ../tests/roo/test_mlai_backend_client.py \
+            ../tests/roo/test_points_admin_authorization.py \
+            ../tests/roo/test_rate_card.py \
+            ../tests/roo/test_founder_account_link.py \
+            ../tests/roo/test_coworking_booking_intents.py \
+            ../tests/roo/test_coworking_admin_batch.py \
+            ../tests/roo/test_replay_failed_coworking.py \
+            ../tests/roo/test_points_requests.py::test_book_coworking_persists_intent_and_queues_backend_timeout \
+            ../tests/roo/test_points_requests.py::test_immediate_coworking_stale_worker_cannot_overwrite_winner \
+            ../tests/roo/test_points_requests.py::test_book_coworking_nudges_founder_when_charged_standard_price \
+            ../tests/roo/test_points_requests.py::test_book_coworking_treats_missing_link_state_as_commit_uncertain \
+            ../tests/roo/test_points_requests.py::test_book_coworking_omits_nudge_when_discount_applied \
+            ../tests/roo/test_points_requests.py::test_book_coworking_omits_link_nudge_when_accounts_are_linked \
+            ../tests/roo/test_jobs_scheduler.py \
+            ../tests/roo/test_private_points_delivery.py \
+            ../tests/roo/test_points_flex.py \
+            ../tests/roo/test_badge_actions.py \
+            ../tests/roo/test_badge_nominations.py \
+            ../tests/roo/test_admin_brain.py \
+            ../tests/roo/test_admin_brain_interactions.py \
+            ../tests/roo/test_admin_dispatch.py \
+            ../tests/roo/test_admin_worker.py \
+            ../tests/roo/test_unified_admin_routing.py \
+            ../tests/roo/test_unified_admin_smoke.py \
+            ../tests/roo/test_admin_pilot_config.py \
+            ../tests/roo/test_admin_pilot_smoke.py \
+            ../tests/roo/test_admin_actions.py \
+            ../tests/roo/test_router_catalog.py \
+            ../tests/roo/test_linear_inference.py \
+            ../tests/roo/test_linear_effort_sizing.py \
+            ../tests/roo/test_linear_meeting_sources.py \
+            ../tests/roo/test_linear_meeting_actions.py \
+            ../tests/roo/test_ai_security.py \
+            ../tests/roo/test_sim_patient.py \
+            ../tests/roo/test_diagnosis_check.py \
+            ../tests/roo/test_llm_agent_tools.py \
+            ../tests/bridge \
+            -q
+          # This legacy module installs an executor stub at import time, so run
+          # it in a separate process to keep the security suite isolated.
+          python -m pytest ../tests/roo/test_start_here_introductions.py -q
+          python -m pytest ../tests/roo/test_prompt_trust_boundaries.py -q
+          python -m pytest ../tests/roo/test_company_context.py -q
+          python -m pytest ../tests/roo/test_request_context_contract.py ../tests/roo/test_request_context_integration.py ../tests/roo/test_request_context_executors.py -q
+          python -m pytest ../tests/roo/test_conversation_replies.py -q
+          # Exact offline nodes: "not live" also deselects tests named "delivered".
+          python -m pytest ../tests/roo/test_capability_honesty.py::test_agenda_reply_screen_accepts_curly_apostrophe_disclosure ../tests/roo/test_capability_honesty.py::test_agenda_reply_screen_rejects_observed_unsupported_redirects ../tests/roo/test_capability_honesty.py::test_unverified_agenda_success_is_not_delivered -q
+          python -m pytest ../tests/roo/test_router_v2.py -q
+          python -m pytest ../tests/roo/test_agent_router_v2_wiring.py -q
+          python -m pytest ../tests/roo/test_agent_routing.py -q
+          python -m pytest ../tests/roo/test_contextual_addressing.py -q
+          python -m pytest ../tests/roo/test_event_discounts.py -q
+          python -m pytest ../tests/roo/test_routing_eval_gate.py -q
+          python -m compileall -q roo bridge
+          # Isolate these from older tests that install module-level doubles.
+          python -m pytest \
+            ../tests/roo/test_timesheets.py \
+            ../tests/roo/test_timesheet_linear.py \
+            ../tests/roo/test_timesheet_plane.py \
+            ../tests/roo/test_timesheet_deployment.py \
+            ../tests/roo/test_timesheet_demo.py \
+            ../tests/roo/test_timesheet_ingress.py \
+            ../tests/roo/test_studio_invoices.py \
+            ../tests/roo/test_invoice_worker.py \
+            ../tests/roo/test_invoice_ingress.py \
+            ../tests/roo/test_studio_reports.py \
+            ../tests/roo/test_studio_report_clients.py \
+            ../tests/roo/test_studio_report_source.py \
+            ../tests/roo/test_invoice_source.py \
+            ../tests/roo/test_studio_report_routing.py \
+            ../tests/roo/test_studio_devashi_reports.py \
+            ../tests/roo/test_studio_report_policy.py \
+            ../tests/roo/test_studio_report_linear_policy.py \
+            ../tests/roo/test_studio_report_mixed_sources.py \
+            ../tests/roo/test_studio_task_burndown.py \
+            ../tests/roo/test_studio_contract_cycles.py \
+            ../tests/roo/test_studio_report_schedule.py \
+            ../tests/roo/test_studio_report_weeks.py \
+            ../tests/roo/test_studio_report_charts.py \
+            ../tests/roo/test_studio_contributor_charts.py \
+            ../tests/roo/test_studio_contributor_delivery.py \
+            ../tests/roo/test_studio_recorded_projects.py \
+            ../tests/roo/test_studio_report_refresh.py \
+            ../tests/roo/test_studio_report_daily.py \
+            ../tests/roo/test_studio_report_weekly_backfill.py \
+            ../tests/roo/test_studio_recorded_hours_weekly.py \
+            ../tests/roo/test_studio_client_balance.py \
+            ../tests/roo/test_studio_client_balance_source.py \
+            ../tests/roo/test_studio_client_balance_routing.py \
+            ../tests/roo/test_studio_client_balance_installer.py -q
+
+      - run: bash -n infra/deploy-roo.sh
+
+      - name: Validate production Compose configuration
+        working-directory: roo-standalone
+        run: |
+          cp .env.example .env
+          trap 'rm -f .env' EXIT
+          docker compose --env-file .env -f ../infra/docker-compose.yml config --quiet
+          ADMIN_ROO_ENV_FILE=../roo-standalone/.env.admin.example \
+            docker compose --env-file .env -f ../infra/docker-compose.admin.yml config --quiet
+          docker compose --env-file .env -f ../infra/docker-compose.bridge.yml config --quiet
+          docker run --rm \
+            --add-host roo:127.0.0.1 \
+            --add-host roo-admin:127.0.0.1 \
+            -v "$PWD/../infra/nginx/roo.conf:/etc/nginx/conf.d/default.conf:ro" \
+            -v "$PWD/../infra/nginx/roo-proxy.conf:/etc/nginx/roo-proxy.conf:ro" \
+            nginx:1.28.3-alpine nginx -t

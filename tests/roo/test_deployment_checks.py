@@ -130,7 +130,7 @@ def test_admin_workflow_depends_on_successful_public_deployment():
     # BaseLoader preserves YAML's `on` key rather than treating it as boolean.
     workflow = yaml.load((root / '.github/workflows/deploy-admin-production.yml').read_text(), Loader=yaml.BaseLoader)
     assert 'push' not in workflow['on']
-    assert workflow['on']['workflow_run']['workflows'] == ['Deploy to Digital Ocean']
+    assert workflow['on']['workflow_run']['workflows'] == ['Deploy Roo']
     assert "github.event.workflow_run.conclusion == 'success'" in workflow['jobs']['checks']['if']
     for job in ('checks', 'deploy'):
         assert 'github.event.workflow_run.head_sha' in workflow['jobs'][job]['env']['RELEASE_SHA']
@@ -142,10 +142,7 @@ def test_admin_workflow_depends_on_successful_public_deployment():
 @pytest.mark.parametrize('legacy', [True, False])
 def test_deploy_captures_previous_image_with_either_compose_layout(tmp_path, legacy):
     """Exercise the real pre-checkout script against old and reorganized releases."""
-    root = Path(__file__).resolve().parents[2]
-    workflow = yaml.load((root / '.github/workflows/deploy.yml').read_text(), Loader=yaml.BaseLoader)
-    script = next(step['with']['script'] for step in workflow['jobs']['deploy']['steps']
-                  if 'with' in step and 'script' in step['with'])
+    script = _public_deploy_script()
     start = script.index('previous_compose_dir=')
     end = script.index('previous_image_id=', start)
     app = tmp_path / 'roo-standalone'
@@ -174,10 +171,11 @@ def test_deploy_captures_previous_image_with_either_compose_layout(tmp_path, leg
 def _public_deploy_script():
     root = Path(__file__).resolve().parents[2]
     workflow = yaml.load(
-        (root / '.github/workflows/deploy.yml').read_text(), Loader=yaml.BaseLoader
+        (root / '.github/workflows/deploy-roo.yml').read_text(), Loader=yaml.BaseLoader
     )
-    return next(step['with']['script'] for step in workflow['jobs']['deploy']['steps']
-                if 'script' in step.get('with', {}))
+    path = next(step['with']['script_path'] for step in workflow['jobs']['deploy']['steps']
+                if 'script_path' in step.get('with', {}))
+    return (root / path).read_text()
 
 
 def _founder_link_probe():

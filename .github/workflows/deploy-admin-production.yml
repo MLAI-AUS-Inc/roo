@@ -2,7 +2,7 @@ name: Deploy internal Admin Brain production
 
 on:
   workflow_run:
-    workflows: [Deploy to Digital Ocean]
+    workflows: [Deploy Roo]
     types: [completed]
     branches:
       - main

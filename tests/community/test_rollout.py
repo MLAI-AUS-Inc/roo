@@ -106,12 +106,12 @@ def test_read_only_preflight_refuses_an_old_store(tmp_path):
 
 def test_release_checks_scope_before_and_after_start():
     cfg = yaml.safe_load(
-        (Path(__file__).resolve().parents[2] / ".github/workflows/deploy.yml").read_text()
+        (Path(__file__).resolve().parents[2] / ".github/workflows/deploy-roo.yml").read_text()
     )
     step = next(s for s in cfg["jobs"]["deploy"]["steps"] if s.get("name") == "Deploy via SSH")
     assert "|| 'off'" in step["env"]["ROO_ROOM_ROLLOUT"]
     assert "ROO_ROOM_ROLLOUT" in step["with"]["envs"].split(",")
-    source = step["with"]["script"]
+    source = (Path(__file__).resolve().parents[2] / step["with"]["script_path"]).read_text()
     assert source.index("A room release cannot also run a migration") < source.index(
         'git checkout --detach "$RELEASE_SHA"'
     )
@@ -248,7 +248,7 @@ def test_live_diagnostics_only_publish_known_counters(capsys):
         admission_failed=1, validation_failed=1, withdrawn=1,
     )
     cfg = yaml.safe_load(
-        (Path(__file__).resolve().parents[2] / ".github/workflows/deploy.yml").read_text()
+        (Path(__file__).resolve().parents[2] / ".github/workflows/deploy-roo.yml").read_text()
     )
     script = cfg["jobs"]["rollout-diagnostics"]["steps"][0]["with"]["script"]
     assert "grep" not in script

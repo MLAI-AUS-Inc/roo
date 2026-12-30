@@ -1,0 +1,51 @@
+name: Deploy Company Context
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'company-context/**'
+      - 'infra/docker-compose.company-context.yml'
+      - '.github/workflows/deploy-company-context.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: company-context-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    uses: ./.github/workflows/checks-company-context.yml
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: checks
+    runs-on: ubuntu-latest
+    environment: company-context-production
+    steps:
+      - name: Deploy exact checked release on the VM
+        uses: appleboy/ssh-action@v1.0.3
+        env:
+          RELEASE_SHA: ${{ github.sha }}
+        with:
+          host: ${{ secrets.DO_HOST }}
+          username: ${{ secrets.DO_USERNAME }}
+          key: ${{ secrets.DO_SSH_KEY }}
+          envs: RELEASE_SHA
+          script: |
+            set -eu
+            root=/srv/roo-company-context
+            mkdir -p "$root/releases"
+            release="$root/releases/$RELEASE_SHA"
+            if [ ! -d "$release/.git" ]; then
+              git clone https://github.com/MLAI-AUS-Inc/roo.git "$release"
+            fi
+            cd "$release"
+            git fetch origin main
+            git merge-base --is-ancestor "$RELEASE_SHA" origin/main
+            git checkout --detach "$RELEASE_SHA"
+            test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+            bash company-context/scripts/deploy.sh
