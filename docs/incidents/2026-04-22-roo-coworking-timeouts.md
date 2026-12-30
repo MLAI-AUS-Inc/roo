@@ -91,7 +91,7 @@ Roo deployment:
 
 - Repo: `MLAI-AUS-Inc/roo`
 - Trigger: push to `main`
-- GitHub Action: `../../.github/workflows/deploy.yml`
+- GitHub Action: `../../.github/workflows/deploy-roo.yml`
 - Server behavior: SSH to the Roo droplet, `git pull origin main`, then `docker compose up -d --build --remove-orphans` in `/root/roo/roo-standalone`.
 - Roo does not need a manual DB migration for this queue; SQLite schema is created automatically in the `roo-data` Docker volume.
 
@@ -99,7 +99,7 @@ MLAI backend deployment:
 
 - Repo: `MLAI-AUS-Inc/mlai-backend`
 - Trigger: push to `main`
-- GitHub Action: `../../.github/workflows/deploy.yml`
+- GitHub Action: `../../.github/workflows/deploy-roo.yml`
 - Checks: migration check plus targeted Django tests.
 - Deploy script: `deploy.sh`
 - Server behavior: rsync repo contents, build images, stop web traffic, run `python manage.py migrate --noinput`, verify `migrate --check`, verify `unique_active_booking_per_user_date`, then start web/scheduler/bridge-worker.

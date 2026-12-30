@@ -55,7 +55,7 @@ separately authorized Admin Roo integration. Do not silently combine both.
   [Admin Compose](../infra/docker-compose.admin.yml) already use separate project
   names, environments and volumes. Public Roo configuration rejects private brain
   authority. Preserve those boundaries.
-- [Public deployment](../.github/workflows/deploy.yml) and
+- [Public deployment](../.github/workflows/deploy-roo.yml) and
   [Admin deployment](../.github/workflows/deploy-admin-production.yml) use SSH and
   Compose on DigitalOcean. Admin deployment follows successful public deployment;
   both use the `roo-production-deploy` concurrency group.

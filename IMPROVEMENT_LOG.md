@@ -816,3 +816,15 @@ are labelled as such.
   arrived as a bare cancellation, which ended the service on 23 and 24 December and
   stopped Roo's releases. Reproduced with the host's library versions; the
   controller now reports the poll as failed and asks again.
+
+## Service-specific deploys on main
+
+- Split PR checks and service deploys. Each release reuses its service checks.
+  Extracted the Roo SSH script and retained diagnostics and the Admin trigger.
+- Verified 92 targeted tests, eight Git path scenarios, unchanged release commands
+  and check steps, shell syntax and whitespace. One test invoked the coworking
+  v3 migration on a temporary SQLite fixture without prior approval. No live
+  workflow or deployment was started.
+- Renamed the deploy workflows to `deploy-roo.yml` and
+  `deploy-company-context.yml`. Verified the path filters and Admin trigger
+  with the static deployment tests.

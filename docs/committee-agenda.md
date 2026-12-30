@@ -116,7 +116,7 @@ endpoints. It never replaces the page or modifies existing blocks.
 
 ## Production release
 
-The [deployment workflow](../.github/workflows/deploy.yml) manages these flags.
+The [deployment workflow](../.github/workflows/deploy-roo.yml) manages these flags.
 For the first release, set two GitHub Actions secrets through a secure input.
 
 - Keep `ROO_AGENDA_GRANT` in the form

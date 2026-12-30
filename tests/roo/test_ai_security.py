@@ -8,7 +8,6 @@ import sys
 import hashlib
 import hmac
 import time
-import textwrap
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -412,24 +411,24 @@ def test_ward_agent_has_one_total_deadline(monkeypatch):
 def test_deploy_workflow_requires_and_secretly_upserts_security_values():
     import yaml
 
-    workflow = (REPO_ROOT / ".github/workflows/deploy.yml").read_text()
+    workflow = (REPO_ROOT / ".github/workflows/deploy-roo.yml").read_text()
     assert "workflow_dispatch:" in workflow
-    assert "security-checks:" in workflow
-    dependencies = yaml.safe_load(workflow)["jobs"]["deploy"]["needs"]
-    if isinstance(dependencies, str):
-        dependencies = [dependencies]
-    assert {"security-checks", "request-context-checks"} <= set(dependencies)
-    assert "../tests/roo/test_ai_security.py" in workflow
-    assert "../tests/bridge" in workflow
-    assert workflow.count("../tests/roo/test_agent_routing.py") == 1
-    assert workflow.count("../tests/roo/test_routing_eval_gate.py") == 1
-    assert workflow.count("../tests/roo/test_meeting_room_booking.py") == 1
-    assert workflow.count("../tests/roo/test_meeting_room_clarifications.py") == 1
-    assert workflow.count("../tests/roo/test_meeting_room_actions.py") == 1
-    assert "python -m compileall -q roo bridge" in workflow
-    assert "docker compose --env-file .env -f ../infra/docker-compose.yml config --quiet" in workflow
-    assert "docker compose --env-file .env -f ../infra/docker-compose.bridge.yml config --quiet" in workflow
-    assert "nginx:1.28.3-alpine nginx -t" in workflow
+    jobs = yaml.safe_load(workflow)["jobs"]
+    assert jobs["deploy"]["needs"] == "checks"
+    checks = (REPO_ROOT / jobs["checks"]["uses"]).read_text()
+    assert {"security-checks", "request-context-checks"} <= yaml.safe_load(checks)["jobs"].keys()
+    assert "../tests/roo/test_ai_security.py" in checks
+    assert "../tests/bridge" in checks
+    assert checks.count("../tests/roo/test_agent_routing.py") == 1
+    assert checks.count("../tests/roo/test_routing_eval_gate.py") == 1
+    assert checks.count("../tests/roo/test_meeting_room_booking.py") == 1
+    assert checks.count("../tests/roo/test_meeting_room_clarifications.py") == 1
+    assert checks.count("../tests/roo/test_meeting_room_actions.py") == 1
+    assert "python -m compileall -q roo bridge" in checks
+    assert "docker compose --env-file .env -f ../infra/docker-compose.yml config --quiet" in checks
+    assert "docker compose --env-file .env -f ../infra/docker-compose.bridge.yml config --quiet" in checks
+    assert "nginx:1.28.3-alpine nginx -t" in checks
+    workflow += (REPO_ROOT / "infra/deploy-roo.sh").read_text()
     assert "secrets.SIM_PATIENT_API_KEY" in workflow
     assert "secrets.SIM_PATIENT_SAFETY_SALT" in workflow
     assert "secrets.ROO_API_KEY" in workflow
@@ -531,16 +530,12 @@ def test_deploy_workflow_requires_and_secretly_upserts_security_values():
 
 
 def _rollback_script(workflow):
-    function_start = workflow.index("            service_change_started=0")
-    function_end = workflow.index(
-        "\n            }\n            trap rollback_release EXIT", function_start
-    ) + len("\n            }")
-    return textwrap.dedent(workflow[function_start:function_end])
+    return workflow[workflow.index("service_change_started=0"):workflow.index("trap rollback_release EXIT")]
 
 
 @pytest.mark.parametrize("started", [False, True])
 def test_rollback_restarts_services_only_after_a_service_change(tmp_path, started):
-    workflow = (REPO_ROOT / ".github/workflows/deploy.yml").read_text()
+    workflow = (REPO_ROOT / "infra/deploy-roo.sh").read_text()
     check = workflow.index('python -m roo.community.rollout verify "$ROO_ROOM_ROLLOUT"')
     marker = "service_change_started=1"
     stop = workflow.index("docker-compose.yml stop roo", workflow.index("trap rollback_release EXIT"))
@@ -586,7 +581,7 @@ exit 23
 
 
 def test_post_migration_deploy_failure_stops_roo_without_v1_rollback(tmp_path):
-    workflow = (REPO_ROOT / ".github/workflows/deploy.yml").read_text()
+    workflow = (REPO_ROOT / "infra/deploy-roo.sh").read_text()
     recovery_function = _rollback_script(workflow)
     docker_log = tmp_path / "docker.log"
     backup = tmp_path / "environment-backup"

@@ -15,7 +15,7 @@ credit the rejected award. No production award calls or Slack sends for testing.
 
 Files: `tests/roo/test_slack_award_results.py`,
 `roo-standalone/roo/skills/executors/mlai_points.py`,
-`.github/workflows/deploy.yml`, `IMPROVEMENT_LOG.md`.
+`.github/workflows/deploy-roo.yml`, `IMPROVEMENT_LOG.md`.
 
 1. Add offline tests for allowance rejection, all-success, mixed results,
    malformed/non-JSON errors, timeout/5xx, replay suppression, and DM failure.

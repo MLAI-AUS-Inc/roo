@@ -1,0 +1,46 @@
+name: Pull request checks
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      roo: ${{ steps.paths.outputs.roo }}
+      context: ${{ steps.paths.outputs.context }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: paths
+        # Compare the PR merge result with its base parent, including deletions.
+        run: |
+          changed() {
+            local service=$1 files
+            shift
+            files=$(git diff --name-only --no-renames HEAD^1 HEAD -- "$@")
+            if [ -n "$files" ]; then
+              echo "$service=true" >> "$GITHUB_OUTPUT"
+            fi
+          }
+          changed roo roo-standalone tests scripts infra .github/workflows ':!infra/docker-compose.company-context.yml'
+          changed context company-context infra/docker-compose.company-context.yml .github/workflows
+
+  roo:
+    needs: changes
+    if: needs.changes.outputs.roo == 'true'
+    uses: ./.github/workflows/checks-roo.yml
+
+  company-context:
+    needs: changes
+    if: needs.changes.outputs.context == 'true'
+    uses: ./.github/workflows/checks-company-context.yml
