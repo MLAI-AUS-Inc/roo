@@ -167,8 +167,8 @@ tunnel for the initial portal. A public HTTPS hostname and an ingress rate limit
 must be provisioned before exposing the API directly to the internet.
 
 [Deploy Company Context](../.github/workflows/deploy-company-context.yml) deploys
-after checks pass on pushes to `main` that change `company-context/`, its Compose
-file or its workflow. A manual run from `main` also deploys after checks pass.
+after release validation on pushes to `main` that change `company-context/`, its Compose
+file or its workflow. A manual run from `main` also deploys after validation.
 Deployments use the `company-context-production` GitHub environment, the existing
 `DO_HOST`, `DO_USERNAME` and `DO_SSH_KEY` secrets, and a Company Context concurrency
 group. Hindsight applies its schema updates on startup to its dedicated database.

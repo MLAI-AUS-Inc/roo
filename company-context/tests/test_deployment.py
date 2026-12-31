@@ -66,8 +66,10 @@ def test_main_push_deploy_paths_are_service_specific():
         deploy = workflow['jobs']['deploy']
         assert deploy['needs'] == 'checks'
         assert deploy['if'] == "github.ref == 'refs/heads/main'"
-        path = workflow['jobs']['checks']['uses']
-        assert path == pr['jobs'][name]['uses'] == f'./.github/workflows/checks-{name}.yml'
+        path = pr['jobs'][name]['uses']
+        assert path == f'./.github/workflows/checks-{name}.yml'
+        if name == 'company-context':
+            assert workflow['jobs']['checks']['uses'] == path
         checks = (ROOT / path).read_text()
         assert set(yaml.safe_load(checks)[True]) == {'workflow_call'}
         assert 'secrets.' not in checks and 'ssh-action' not in checks
@@ -79,6 +81,8 @@ def test_production_deploy_uses_the_image_published_by_checks():
     build = next(step for step in checks['jobs']['checks']['steps'] if step.get('id') == 'build')
     assert checks['on']['workflow_call']['inputs']['publish']['default'] == 'false'
     assert build['with']['push'] == '${{ inputs.publish }}'
+    test_step = next(step for step in checks['jobs']['checks']['steps'] if step.get('run') == 'python -m pytest company-context/tests -q')
+    assert test_step['if'] == '${{ !inputs.publish }}'
     assert checks['on']['workflow_call']['outputs']['image']['value'] == '${{ jobs.checks.outputs.image }}'
 
     jobs = yaml.safe_load((workflows / 'deploy-company-context.yml').read_text())['jobs']

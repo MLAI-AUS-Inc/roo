@@ -4,6 +4,8 @@
 
 - Build and publish the release image in GitHub Actions, then pull its digest
   on the VM. Verified the Company Context suite and Compose image selection.
+- Keep full test suites on pull requests and use release validation before
+  deployments. Verified Company Context deployment tests and shell syntax.
 
 A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
