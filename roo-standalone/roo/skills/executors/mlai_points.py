@@ -10,6 +10,8 @@ from ...clients.mlai_backend import MLAIBackendClient, MLAIBackendUnavailableErr
 from ...clients.mlai_backend import HISTORICAL_BOOKING_CANCEL_REPLY, PointsAwardValidationError, is_historical_booking_refusal
 from uuid import NAMESPACE_URL, uuid4, uuid5
 from ...coworking_messages import coworking_batch_delivery, coworking_reminders
+from ...coworking_coverage_notice import notify_coworking_cover_needed
+from ...coworking_messages import COMMITTEE_BOOKING_REQUIRED
 from .constants import can_manage_points_admins
 from .constants import ROO_TOPUP_PACKS
 from .constants import ROO_TOPUP_PACK_BY_POINTS
@@ -2654,6 +2656,8 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
             )
         except httpx.HTTPStatusError as exc:
             if 400 <= exc.response.status_code < 500:
+                if coworking_failure_code(exc) == COMMITTEE_BOOKING_REQUIRED:
+                    await notify_coworking_cover_needed(booking_date)
                 detail = self._public_coworking_error(
                     self._extract_http_error_detail(exc) or "The booking request was rejected."
                 )
@@ -2985,6 +2989,8 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
         client_msg_id: Optional[str] = None,
     ) -> Any:
         """Render a terminal backend rejection without calling it an outage."""
+        if coworking_failure_code(exc) == COMMITTEE_BOOKING_REQUIRED:
+            await notify_coworking_cover_needed(booking_date)
         status_code = exc.response.status_code
         fallback_by_status = {
             400: "The booking request was rejected.",
@@ -3179,6 +3185,8 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
             result = await submit_coworking_booking_batch(client, store, leased_intent)
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 400:
+                if coworking_failure_code(exc) == COMMITTEE_BOOKING_REQUIRED:
+                    await notify_coworking_cover_needed(booking_date)
                 store.mark_batch_blocked(
                     int(leased_intent["id"]),
                     owner=owner,
@@ -4463,6 +4471,18 @@ class MlaiPointsExecutor(BackendErrors, PromptExecutor):
             except httpx.HTTPStatusError as exc:
                 if is_historical_booking_refusal(exc):
                     return HISTORICAL_BOOKING_CANCEL_REPLY
+                if exc.response.status_code == 409:
+                    try:
+                        refusal = exc.response.json()
+                    except ValueError:
+                        refusal = None
+                    if (
+                        isinstance(refusal, dict)
+                        and refusal.get("code") == "last_committee_cancellation_blocked"
+                        and isinstance(refusal.get("error"), str)
+                        and refusal["error"].strip()
+                    ):
+                        return refusal["error"]
                 raise
             refunded = result.get("refunded", False)
             refund_amount = result.get("refund_amount", 0)

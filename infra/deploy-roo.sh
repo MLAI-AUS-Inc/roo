@@ -321,6 +321,7 @@ upsert_env "POINTS_SUPER_ADMIN_SLACK_ID" "$POINTS_SUPER_ADMIN_SLACK_ID"
 upsert_env "POINTS_SUPER_ADMIN_SLACK_TEAM_ID" "$POINTS_SUPER_ADMIN_SLACK_TEAM_ID"
 upsert_env "COWORKING_REPORT_SLACK_TEAM_ID" "$COWORKING_REPORT_SLACK_TEAM_ID"
 upsert_env "COWORKING_REPORT_SLACK_CHANNEL_ID" "$COWORKING_REPORT_SLACK_CHANNEL_ID"
+upsert_env "COWORKING_COVERAGE_NOTICE_ENABLED" "${COWORKING_COVERAGE_NOTICE_ENABLED:-true}"
 implicit_actions="respond_in_chat,mlai-points:balance,mlai-points:topup_points"
 if [ "$FOUNDER_ACCOUNT_LINK_ENABLED" = "true" ]; then
   implicit_actions="$implicit_actions,mlai-points:link_founder_account"
