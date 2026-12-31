@@ -73,7 +73,7 @@ async def grounded_response(text, *, settings, model, request_context=None):
                     or quote not in source["text"]):
                 log.info('company_context_answer outcome=quote_not_verified')
                 return UNKNOWN
-            rendered.append(f'{slack_safe_text(quote)}\n— {slack_safe_text(source["title"])}')
+            rendered.append(slack_safe_text(quote))
         # Revalidate source eligibility after model latency: deletes/replacements
         # must not leak a source selected before the mutation.
         async with httpx.AsyncClient(timeout=float(settings.COMPANY_CONTEXT_TIMEOUT_SECONDS), headers={"Authorization": f"Bearer {key}"}) as client:
