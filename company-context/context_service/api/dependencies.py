@@ -13,6 +13,18 @@ async def require_admin(request: Request):
     return "mlai:" + user["id"]
 
 
+async def require_publisher(request: Request):
+    """Allow the dedicated ingestion credential to create and publish only."""
+    configured = os.environ.get('CONTEXT_INGEST_API_KEY', '')
+    read_key = os.environ.get('CONTEXT_READ_API_KEY', '')
+    scheme, separator, candidate = request.headers.get('Authorization', '').partition(' ')
+    if (len(configured) >= 32 and configured != read_key and separator
+            and scheme.lower() == 'bearer'
+            and secrets.compare_digest(candidate.encode(), configured.encode())):
+        return 'service:ingestion'
+    return await require_admin(request)
+
+
 async def require_reader(request: Request):
     """Accept the dedicated read-only service key or an authorized admin."""
     configured = os.environ.get('CONTEXT_READ_API_KEY', '')

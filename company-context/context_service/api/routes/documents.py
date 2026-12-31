@@ -5,7 +5,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 
 from ...clock import now
-from ..dependencies import audit, record, require_admin, require_reader
+from ..dependencies import audit, record, require_admin, require_publisher, require_reader
 from ..schemas import DocumentInput, Publication
 
 router = APIRouter(prefix='/v1/documents')
@@ -20,7 +20,7 @@ async def public_documents(request: Request, reader=Depends(require_reader)):
 
 
 @router.post("", status_code=201)
-async def add(request: Request, payload: DocumentInput, actor=Depends(require_admin), idempotency_key: str = Header(min_length=8, max_length=128)):
+async def add(request: Request, payload: DocumentInput, actor=Depends(require_publisher), idempotency_key: str = Header(min_length=8, max_length=128)):
     app = request.app
     digest = hashlib.sha256(idempotency_key.encode()).hexdigest()
     fingerprint = hashlib.sha256(payload.model_dump_json().encode()).hexdigest()
@@ -45,7 +45,7 @@ async def add(request: Request, payload: DocumentInput, actor=Depends(require_ad
 
 
 @router.post("/{document_id}/publish", status_code=202)
-async def publish(request: Request, document_id: str, payload: Publication, actor=Depends(require_admin)):
+async def publish(request: Request, document_id: str, payload: Publication, actor=Depends(require_publisher)):
     app = request.app
     if not payload.confirm_public:
         raise HTTPException(422, "Explicit public publication confirmation required")
