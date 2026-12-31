@@ -1,6 +1,7 @@
 name: roo-company-context
 services:
   company-context:
+    image: ${CONTEXT_IMAGE:-roo-company-context-company-context}
     build:
       context: ../company-context
     environment:

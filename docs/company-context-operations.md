@@ -173,6 +173,11 @@ Deployments use the `company-context-production` GitHub environment, the existin
 `DO_HOST`, `DO_USERNAME` and `DO_SSH_KEY` secrets, and a Company Context concurrency
 group. Hindsight applies its schema updates on startup to its dedicated database.
 
+The checks build the image once on GitHub Actions. For deployments, they publish
+it to `ghcr.io/mlai-aus-inc/roo-company-context` with the release commit as its
+tag. The VM pulls the published digest using the deploy job's read-only GitHub
+token. Pull requests build the image for validation without publishing it.
+
 [Roo deploys](../.github/workflows/deploy-roo.yml) on pushes to `main` that change
 `roo-standalone/`, its deployment infrastructure or its workflow. A push touching
 both services can deploy both after their respective checks pass.
@@ -194,8 +199,8 @@ On first deployment, [the bootstrap script](../company-context/scripts/deploy.sh
    credentials. Login URLs must be provisioned explicitly before startup. It uses the existing production Roo provider key on the VM; no
    development credentials are uploaded. An operator can provision `context.env`
    in advance to use a separate production provider key.
-2. Builds the pinned Hindsight Python bundle and starts dedicated PostgreSQL,
-   retaining its existing volume.
+2. Pulls the published Company Context image and starts dedicated PostgreSQL
+   with its existing volume.
 3. Stops any previous standalone Hindsight container, then starts Company Context.
    Its local Hindsight daemon initializes or upgrades the dedicated database and
    creates the public bank if needed.
@@ -218,7 +223,7 @@ merge later tombstones, replay upstream deletes, then verify published sources.
 Never restore a pre-deletion registry directly into a serving service.
 
 For rollback, point the dedicated Compose project at its previous release with the
-same volumes and pinned Hindsight digest, restart just that project, and verify
+same volumes and the previous Company Context image digest, restart just that project, and verify
 readiness. Do not roll Public Roo back to the old free-chat/private-relay behavior
 as a workaround. If Hindsight needs a new schema, image rollback alone is insufficient.
 

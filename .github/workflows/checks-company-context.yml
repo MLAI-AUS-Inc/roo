@@ -2,13 +2,19 @@ name: Company Context checks
 
 on:
   workflow_call:
-
-permissions:
-  contents: read
+    inputs:
+      publish:
+        type: boolean
+        default: false
+    outputs:
+      image:
+        value: ${{ jobs.checks.outputs.image }}
 
 jobs:
   checks:
     runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.release.outputs.image }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -30,4 +36,27 @@ jobs:
           POSTGRES_PASSWORD: test
         run: docker compose -f infra/docker-compose.company-context.yml config --quiet
       - run: bash -n company-context/scripts/deploy.sh
-      - run: docker build -t company-context:${{ github.sha }} company-context
+      - uses: docker/setup-buildx-action@v3
+      - name: Sign in to GitHub Container Registry
+        if: inputs.publish
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Build Company Context image
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: company-context
+          tags: ghcr.io/mlai-aus-inc/roo-company-context:${{ github.sha }}
+          labels: org.opencontainers.image.source=https://github.com/MLAI-AUS-Inc/roo
+          push: ${{ inputs.publish }}
+      - name: Record published image digest
+        if: inputs.publish
+        id: release
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          echo "image=ghcr.io/mlai-aus-inc/roo-company-context@$DIGEST" >> "$GITHUB_OUTPUT"

@@ -30,7 +30,7 @@ def test_deployment_uses_managed_runtime_and_preserves_database():
     assert 'bash company-context/scripts/deploy.sh' in script
     bootstrap = (ROOT / 'company-context/scripts/deploy.sh').read_text()
     assert 'docker stop --time 75' in bootstrap
-    assert 'up -d --no-build company-context' in bootstrap
+    assert 'up -d --no-build --pull never company-context' in bootstrap
     assert 'down -v' not in bootstrap and '--remove-orphans' not in bootstrap
     old = yaml.safe_load((ROOT / '.github/workflows/deploy-admin-production.yml').read_text())
     triggers = old.get('on', old.get(True))
@@ -71,3 +71,26 @@ def test_main_push_deploy_paths_are_service_specific():
         checks = (ROOT / path).read_text()
         assert set(yaml.safe_load(checks)[True]) == {'workflow_call'}
         assert 'secrets.' not in checks and 'ssh-action' not in checks
+
+
+def test_production_deploy_uses_the_image_published_by_checks():
+    workflows = ROOT / '.github/workflows'
+    checks = yaml.load((workflows / 'checks-company-context.yml').read_text(), Loader=yaml.BaseLoader)
+    build = next(step for step in checks['jobs']['checks']['steps'] if step.get('id') == 'build')
+    assert checks['on']['workflow_call']['inputs']['publish']['default'] == 'false'
+    assert build['with']['push'] == '${{ inputs.publish }}'
+    assert checks['on']['workflow_call']['outputs']['image']['value'] == '${{ jobs.checks.outputs.image }}'
+
+    jobs = yaml.safe_load((workflows / 'deploy-company-context.yml').read_text())['jobs']
+    assert jobs['checks']['with'] == {'publish': True}
+    assert jobs['checks']['permissions']['packages'] == 'write'
+    assert jobs['deploy']['permissions']['packages'] == 'read'
+    step = jobs['deploy']['steps'][0]
+    assert step['env']['CONTEXT_IMAGE'] == '${{ needs.checks.outputs.image }}'
+    assert 'CONTEXT_IMAGE' in step['with']['envs'].split(',')
+
+    script = (ROOT / 'company-context/scripts/deploy.sh').read_text()
+    assert 'docker pull "$CONTEXT_IMAGE"' in script
+    assert '"${compose[@]}" build' not in script
+    compose = yaml.safe_load((ROOT / 'infra/docker-compose.company-context.yml').read_text())
+    assert compose['services']['company-context']['image'].startswith('${CONTEXT_IMAGE:-')
