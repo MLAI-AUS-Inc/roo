@@ -1,5 +1,10 @@
 # Repository improvement log
 
+## Company Context answers
+
+- Removed document titles from Roo's displayed answers while retaining source
+  verification. Checked the Company Context response tests.
+
 ## Company Context ingestion credential
 
 - Added a separate service key for creating and publishing documents. It cannot

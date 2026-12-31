@@ -32,7 +32,7 @@ def answer(model):
 def test_answer_is_exact_public_quote_and_citation(monkeypatch):
     requests = setup(monkeypatch)
     model = AsyncMock(return_value=SimpleNamespace(content=json.dumps({'quotes':[{'id':SOURCE['id'],'quote':SOURCE['text']}]})))
-    assert answer(model) == SOURCE['text'] + '\n— Invoice policy'
+    assert answer(model) == SOURCE['text']
     assert len(requests) == 2 and all(r.headers.get('Authorization') == 'Bearer ' + SETTINGS.COMPANY_CONTEXT_READ_API_KEY for r in requests)
     messages = model.call_args.args[0]
     assert SOURCE['text'] not in messages[0]['content']
