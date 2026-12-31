@@ -144,6 +144,13 @@ No retrieval or answer caches are used.
 | `POST /v1/documents` | MLAI admin session/token | `{title, content, replaces?}`, with `Idempotency-Key` |
 | `POST /v1/documents/{id}/publish` | MLAI admin session/token | `{confirm_public:true}`; returns 202 |
 | `DELETE /v1/documents/{id}` | MLAI admin session/token | Block immediately and queue purge; returns 202 |
+
+An optional `CONTEXT_INGEST_API_KEY` grants a service permission to create and
+publish documents using the same endpoints. It must be at least 32 characters
+and different from `CONTEXT_READ_API_KEY`. Keep it in the mode-600 production
+`context.env`, separate from Roo's read-only credential. Its writes are audited
+as `service:ingestion`. The key does not grant delete, admin or read access.
+Send it only over the internal network or an authenticated TLS connection.
 | `GET /health/live` | Public | Process liveness |
 | `GET /health/ready` | Public | Worker, existing public bank, release SHA |
 

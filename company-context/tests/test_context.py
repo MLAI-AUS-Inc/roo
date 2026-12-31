@@ -128,6 +128,22 @@ def test_read_credential_only_grants_published_read_access(service, monkeypatch)
     assert service.client.post('/v1/recall', headers=READ_AUTH, json={'query': 'When?'}).status_code == 200
     assert service.client.get('/v1/admin/documents', headers=READ_AUTH).status_code == 401
     assert service.client.post('/v1/documents', headers={**READ_AUTH, 'Idempotency-Key': str(uuid4())}, json={'title': 'x', 'content': 'y'}).status_code == 401
+
+
+def test_ingestion_credential_can_publish_but_cannot_delete_or_administer(service, monkeypatch):
+    key = 'separate-ingestion-key-for-testing-123456789'
+    monkeypatch.setenv('CONTEXT_INGEST_API_KEY', key)
+    headers = {'Authorization': f'Bearer {key}', 'Idempotency-Key': str(uuid4())}
+    result = service.client.post('/v1/documents', headers=headers, json={'title': 'Website', 'content': 'Public knowledge'})
+    assert result.status_code == 201
+    document = result.json()
+    assert document['created_by'] == 'service:ingestion'
+    assert service.client.post(f"/v1/documents/{document['id']}/publish", headers=headers, json={'confirm_public': True}).status_code == 202
+    assert service.client.delete(f"/v1/documents/{document['id']}", headers=headers).status_code == 401
+    assert service.client.get('/v1/admin/documents', headers=headers).status_code == 401
+    assert service.client.get('/v1/documents', headers=headers).status_code == 401
+    monkeypatch.setenv('CONTEXT_INGEST_API_KEY', READ_TOKEN)
+    assert service.client.post('/v1/documents', headers={**READ_AUTH, 'Idempotency-Key': str(uuid4())}, json={'title': 'x', 'content': 'y'}).status_code == 401
     monkeypatch.delenv('CONTEXT_READ_API_KEY')
     assert service.client.get('/v1/documents', headers=READ_AUTH).status_code == 401
 

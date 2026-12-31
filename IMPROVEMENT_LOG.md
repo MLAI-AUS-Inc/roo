@@ -1,5 +1,10 @@
 # Repository improvement log
 
+## Company Context ingestion credential
+
+- Added a separate service key for creating and publishing documents. It cannot
+  delete documents or access admin endpoints. All 51 Company Context tests pass.
+
 ## Company Context image publishing
 
 - Build and publish the release image in GitHub Actions, then pull its digest
