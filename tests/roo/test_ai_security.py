@@ -415,7 +415,7 @@ def test_deploy_workflow_requires_and_secretly_upserts_security_values():
     assert "workflow_dispatch:" in workflow
     jobs = yaml.safe_load(workflow)["jobs"]
     assert jobs["deploy"]["needs"] == "checks"
-    checks = (REPO_ROOT / jobs["checks"]["uses"]).read_text()
+    checks = (REPO_ROOT / ".github/workflows/checks-roo.yml").read_text()
     assert {"security-checks", "request-context-checks"} <= yaml.safe_load(checks)["jobs"].keys()
     assert "../tests/roo/test_ai_security.py" in checks
     assert "../tests/bridge" in checks

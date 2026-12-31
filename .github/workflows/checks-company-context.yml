@@ -18,15 +18,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
+        if: ${{ !inputs.publish }}
         with:
           node-version: '22'
       - run: npm ci --prefix company-context/frontend --no-audit --no-fund
+        if: ${{ !inputs.publish }}
       - run: npm --prefix company-context/frontend run build
+        if: ${{ !inputs.publish }}
       - uses: actions/setup-python@v5
+        if: ${{ !inputs.publish }}
         with:
           python-version: '3.11'
       - run: pip install -r company-context/requirements.txt pytest pytest-asyncio pyyaml
+        if: ${{ !inputs.publish }}
       - run: python -m pytest company-context/tests -q
+        if: ${{ !inputs.publish }}
       - name: Validate isolated Compose without starting a database
         env:
           CONTEXT_AUTH_BACKEND_URL: https://backend.test

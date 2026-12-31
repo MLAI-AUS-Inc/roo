@@ -20,10 +20,9 @@ The root `pytest.ini` adds `roo-standalone/` and the repository root to the impo
 Tests can also run from `roo-standalone/` using `../tests/...` paths.
 
 [Pull request checks](../.github/workflows/verify-pull-request.yml) select the affected
-service suites. Workflow changes run both suites. Each deploy repeats its
-[Roo checks](../.github/workflows/checks-roo.yml) or
-[Company Context checks](../.github/workflows/checks-company-context.yml)
-against the release commit before connecting to the VM.
+service suites. Workflow changes run both suites. Deployments validate release
+configuration and build the service image. Configure branch protection to require
+the relevant PR checks before merging and prevent unreviewed pushes to main.
 
 Some legacy modules install process-wide import stubs. Keep the groups in
 `.github/workflows/checks-roo.yml` separate when reproducing CI. Live evals require an explicit mode and

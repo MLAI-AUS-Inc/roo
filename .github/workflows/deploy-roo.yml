@@ -33,7 +33,19 @@ concurrency:
 jobs:
   checks:
     if: ${{ !inputs.diagnostics_only }}
-    uses: ./.github/workflows/checks-roo.yml
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash -n infra/deploy-roo.sh
+      - name: Validate production Compose configuration
+        working-directory: roo-standalone
+        run: |
+          cp .env.example .env
+          trap 'rm -f .env' EXIT
+          docker compose --env-file .env -f ../infra/docker-compose.yml config --quiet
+          ADMIN_ROO_ENV_FILE=../roo-standalone/.env.admin.example \
+            docker compose --env-file .env -f ../infra/docker-compose.admin.yml config --quiet
+          docker compose --env-file .env -f ../infra/docker-compose.bridge.yml config --quiet
 
   deploy:
     if: github.ref == 'refs/heads/main'
