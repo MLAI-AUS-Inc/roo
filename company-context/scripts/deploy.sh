@@ -3,6 +3,11 @@
 set -euo pipefail
 root=/srv/roo-company-context
 release="$root/releases/${RELEASE_SHA:?Exact release SHA required}"
+if [[ ! ${CONTEXT_IMAGE:-} =~ ^ghcr\.io/mlai-aus-inc/roo-company-context@sha256:[a-f0-9]{64}$ ]]; then
+  echo 'Expected a Company Context image pinned to its published digest.' >&2
+  exit 1
+fi
+export CONTEXT_IMAGE
 mkdir -p "$root"
 chmod 700 "$root"
 export CONTEXT_RELEASE_SHA="$RELEASE_SHA"
@@ -65,8 +70,16 @@ if ! "${compose[@]}" ps -q company-context | grep -q .; then
   test "$available_kb" -ge 786432 || { echo 'At least 768 MiB available RAM is required for the new stack.' >&2; exit 1; }
 fi
 docker network inspect roo-admin-gateway >/dev/null
+(
+  export DOCKER_CONFIG
+  DOCKER_CONFIG=$(mktemp -d)
+  trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
+  printf '%s' "${REGISTRY_TOKEN:?Registry token required}" \
+    | docker login ghcr.io --username "${REGISTRY_USER:?Registry username required}" --password-stdin
+  docker pull "$CONTEXT_IMAGE"
+)
+unset REGISTRY_TOKEN REGISTRY_USER
 "${compose[@]}" pull postgres
-"${compose[@]}" build company-context
 "${compose[@]}" up -d --wait postgres
 # Stop the old Hindsight container if this host previously ran the separate service.
 # Do not remove volumes or touch other Compose projects.
@@ -74,7 +87,7 @@ old_hindsight=$(docker ps -q --filter label=com.docker.compose.project=roo-compa
 if [ -n "$old_hindsight" ]; then
   docker stop --time 75 "$old_hindsight"
 fi
-"${compose[@]}" up -d --no-build company-context
+"${compose[@]}" up -d --no-build --pull never company-context
 ready=0
 for attempt in $(seq 1 60); do
   if curl --fail --silent --max-time 3 http://127.0.0.1:8090/health/ready >/dev/null; then ready=1; break; fi

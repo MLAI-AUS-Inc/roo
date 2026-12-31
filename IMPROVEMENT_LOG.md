@@ -1,5 +1,10 @@
 # Repository improvement log
 
+## Company Context image publishing
+
+- Build and publish the release image in GitHub Actions, then pull its digest
+  on the VM. Verified the Company Context suite and Compose image selection.
+
 A short record of repository cleanup, testing, security, and delivery changes.
 Each entry states what changed and how it was checked. Findings without fixes
 are labelled as such.
