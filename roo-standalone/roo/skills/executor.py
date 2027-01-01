@@ -67,7 +67,7 @@ class SkillExecutor:
             if skill.name == "studio-client-balance":
                 params = {key: value for key, value in params.items()
                           if key in {"action", "month", "months", "client"}}
-            if params:
+            if params and skill.name != "luma-events":
                 print(f"   Routed params: {params}")
             
             # Check for skill-specific implementation

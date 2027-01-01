@@ -1,5 +1,14 @@
 # Repository improvement log
 
+## Australian AI event setup
+
+- Extended the Luma skill with a private preview and two explicit organiser
+  confirmations. The backend checks active roles, owns the Australian AI
+  credential and verifies saved settings before reporting success.
+- Covered signed Slack and MLAI Chat messages, blocked implicit actions and
+  forged approvals, redacted setup logs and kept attendance reports available.
+  Ran public skill lint, offline Luma, router and deployment checks.
+
 ## Company Context answers
 
 - Removed document titles from Roo's displayed answers while retaining source

@@ -1645,6 +1645,44 @@ class MLAIBackendClient:
         response.raise_for_status()
         return response.json()
 
+    async def setup_luma_event(
+        self, *, action: str, details: Optional[dict] = None, token: Optional[str] = None,
+    ) -> str:
+        """Send one private request. The backend checks the role and owns the draft."""
+        actor = self.actor_context
+        if self.surface != "public" or not self.roo_api_key or not actor:
+            raise BackendIdentityError("Private Public Roo service authentication is required")
+        if not (re.fullmatch(r"D[A-Z0-9]+", actor.slack_channel_id) or (
+            not actor.slack_channel_id and re.fullmatch(r"mlai-chat:[a-f0-9]{64}", actor.event_id)
+        )):
+            raise BackendIdentityError("Event setup requires a verified DM")
+        payload = {
+            "slack_user_id": actor.acting_slack_user_id,
+            "slack_team_id": actor.slack_team_id,
+            "channel_id": actor.slack_channel_id or "private-chat",
+            "event_id": actor.event_id,
+            "action": action,
+        }
+        if action == "preview" and isinstance(details, dict) and token is None:
+            payload["details"] = details
+        elif action in {"create", "publish"} and details is None and re.fullmatch(r"[0-9a-f]{16}", token or ""):
+            payload["token"] = token
+        else:
+            raise ValueError("Invalid Luma event setup request")
+        response = await self._request(
+            "POST", self._api_v1_endpoint("integrations/luma/event-setup"), json=payload,
+            headers={"X-API-Key": self.roo_api_key}, timeout=35.0,
+            transport_retries=0, redact_logs=True,
+        )
+        if (response.status_code not in {200, 201, 400, 403, 409, 429, 503}
+                or response.headers.get("content-type", "").split(";")[0].strip() != "application/json"):
+            raise MLAIBackendUnavailableError("Unexpected Luma setup response")
+        body = response.json()
+        message = body.get("message") if isinstance(body, dict) else None
+        if not isinstance(message, str) or not message.strip() or len(message) > 35000:
+            raise MLAIBackendUnavailableError("Invalid Luma setup message")
+        return message
+
     async def get_luma_attendee_report(
         self,
         slack_user_id: str,

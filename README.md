@@ -12,6 +12,10 @@ are in MLAI Chat.
 See [verified MLAI Chat DMs](docs/mlai-chat-dms.md) for private message routing,
 points authorization, and the backend-first deployment order.
 
+Active admins and committee members can [set up a Luma event](docs/luma-event-setup.md)
+by sending Roo a private brief. They review the preview and the closed draft
+before opening registration on the Australian AI Events Calendar.
+
 Approved members can [add committee agenda items](docs/committee-agenda.md)
 by tagging Roo in a configured Slack channel. The optional Notion connection
 adds to a dated meeting note or creates it and verifies the saved item.

@@ -1,0 +1,16 @@
+- id: new-luma-brief
+  text: "Roo please set up an event, here's some details. Local AI for health founders, 210 people on 14 Jan 2030, 6:15 to 7:45 pm at 123 Test St Melbourne"
+  expect: {skill: luma-events, action: setup_event}
+  tags: [luma, paraphrase]
+- id: new-luma-incomplete
+  text: "Could you put a meetup on the Australian AI Events calendar? I'll send times later"
+  expect: {skill: luma-events, action: setup_event}
+  tags: [luma, incomplete]
+- id: new-luma-revision
+  text: "Event details, change the venue capacity to 40 and make tickets free"
+  expect: {skill: luma-events, action: setup_event}
+  tags: [luma, follow-up]
+- id: luma-report-stays-read-only
+  text: "Who registered for the Luma event we set up last week?"
+  expect: {skill: luma-events, action: attendee_report}
+  tags: [luma, trap]
