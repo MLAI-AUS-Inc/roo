@@ -16,11 +16,10 @@ from .backend_errors import BackendErrors
 
 class LumaEventsExecutor(BackendErrors, SkillExecutorInterface):
     async def execute(self, request: SkillRequest):
-        skill, text, params, user_id = request.skill, request.text, request.params, request.user_id
-        channel_id, thread_ts = request.channel_id, request.thread_ts
-        thread_history, kwargs = request.thread_history, request.metadata
-        result = await self._execute_luma_events(skill, text, params, user_id, channel_id, thread_ts)
-        return result
+        return await self._execute_luma_events(
+            request.skill, request.text, request.params, request.user_id,
+            request.channel_id, request.thread_ts, metadata=request.metadata,
+        )
 
     async def _execute_luma_events(
         self,
@@ -30,8 +29,19 @@ class LumaEventsExecutor(BackendErrors, SkillExecutorInterface):
         user_id: str,
         channel_id: Optional[str],
         thread_ts: Optional[str],
+        *,
+        metadata: Optional[dict] = None,
     ) -> Any:
         """Execute the Luma Events skill through mlai-backend."""
+        if params.get("action") == "setup_event":
+            from ...luma_setup import handle_luma_setup
+
+            return await handle_luma_setup(
+                user_id=user_id, channel_id=channel_id, thread_ts=thread_ts,
+                metadata=metadata or {}, params=params,
+            )
+        if params.get("action") not in (None, "attendee_report", "export_attendee_csv"):
+            return {"message": "That Luma action is unavailable.", "data": {}}
         settings = get_settings()
         if not getattr(settings, "MLAI_BACKEND_URL", None):
             return (

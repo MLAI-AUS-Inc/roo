@@ -155,6 +155,26 @@ class RooAgent:
         # Validate before mention-cleaning can resolve the bot identity.
         routing_started_at = time.monotonic()
         implicit_addressing = bool(kwargs.get("implicit_addressing"))
+        from .luma_setup import CONFIRMATION, EMBEDDED_CONFIRMATION, handle_luma_setup
+
+        # Parse the unmodified current message before Slack link expansion,
+        # history retrieval, or model routing. No model tool can publish.
+        confirmation = CONFIRMATION.fullmatch(text.strip())
+        if confirmation or EMBEDDED_CONFIRMATION.search(text):
+            if implicit_addressing:
+                return self._implicit_action_blocked("luma-events", "setup_event")
+            if self._surface != "public" or not self._get_skill_by_name("luma-events"):
+                return {"message": "Luma setup is unavailable here.", "skill_used": None}
+            if not confirmation:
+                return {
+                    "message": "No changes made. To confirm, send just the exact command in a private DM.",
+                    "skill_used": "luma-events",
+                }
+            result = await handle_luma_setup(
+                user_id=user_id, channel_id=channel_id, thread_ts=thread_ts,
+                metadata=kwargs, confirmation=confirmation,
+            )
+            return {**result, "skill_used": "luma-events"}
         if is_thread_award_request(text):
             if implicit_addressing:
                 return self._implicit_action_blocked("mlai-points", "award_thread_points")
@@ -711,6 +731,10 @@ class RooAgent:
     ) -> bool:
         """Keep untagged execution on an explicit, narrow action allowlist."""
 
+        # An attendee reporting wildcard cannot authorise even preparing
+        # a private event draft from an ambient conversation.
+        if skill_name == "luma-events" and action == "setup_event":
+            return False
         allowed = get_settings().implicit_action_allowlist
         candidates = {skill_name, f"{skill_name}:*"}
         if action:
@@ -756,7 +780,8 @@ class RooAgent:
         """
         try:
             is_account_link = action == "link_founder_account"
-            safe_params = {} if is_account_link else {
+            is_setup = skill_name == "luma-events" and action == "setup_event"
+            safe_params = {} if is_account_link or is_setup else {
                 redact_log_text(key): sanitize_log_value(value)
                 for key, value in (params or {}).items()
             }
@@ -776,7 +801,7 @@ class RooAgent:
                 "text": (
                     "[account-link request]"
                     if is_account_link
-                    else redact_log_text(text)
+                    else "[Luma setup]" if is_setup else redact_log_text(text)
                 ),
             }
             if requested_resource in ("general", "committee_agenda"):

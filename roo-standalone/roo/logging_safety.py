@@ -10,7 +10,7 @@ _EMAIL_PATTERN = re.compile(
 )
 _SLACK_MENTION_PATTERN = re.compile(r"<@[A-Z0-9]+(?:\|[^>]+)?>", re.IGNORECASE)
 _SLACK_ID_PATTERN = re.compile(r"\b[ETUWCDG][A-Z0-9]{8,}\b")
-_TOKEN_PATTERN = re.compile(r"\b[A-Za-z0-9_-]{32,}\b")
+_TOKEN_PATTERN = re.compile(r"\b(?:[A-Za-z0-9_-]{32,}|[0-9a-fA-F]{16})\b")
 _CONTROL_PATTERN = re.compile(r"[\r\n\t]+")
 
 
